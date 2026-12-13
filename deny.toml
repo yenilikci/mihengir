@@ -27,6 +27,12 @@ allow = [
 confidence-threshold = 0.9
 unused-allowed-license = "allow"
 
+# The mesh boolean engine, used unmodified (ADR 0004). MPL-2.0 is copyleft at
+# file level, so it is allowed for this crate only, not for the workspace.
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+crate = "boolmesh"
+
 [licenses.private]
 ignore = true
 

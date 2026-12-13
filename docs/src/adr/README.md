@@ -36,4 +36,5 @@ What becomes easier or harder, and what follow-up work this creates.
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | accepted |
 | [0002](0002-scope-of-milestone-m0.md) | Scope of milestone M0 | accepted |
 | [0003](0003-tolerance-calibration-and-dimensionless-values.md) | Tolerance calibration and dimensionless values | accepted |
+| [0004](0004-boolean-engine-decision-gate.md) | Boolean engine decision gate | accepted |
 | [0005](0005-publish-only-from-a-public-repository.md) | Publish only from a public repository | accepted |
