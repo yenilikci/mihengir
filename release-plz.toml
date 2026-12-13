@@ -1,0 +1,51 @@
+# release-plz configuration. See ADR 0002 for the release conventions.
+
+[workspace]
+changelog_config = "cliff.toml"
+# Only mihengir-cli keeps a changelog: the single CHANGELOG.md at the root.
+changelog_update = false
+# cargo-dist creates the GitHub release from the tag.
+git_release_enable = false
+# Only mihengir-cli is tagged.
+git_tag_enable = false
+pr_labels = ["release"]
+
+[[package]]
+name = "mihengir-cli"
+changelog_update = true
+changelog_path = "./CHANGELOG.md"
+changelog_include = [
+    "mihengir",
+    "mihengir-io",
+    "mihengir-kernel",
+    "mihengir-render",
+    "mihengir-script",
+    "mihengir-wasm",
+]
+git_tag_enable = true
+git_tag_name = "v{{ version }}"
+version_group = "mihengir"
+
+[[package]]
+name = "mihengir"
+version_group = "mihengir"
+
+[[package]]
+name = "mihengir-io"
+version_group = "mihengir"
+
+[[package]]
+name = "mihengir-kernel"
+version_group = "mihengir"
+
+[[package]]
+name = "mihengir-render"
+version_group = "mihengir"
+
+[[package]]
+name = "mihengir-script"
+version_group = "mihengir"
+
+[[package]]
+name = "mihengir-wasm"
+version_group = "mihengir"
