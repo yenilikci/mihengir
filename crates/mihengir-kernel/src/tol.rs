@@ -1,0 +1,319 @@
+//! Every tolerance the kernel uses.
+//!
+//! This module is the only place where the kernel compares against an
+//! epsilon (plan, section 2: one tolerance module). Each constant states what
+//! it bounds, why it has its value and where it is used. Code elsewhere names
+//! these constants; it never writes a tolerance literal. Adding a tolerance
+//! means adding it here, with the same three answers.
+//!
+//! Lengths are in millimetres and angles in radians, carried by [`Length`] and
+//! [`Angle`]. The values are calibrated together: [`LINEAR_RESOLUTION`] is
+//! chosen against [`MAX_MODEL_EXTENT`] and the spacing of `f64`, and the
+//! others derive from it. The `const` assertions at the end of the module
+//! check the relations at compile time.
+//!
+//! Tessellation does not use one fixed tolerance: plan section 3.1 makes it a
+//! chord deviation chosen per use, carried by [`ChordDeviation`].
+
+use crate::math::{Angle, Length};
+
+/// Largest coordinate magnitude, in millimetres, for which the tolerances in
+/// this module are calibrated: 100 m.
+///
+/// **Bounds** the size of a model: every coordinate is expected to lie within
+/// ±`MAX_MODEL_EXTENT` of the origin.
+///
+/// **Why** 1e5 mm: it covers mechanical parts, assemblies and buildings with
+/// room to spare, and at that magnitude the spacing of `f64` values is
+/// 2⁻³⁶ mm ≈ 1.46e-11 mm, so [`LINEAR_RESOLUTION`] stays more than 6e4 units
+/// in the last place above rounding noise.
+///
+/// **Used** to derive [`ANGULAR_RESOLUTION`]. Rejecting input beyond this
+/// extent with a diagnostic belongs to the validity check (milestone M1).
+pub const MAX_MODEL_EXTENT: Length = Length::from_mm(1e5);
+
+/// Distance below which two points are the same point: 1e-6 mm (1 nm).
+///
+/// **Bounds** the positional error the kernel tolerates anywhere: a vertex
+/// within this distance of a surface lies on it, two vertices within this
+/// distance coincide, and a vector shorter than this has no direction.
+///
+/// **Why** 1e-6 mm: it is far below any manufacturing tolerance, yet more
+/// than 6e4 units in the last place of a coordinate at [`MAX_MODEL_EXTENT`],
+/// which leaves room for the rounding error that chains of transforms and
+/// intersections accumulate.
+///
+/// **Used** by [`UnitVector3::new`](crate::math::UnitVector3::new) to reject
+/// zero vectors, and as the base of [`SURFACE_COINCIDENCE`],
+/// [`NEWTON_CONVERGENCE`], [`MIN_CHORD_DEVIATION`] and
+/// [`parameter_resolution`]. Validity checks (vertices and edges on their
+/// surfaces) will compare against it.
+pub const LINEAR_RESOLUTION: Length = Length::from_mm(1e-6);
+
+/// Angle below which two directions are parallel: 1e-11 rad.
+///
+/// **Bounds** the angular error the kernel tolerates between directions that
+/// are meant to be equal, such as the axes of two coaxial cylinders.
+///
+/// **Why** [`LINEAR_RESOLUTION`] / [`MAX_MODEL_EXTENT`]: two lines through a
+/// common point that differ by this angle stay within the linear resolution
+/// of each other across the whole model extent, so a parallelism decision
+/// never contradicts a coincidence decision.
+///
+/// **Used** as the base of [`SURFACE_COINCIDENCE_ANGLE`]; parallelism tests in
+/// the analytic intersection classification (milestone M1) will compare
+/// against it.
+pub const ANGULAR_RESOLUTION: Angle =
+    Angle::from_radians(LINEAR_RESOLUTION.mm() / MAX_MODEL_EXTENT.mm());
+
+/// Smallest angle between two directions for them to span a plane: 1e-4 rad.
+///
+/// **Bounds** how close to parallel two directions may be when the kernel
+/// derives a perpendicular direction from them by Gram–Schmidt or a cross
+/// product, as when it builds a frame from a normal and a reference
+/// direction.
+///
+/// **Why** 1e-4 rad: the derived direction carries a relative error of about
+/// four units in the last place divided by the sine of the angle, so at
+/// 1e-4 rad it is accurate to about 4 × 2.2e-16 / 1e-4 ≈ 9e-12 rad, inside
+/// [`ANGULAR_RESOLUTION`]. Closer to parallel, the result would be less
+/// accurate than the kernel promises, so construction fails instead.
+///
+/// **Used** by [`Frame::new`](crate::math::Frame::new).
+pub const MIN_SPANNING_ANGLE: Angle = Angle::from_radians(1e-4);
+
+/// Residual at which Newton iteration on a geometric problem has converged:
+/// 1e-8 mm.
+///
+/// **Bounds** the distance, in millimetres, between a refined point and the
+/// exact surfaces or curves it is solved onto.
+///
+/// **Why** [`LINEAR_RESOLUTION`] / 100: re-anchored vertices (plan section
+/// 3.2, step 4) must land well inside the linear resolution so that validity
+/// checks pass with margin and errors do not accumulate across successive
+/// booleans. At [`MAX_MODEL_EXTENT`] it is still about 700 units in the last
+/// place, so the iteration can reach it.
+///
+/// **Used** by
+/// [`NewtonSettings::GEOMETRIC`](crate::math::NewtonSettings::GEOMETRIC).
+pub const NEWTON_CONVERGENCE: Length = Length::from_mm(LINEAR_RESOLUTION.mm() / 100.0);
+
+/// Distance within which two surfaces are interned as one: equal to
+/// [`LINEAR_RESOLUTION`].
+///
+/// **Bounds** the difference in a distance-valued defining parameter (plane
+/// offset, axis position, radius) of two surfaces that the surface registry
+/// (plan section 3.1) unifies into one canonical instance.
+///
+/// **Why** equal to the linear resolution: a looser value would unify
+/// surfaces whose vertices then lie off the canonical surface by more than
+/// the resolution; a tighter value would leave pairs of surfaces that every
+/// validity check treats as coincident but the registry treats as distinct.
+///
+/// **Used** by the surface registry (milestone M1).
+pub const SURFACE_COINCIDENCE: Length = LINEAR_RESOLUTION;
+
+/// Angle within which two surfaces are interned as one: equal to
+/// [`ANGULAR_RESOLUTION`].
+///
+/// **Bounds** the difference in a direction-valued defining parameter (plane
+/// normal, cylinder or cone axis) of two surfaces that the surface registry
+/// unifies.
+///
+/// **Why** equal to the angular resolution, for the reason given at
+/// [`SURFACE_COINCIDENCE`]: within it, the two surfaces stay within the
+/// linear resolution of each other across the model extent.
+///
+/// **Used** by the surface registry (milestone M1).
+pub const SURFACE_COINCIDENCE_ANGLE: Angle = ANGULAR_RESOLUTION;
+
+/// Smallest accepted [`ChordDeviation`]: 1e-4 mm.
+///
+/// **Bounds** how fine a tessellation may be requested.
+///
+/// **Why** 100 × [`LINEAR_RESOLUTION`]: tessellation vertices are accurate
+/// to the linear resolution, so below this value their position error would
+/// be more than 1% of the deviation being asked for, and the triangle count
+/// grows without improving the result.
+///
+/// **Used** by [`ChordDeviation::new`].
+pub const MIN_CHORD_DEVIATION: Length = Length::from_mm(100.0 * LINEAR_RESOLUTION.mm());
+
+/// Parameter-space tolerance for a curve or surface parameter.
+///
+/// `speed` is how far the point moves per unit of the parameter, the norm of
+/// the partial derivative: the radius for an angle parameter, 1 mm per mm for
+/// an arc-length parameter. The result, [`LINEAR_RESOLUTION`] / `speed`, is
+/// the parameter difference below which two parameter values name the same
+/// point, in the parameter's own unit.
+///
+/// **Bounds** coincidence decisions made in parameter space, such as merging
+/// boundary samples before triangulating a face or wrapping a value across
+/// the seam of a periodic surface.
+///
+/// **Why** derived, not fixed: parameters of the analytic surfaces mix
+/// lengths and angles, so no single number is right for all of them. Mapping
+/// the linear resolution through the speed keeps parameter-space and
+/// model-space decisions consistent.
+///
+/// **Used** by tessellation in parameter space (milestone M1).
+///
+/// # Errors
+///
+/// [`ToleranceError::DegenerateParametrization`] if `speed` is not a positive
+/// finite length: the parametrization does not move the point, so no
+/// parameter difference is meaningful.
+pub fn parameter_resolution(speed: Length) -> Result<f64, ToleranceError> {
+    if speed.mm().is_finite() && speed > Length::ZERO {
+        Ok(LINEAR_RESOLUTION / speed)
+    } else {
+        Err(ToleranceError::DegenerateParametrization { speed })
+    }
+}
+
+/// Largest distance between a tessellation and the exact geometry it
+/// approximates, in millimetres, chosen per use (plan section 3.1).
+///
+/// The presets cover the three uses the plan names; [`ChordDeviation::new`]
+/// accepts any other value from [`MIN_CHORD_DEVIATION`] up.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub struct ChordDeviation(Length);
+
+impl ChordDeviation {
+    /// For previews and rendered views: 0.05 mm.
+    ///
+    /// Below the size of a pixel for a 200 mm part shown 2000 pixels wide, so
+    /// facets are not visible, while curved faces stay cheap to draw.
+    pub const PREVIEW: Self = Self(Length::from_mm(0.05));
+
+    /// For the proxy mesh of the boolean engine: 0.01 mm.
+    ///
+    /// The proxy decides topology only; its vertices are re-anchored on the
+    /// exact surfaces afterwards (plan section 3.2). It must resolve features
+    /// a few tenths of a millimetre wide and stay cheap enough for hundreds
+    /// of holes in one plate.
+    pub const BOOLEAN_PROXY: Self = Self(Length::from_mm(0.01));
+
+    /// For mesh export (STL, 3MF, glTF): 0.005 mm.
+    ///
+    /// The exported triangles are the final geometry, so the deviation is
+    /// an order of magnitude below the resolution of common 3D printers and
+    /// below the proxy deviation.
+    pub const EXPORT: Self = Self(Length::from_mm(0.005));
+
+    /// A chord deviation of `deviation`.
+    ///
+    /// # Errors
+    ///
+    /// [`ToleranceError::ChordDeviationOutOfRange`] if `deviation` is below
+    /// [`MIN_CHORD_DEVIATION`] or not finite.
+    pub fn new(deviation: Length) -> Result<Self, ToleranceError> {
+        if deviation.mm().is_finite() && deviation >= MIN_CHORD_DEVIATION {
+            Ok(Self(deviation))
+        } else {
+            Err(ToleranceError::ChordDeviationOutOfRange { given: deviation })
+        }
+    }
+
+    /// The deviation as a length.
+    #[must_use]
+    pub const fn length(self) -> Length {
+        self.0
+    }
+}
+
+/// An invalid tolerance request.
+#[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ToleranceError {
+    /// A chord deviation below [`MIN_CHORD_DEVIATION`] or not finite.
+    #[error("chord deviation {given} is out of range: it must be finite and at least {min}", min = MIN_CHORD_DEVIATION)]
+    ChordDeviationOutOfRange {
+        /// The deviation that was asked for.
+        given: Length,
+    },
+    /// A parametrization whose speed is zero, negative or not finite.
+    #[error("parametric speed {speed} is not a positive finite length")]
+    DegenerateParametrization {
+        /// The speed that was given.
+        speed: Length,
+    },
+}
+
+impl ToleranceError {
+    /// The stable code of this error, for diagnostics and documentation.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::ChordDeviationOutOfRange { .. } => "E_CHORD_DEVIATION_OUT_OF_RANGE",
+            Self::DegenerateParametrization { .. } => "E_DEGENERATE_PARAMETRIZATION",
+        }
+    }
+}
+
+// The relations the documentation above relies on, checked at compile time.
+const _: () = {
+    assert!(NEWTON_CONVERGENCE.mm() < LINEAR_RESOLUTION.mm());
+    assert!(LINEAR_RESOLUTION.mm() < MIN_CHORD_DEVIATION.mm());
+    assert!(MIN_CHORD_DEVIATION.mm() <= ChordDeviation::EXPORT.0.mm());
+    assert!(ChordDeviation::EXPORT.0.mm() <= ChordDeviation::BOOLEAN_PROXY.0.mm());
+    assert!(ChordDeviation::BOOLEAN_PROXY.0.mm() <= ChordDeviation::PREVIEW.0.mm());
+    assert!(ANGULAR_RESOLUTION.radians() < MIN_SPANNING_ANGLE.radians());
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn angular_resolution_keeps_lines_within_linear_resolution_across_the_extent() {
+        let drift = MAX_MODEL_EXTENT * ANGULAR_RESOLUTION.radians();
+        assert!(drift <= LINEAR_RESOLUTION * (1.0 + f64::EPSILON));
+    }
+
+    #[test]
+    fn chord_deviation_accepts_the_minimum_and_rejects_less() {
+        assert_eq!(
+            ChordDeviation::new(MIN_CHORD_DEVIATION).map(ChordDeviation::length),
+            Ok(MIN_CHORD_DEVIATION)
+        );
+        let below = MIN_CHORD_DEVIATION * 0.5;
+        assert_eq!(
+            ChordDeviation::new(below),
+            Err(ToleranceError::ChordDeviationOutOfRange { given: below })
+        );
+        assert!(ChordDeviation::new(Length::from_mm(f64::NAN)).is_err());
+        assert!(ChordDeviation::new(Length::from_mm(f64::INFINITY)).is_err());
+    }
+
+    #[test]
+    fn parameter_resolution_maps_linear_resolution_through_the_speed() {
+        // An angle parameter on a circle of radius 10 mm.
+        assert_eq!(
+            parameter_resolution(Length::from_mm(10.0)),
+            Ok(LINEAR_RESOLUTION.mm() / 10.0)
+        );
+        // An arc-length parameter.
+        assert_eq!(
+            parameter_resolution(Length::from_mm(1.0)),
+            Ok(LINEAR_RESOLUTION.mm())
+        );
+        for speed in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let speed = Length::from_mm(speed);
+            assert!(parameter_resolution(speed).is_err());
+        }
+    }
+
+    #[test]
+    fn error_codes_are_stable() {
+        let given = Length::ZERO;
+        assert_eq!(
+            ToleranceError::ChordDeviationOutOfRange { given }.code(),
+            "E_CHORD_DEVIATION_OUT_OF_RANGE"
+        );
+        assert_eq!(
+            ToleranceError::DegenerateParametrization { speed: given }.code(),
+            "E_DEGENERATE_PARAMETRIZATION"
+        );
+    }
+}

@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 524628d29643700dd8bb053d25e28bd1c1bea4a8608ceb625c56943d30765a90 # shrinks to (a, x) = (Interval { lo: 0.0, hi: 0.0 }, 0.0), (b, y) = (Interval { lo: 0.0, hi: 0.0 }, 0.0)
+cc e647006deaad292dc6b46c51d05683b2ce95dd23a99798a42f59dcd57e5bcb1a # shrinks to (a, x) = (Interval { lo: 0.0, hi: 0.0 }, 0.0)
