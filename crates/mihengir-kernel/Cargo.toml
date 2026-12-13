@@ -10,5 +10,14 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
+[dependencies]
+glam.workspace = true
+libm.workspace = true
+robust.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
 [lints]
 workspace = true
