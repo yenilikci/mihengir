@@ -1,0 +1,16 @@
+# mihengir
+
+> A solid-modelling engine for AI agents, written in Rust: exact B-rep geometry, verified results and a Starlark scripting surface. Pre-alpha: the repository foundation exists, the kernel does not yet.
+
+The engine is not usable for modelling yet. The scripting language reference, the agent cheat sheet and the MCP tool schemas will be generated from one builtin registry and linked here when they exist.
+
+## Docs
+
+- [README](https://github.com/yenilikci/mihengir/blob/main/README.md): what the project is and its status
+- [Project plan](https://github.com/yenilikci/mihengir/blob/main/docs/src/explanation/plan.md): architecture, roadmap and design principles
+- [Architecture decision records](https://github.com/yenilikci/mihengir/blob/main/docs/src/adr/README.md)
+
+## Contributing
+
+- [CONTRIBUTING](https://github.com/yenilikci/mihengir/blob/main/CONTRIBUTING.md): setup, conventions, DCO
+- [AGENTS](https://github.com/yenilikci/mihengir/blob/main/AGENTS.md): rules for coding agents working in the repository
