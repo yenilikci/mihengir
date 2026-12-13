@@ -1,0 +1,37 @@
+# Architecture decision records
+
+An architecture decision record (ADR) captures one decision that refines or changes the [project plan](../explanation/plan.md): the context, the decision and its consequences.
+
+## Process
+
+1. Copy the template below to `NNNN-short-title.md` with the next free number.
+2. Open a pull request with the ADR, alone or together with the change it describes.
+3. The ADR is accepted when the pull request is merged. Accepted ADRs are not edited afterwards, except to mark them superseded; a changed decision gets a new ADR.
+
+## Template
+
+```markdown
+# NNNN Title
+
+- Status: proposed | accepted | superseded by NNNN
+- Date: YYYY-MM-DD
+
+## Context
+
+What forces are at play, and what problem needs a decision.
+
+## Decision
+
+What we will do.
+
+## Consequences
+
+What becomes easier or harder, and what follow-up work this creates.
+```
+
+## Index
+
+| # | Title | Status |
+|---|---|---|
+| [0001](0001-record-architecture-decisions.md) | Record architecture decisions | accepted |
+| [0002](0002-scope-of-milestone-m0.md) | Scope of milestone M0 | accepted |

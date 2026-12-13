@@ -1,0 +1,10 @@
+[book]
+title = "mihengir"
+description = "A solid-modelling engine for AI agents, written in Rust"
+authors = ["The mihengir contributors"]
+language = "en"
+src = "src"
+
+[output.html]
+git-repository-url = "https://github.com/yenilikci/mihengir"
+edit-url-template = "https://github.com/yenilikci/mihengir/edit/main/docs/{path}"
