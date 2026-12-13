@@ -1,0 +1,67 @@
+//! The boolean torture corpus (plan section 3.2, ADR 0004).
+//!
+//! The CI subset runs on every pull request, on Linux, macOS, Windows and
+//! WebAssembly (WASI). Besides the criteria it pins the hash of every output
+//! bit: a different hash on any platform means the engine is not
+//! deterministic there, or that its output changed.
+//!
+//! The full corpus of 10,000 pairs is ignored by default. It pins the cases
+//! the engine is known to fail, so that a fix or a new failure shows. Run it
+//! with
+//!
+//! ```text
+//! cargo test --release -p mihengir-bench-robustness --test corpus -- --ignored --nocapture
+//! ```
+
+use mihengir_bench_robustness::check::run;
+
+/// The corpus seed: "mihengir" in ASCII.
+const SEED: u64 = 0x6D69_6865_6E67_6972;
+
+/// Cases in the CI subset: 50 per family.
+const CI_CASES: u64 = 200;
+
+/// The hash of every output of the CI subset, identical on every platform.
+const CI_HASH: u64 = 0x6380_BEFA_B69B_6C6D;
+
+#[test]
+fn ci_subset_meets_every_criterion_with_the_pinned_output() {
+    let summary = run(SEED, 0..CI_CASES);
+    println!("{summary}");
+    assert!(summary.failures.is_empty(), "{summary}");
+    assert_eq!(summary.hash, CI_HASH, "the output bits changed:\n{summary}");
+}
+
+/// The cases of the full corpus that `boolmesh` 0.2.3 gets wrong (ADR 0004):
+/// a union of a box with a lengthened copy that shares its faces, in a
+/// rotated frame (1642, 6546, 8254, 8654) or moved by 4.1e-5 mm (6803), and a
+/// difference of such a pair that leaves a zero-volume shell with a triangle
+/// off its source face (794). Swapping the operands of the unions gives the
+/// right result.
+const KNOWN_FAILURES: [u64; 6] = [794, 1642, 6546, 6803, 8254, 8654];
+
+#[test]
+#[ignore = "10,000 pairs, about 15 s in release; see the module documentation"]
+fn full_corpus_fails_only_the_known_cases() {
+    let summary = run(SEED, 0..10_000);
+    println!("{summary}");
+    let failed: Vec<u64> = summary.failures.iter().map(|f| f.index).collect();
+    assert_eq!(failed, KNOWN_FAILURES, "{summary}");
+}
+
+/// Known failures for two more seeds, which widen the sample to 90,000
+/// operations (ADR 0004): unions of boxes sharing faces (seed 1: 734, 1302;
+/// seed 2: 9809), a difference of a box and a copy offset by 7.6e-4 mm
+/// (seed 1: 9975) and a zero-volume shell (seed 2: 9990).
+const MORE_SEEDS: [(u64, &[u64]); 2] = [(1, &[734, 1302, 9975]), (2, &[9809, 9990])];
+
+#[test]
+#[ignore = "20,000 pairs, about 30 s in release; see the module documentation"]
+fn more_seeds_fail_only_the_known_cases() {
+    for (seed, known) in MORE_SEEDS {
+        let summary = run(seed, 0..10_000);
+        println!("seed {seed}: {summary}");
+        let failed: Vec<u64> = summary.failures.iter().map(|f| f.index).collect();
+        assert_eq!(failed, known, "seed {seed}: {summary}");
+    }
+}

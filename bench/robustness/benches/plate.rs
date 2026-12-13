@@ -1,0 +1,54 @@
+//! Times the plate with 400 holes (plan section 3.2: under 0.5 s native).
+//!
+//! ```text
+//! cargo bench -p mihengir-bench-robustness --bench plate
+//! ```
+//!
+//! Each layout is run five times; the median is reported. The process fails
+//! when the median for 10 mm proxy cells exceeds the budget.
+
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use mihengir_bench_robustness::plate::plate;
+use mihengir_kernel::boolean::{BooleanOp, mesh_boolean};
+
+const BUDGET: Duration = Duration::from_millis(500);
+const RUNS: usize = 5;
+/// Cells per side of the face grid: one square of 200 mm, 50 mm, 20 mm and
+/// 10 mm. The last is the gated layout.
+const LAYOUTS: [u32; 4] = [1, 4, 10, 20];
+
+fn main() -> ExitCode {
+    let mut gated = Duration::ZERO;
+    for cells in LAYOUTS {
+        let p = plate(20, cells);
+        let mut times = Vec::with_capacity(RUNS);
+        let mut triangles = 0;
+        for _ in 0..RUNS {
+            let start = Instant::now();
+            let result = mesh_boolean(&p.plate, &p.holes, BooleanOp::Difference);
+            times.push(start.elapsed());
+            match result {
+                Ok(result) => triangles = result.mesh().triangles().len(),
+                Err(error) => {
+                    eprintln!("plate: {}: {error}", error.code());
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        times.sort_unstable();
+        let median = times[RUNS / 2];
+        println!(
+            "plate, 400 holes, {cells}x{cells} face cells: median {median:?} (min {:?}, max {:?}), {triangles} triangles",
+            times[0],
+            times[RUNS - 1]
+        );
+        gated = median;
+    }
+    if gated > BUDGET {
+        eprintln!("plate: median {gated:?} exceeds the budget of {BUDGET:?}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}

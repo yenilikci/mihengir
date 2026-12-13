@@ -118,7 +118,7 @@ Classical B-rep booleans compute surface–surface intersections first and are f
 4. **Re-anchor.** Every vertex is projected by Newton iteration onto the two or three exact surfaces that meet there. The proxy offset from step 1 disappears here. Errors do not accumulate across successive booleans.
 5. **Verify.** Validity check, operation contracts (section 3.5), and a membership test: sample points classified against the operands at an independent, finer tolerance must agree with the result. On disagreement, refine the proxy and retry; after the retry budget, fail with a diagnostic.
 
-**Engine choice** is a decision gate in M1. Candidate: the `boolmesh` crate (pure Rust, `f64`, MPL-2.0). Fallback: an in-house implementation written from the published algorithm descriptions. Acceptance criteria either way:
+**Engine choice** is a decision gate in M1, decided in [ADR 0004](../adr/0004-boolean-engine-decision-gate.md). Candidate: the `boolmesh` crate (pure Rust, `f64`, MPL-2.0). Fallback: an in-house implementation written from the published algorithm descriptions. Acceptance criteria either way:
 
 | Criterion | Target |
 |---|---|
@@ -457,7 +457,7 @@ Organic sculpting, rigging and animation, texture painting, photorealistic rende
 ## 13. Decisions still open
 
 1. Script file extension: `.star` gives free syntax highlighting everywhere.
-2. Whether to accept the MPL-2.0 boolean dependency or go in-house from the start.
+2. ~~Whether to accept the MPL-2.0 boolean dependency or go in-house from the start.~~ Decided in [ADR 0004](../adr/0004-boolean-engine-decision-gate.md): `boolmesh`, on conditions.
 3. Which models and how much budget for the agent benchmark.
 
 ---

@@ -65,6 +65,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
+name = "boolmesh"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4f785094b038622ef6fd5865a00570e68394731d56ac1c44b6447287f4e21ef8"
+dependencies = [
+ "glam 0.32.1",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -162,6 +171,12 @@ dependencies = [
 
 [[package]]
 name = "glam"
+version = "0.32.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f70749695b063ecbf6b62949ccccde2e733ec3ecbbd71d467dca4e5c6c97cca0"
+
+[[package]]
+name = "glam"
 version = "0.34.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
@@ -204,6 +219,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mihengir-bench-robustness"
+version = "0.0.0"
+dependencies = [
+ "glam 0.34.3",
+ "libm",
+ "mihengir-kernel",
+]
+
+[[package]]
 name = "mihengir-cli"
 version = "0.0.0"
 dependencies = [
@@ -219,7 +243,8 @@ version = "0.0.0"
 name = "mihengir-kernel"
 version = "0.0.0"
 dependencies = [
- "glam",
+ "boolmesh",
+ "glam 0.34.3",
  "libm",
  "proptest",
  "robust",

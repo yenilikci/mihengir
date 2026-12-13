@@ -70,6 +70,24 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --package mihengir-wasm --target wasm32-unknown-unknown --locked
 
+  # The torture corpus pins the hash of every output bit; running it under
+  # WASI checks that WebAssembly gives the same bits as the test matrix.
+  wasm-determinism:
+    name: wasm determinism
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install && rustup target add wasm32-wasip1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: wasmtime
+      - run: cargo test --package mihengir-bench-robustness --test corpus --target wasm32-wasip1 --locked
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
+
   docs:
     name: docs
     runs-on: ubuntu-latest
