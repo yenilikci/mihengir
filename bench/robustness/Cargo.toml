@@ -1,0 +1,22 @@
+[package]
+name = "mihengir-bench-robustness"
+description = "Boolean torture corpus and plate benchmark of the mihengir engine"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+glam.workspace = true
+libm.workspace = true
+mihengir-kernel.workspace = true
+
+[[bench]]
+name = "plate"
+harness = false
+
+[lints]
+workspace = true
