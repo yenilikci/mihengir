@@ -7,6 +7,9 @@
 //! - [`tol`]: every tolerance the kernel uses, with its value and reason.
 //! - [`math`]: unit-carrying scalars, points and vectors, frames and rigid
 //!   transforms, intervals, exact predicates and a damped Newton solver.
+//! - [`mesh`]: indexed triangle meshes with per-triangle source tags, a
+//!   closed-manifold check and signed volume.
 
 pub mod math;
+pub mod mesh;
 pub mod tol;

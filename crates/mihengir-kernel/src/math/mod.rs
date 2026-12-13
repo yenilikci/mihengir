@@ -1,6 +1,7 @@
 //! Math foundations of the kernel.
 //!
-//! - Units: [`Length`] in millimetres and [`Angle`] in radians. Public
+//! - Units: [`Length`] in millimetres and [`Angle`] in radians, with
+//!   [`Area`] and [`Volume`] for measured quantities. Public
 //!   signatures carry these instead of bare floats; constructors and
 //!   accessors name the unit (`from_mm`, `radians`). Dimensionless numbers,
 //!   such as parameters, cosines and the bounds of an [`Interval`], stay
@@ -46,5 +47,5 @@ pub use interval::Interval;
 pub use newton::{NewtonFailure, NewtonFailureReason, NewtonSettings, NewtonSolution};
 pub use predicates::{Sign, in_circle, in_sphere, orient2d, orient3d};
 pub use transform::{Frame, RigidTransform};
-pub use units::{Angle, Length};
+pub use units::{Angle, Area, Length, Volume};
 pub use vector::{Point3, UnitVector3, Vector3};

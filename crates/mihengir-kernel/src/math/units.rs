@@ -168,6 +168,96 @@ impl Mul<f64> for Angle {
     }
 }
 
+/// An area in square millimetres.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub struct Area(f64);
+
+impl Area {
+    /// Zero area.
+    pub const ZERO: Self = Self(0.0);
+
+    /// An area of `mm2` square millimetres.
+    #[must_use]
+    pub const fn from_mm2(mm2: f64) -> Self {
+        Self(mm2)
+    }
+
+    /// The area in square millimetres.
+    #[must_use]
+    pub const fn mm2(self) -> f64 {
+        self.0
+    }
+}
+
+impl fmt::Display for Area {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} mm²", self.0)
+    }
+}
+
+impl Add for Area {
+    type Output = Self;
+    fn add(self, rhs: Self) -> Self {
+        Self(self.0 + rhs.0)
+    }
+}
+
+/// A volume in cubic millimetres. Signed volumes are negative for inside-out
+/// solids.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub struct Volume(f64);
+
+impl Volume {
+    /// Zero volume.
+    pub const ZERO: Self = Self(0.0);
+
+    /// A volume of `mm3` cubic millimetres.
+    #[must_use]
+    pub const fn from_mm3(mm3: f64) -> Self {
+        Self(mm3)
+    }
+
+    /// The volume in cubic millimetres.
+    #[must_use]
+    pub const fn mm3(self) -> f64 {
+        self.0
+    }
+
+    /// The absolute value.
+    #[must_use]
+    pub const fn abs(self) -> Self {
+        Self(self.0.abs())
+    }
+}
+
+impl fmt::Display for Volume {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} mm³", self.0)
+    }
+}
+
+impl Add for Volume {
+    type Output = Self;
+    fn add(self, rhs: Self) -> Self {
+        Self(self.0 + rhs.0)
+    }
+}
+
+impl Sub for Volume {
+    type Output = Self;
+    fn sub(self, rhs: Self) -> Self {
+        Self(self.0 - rhs.0)
+    }
+}
+
+/// A surface swept through a distance encloses a volume.
+impl Mul<Area> for Length {
+    type Output = Volume;
+    fn mul(self, rhs: Area) -> Volume {
+        Volume(self.0 * rhs.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use core::f64::consts::{FRAC_PI_2, FRAC_PI_6, PI};
@@ -186,6 +276,21 @@ mod tests {
         assert_eq!(a / b, 2.0);
         assert_eq!((-a).abs(), a);
         assert_eq!(a.to_string(), "3 mm");
+    }
+
+    #[test]
+    fn area_and_volume_carry_their_units() {
+        let area = Area::from_mm2(2.0) + Area::from_mm2(1.0);
+        assert_eq!(area.mm2(), 3.0);
+        assert_eq!(area.to_string(), "3 mm²");
+        let volume = Length::from_mm(2.0) * area;
+        assert_eq!(volume.mm3(), 6.0);
+        assert_eq!(
+            (volume - Volume::from_mm3(8.0)).abs(),
+            Volume::from_mm3(2.0)
+        );
+        assert_eq!((volume + Volume::ZERO).to_string(), "6 mm³");
+        assert_eq!(Area::ZERO.mm2(), 0.0);
     }
 
     #[test]

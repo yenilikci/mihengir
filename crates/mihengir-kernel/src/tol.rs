@@ -15,7 +15,7 @@
 //! Tessellation does not use one fixed tolerance: plan section 3.1 makes it a
 //! chord deviation chosen per use, carried by [`ChordDeviation`].
 
-use crate::math::{Angle, Length};
+use crate::math::{Angle, Area, Length, Volume};
 
 /// Largest coordinate magnitude, in millimetres, for which the tolerances in
 /// this module are calibrated: 100 m.
@@ -46,8 +46,10 @@ pub const MAX_MODEL_EXTENT: Length = Length::from_mm(1e5);
 /// **Used** by [`UnitVector3::new`](crate::math::UnitVector3::new) to reject
 /// zero vectors, and as the base of [`SURFACE_COINCIDENCE`],
 /// [`NEWTON_CONVERGENCE`], [`MIN_CHORD_DEVIATION`] and
-/// [`parameter_resolution`]. Validity checks (vertices and edges on their
-/// surfaces) will compare against it.
+/// [`parameter_resolution`]. The boolean engine's plane lookup and the
+/// torture corpus decide with it whether a triangle lies on a face plane.
+/// Validity checks (vertices and edges on their surfaces) will compare
+/// against it.
 pub const LINEAR_RESOLUTION: Length = Length::from_mm(1e-6);
 
 /// Angle below which two directions are parallel: 1e-11 rad.
@@ -169,6 +171,24 @@ pub fn parameter_resolution(speed: Length) -> Result<f64, ToleranceError> {
     } else {
         Err(ToleranceError::DegenerateParametrization { speed })
     }
+}
+
+/// Volume below which two solids bounded by `area` are the same solid.
+///
+/// **Bounds** the volume difference between two solids whose boundaries
+/// agree everywhere within [`LINEAR_RESOLUTION`]: the boundary of area
+/// `area`, moved by at most that distance, sweeps at most
+/// [`LINEAR_RESOLUTION`] × `area`.
+///
+/// **Why** derived, not fixed: a fixed volume would be too strict for large
+/// solids and too loose for small ones. Tying it to the linear resolution
+/// keeps volume decisions consistent with coincidence decisions.
+///
+/// **Used** by the boolean torture corpus to compare the volume of a result
+/// with its reference, where `area` is the summed area of both operands.
+#[must_use]
+pub fn volume_resolution(area: Area) -> Volume {
+    LINEAR_RESOLUTION * area
 }
 
 /// Largest distance between a tessellation and the exact geometry it
@@ -302,6 +322,15 @@ mod tests {
             let speed = Length::from_mm(speed);
             assert!(parameter_resolution(speed).is_err());
         }
+    }
+
+    #[test]
+    fn volume_resolution_is_the_boundary_swept_by_the_linear_resolution() {
+        let area = Area::from_mm2(600.0);
+        assert_eq!(
+            volume_resolution(area).mm3(),
+            LINEAR_RESOLUTION.mm() * 600.0
+        );
     }
 
     #[test]
