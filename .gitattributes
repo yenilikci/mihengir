@@ -1,0 +1,13 @@
+* text=auto eol=lf
+
+*.png binary
+*.glb binary
+*.3mf binary
+*.stl -text diff
+
+# Golden outputs are compared byte for byte.
+tests/**/golden/** -text
+examples/**/*.golden.* -text
+
+Cargo.lock linguist-generated=false
+CHANGELOG.md linguist-generated=true

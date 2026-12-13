@@ -1,0 +1,24 @@
+[package]
+name = "mihengir-cli"
+description = "Command-line interface and MCP server of the mihengir solid-modelling engine"
+keywords = ["cad", "cli", "mcp", "solid-modeling", "3d"]
+categories = ["command-line-utilities", "graphics"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "mihengir"
+path = "src/main.rs"
+# The facade library is also called `mihengir`; its docs own that path.
+doc = false
+
+[dependencies]
+clap.workspace = true
+mihengir.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,26 @@
+name: Question
+description: Ask how to do something with mihengir.
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Open-ended conversations fit better in [Discussions](https://github.com/yenilikci/mihengir/discussions).
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What you want to do and what you tried.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Script or context
+      description: The relevant part of your script, if there is one.
+      render: python
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `mihengir --version`, if you have it installed.

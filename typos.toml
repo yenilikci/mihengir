@@ -1,0 +1,8 @@
+[files]
+extend-exclude = [
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
+    "CODE_OF_CONDUCT.md",
+    "CHANGELOG.md",
+    "Cargo.lock",
+]

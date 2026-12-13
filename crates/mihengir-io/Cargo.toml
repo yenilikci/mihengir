@@ -1,0 +1,14 @@
+[package]
+name = "mihengir-io"
+description = "File import and export for the mihengir solid-modelling engine"
+keywords = ["cad", "step", "stl", "3mf", "gltf"]
+categories = ["graphics", "encoding", "parser-implementations"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true

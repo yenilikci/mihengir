@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this software in research, please cite it as below."
+type: software
+title: "mihengir: a solid-modelling engine for AI agents"
+abstract: >-
+  A solid-modelling engine for AI agents, written in Rust, with exact B-rep
+  geometry, verified results and a Starlark scripting surface.
+authors:
+  - name: "The mihengir contributors"
+repository-code: "https://github.com/yenilikci/mihengir"
+url: "https://github.com/yenilikci/mihengir"
+license:
+  - MIT
+  - Apache-2.0
+keywords:
+  - CAD
+  - B-rep
+  - solid modelling
+  - AI agents
+  - Rust
