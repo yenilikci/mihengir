@@ -1,0 +1,7 @@
+/target/
+/docs/book/
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/
+*.profraw
+.DS_Store

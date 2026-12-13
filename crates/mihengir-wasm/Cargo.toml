@@ -1,0 +1,21 @@
+[package]
+name = "mihengir-wasm"
+description = "WebAssembly bindings of the mihengir solid-modelling engine"
+keywords = ["cad", "wasm", "webassembly", "solid-modeling", "3d"]
+categories = ["wasm", "graphics"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+mihengir.workspace = true
+wasm-bindgen.workspace = true
+
+[lints]
+workspace = true

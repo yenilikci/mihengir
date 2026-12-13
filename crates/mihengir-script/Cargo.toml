@@ -1,0 +1,14 @@
+[package]
+name = "mihengir-script"
+description = "Starlark scripting front-end of the mihengir solid-modelling engine"
+keywords = ["cad", "starlark", "scripting", "solid-modeling", "3d"]
+categories = ["graphics", "parser-implementations"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true

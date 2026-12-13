@@ -1,0 +1,21 @@
+[package]
+name = "mihengir"
+description = "Solid-modelling engine for AI agents: exact B-rep geometry with verified results"
+keywords = ["cad", "brep", "solid-modeling", "ai-agents", "3d"]
+categories = ["graphics", "mathematics", "science"]
+readme = "../../README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+mihengir-io.workspace = true
+mihengir-kernel.workspace = true
+mihengir-render.workspace = true
+mihengir-script.workspace = true
+
+[lints]
+workspace = true

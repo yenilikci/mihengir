@@ -1,0 +1,14 @@
+[package]
+name = "mihengir-kernel"
+description = "Exact B-rep kernel of the mihengir solid-modelling engine"
+keywords = ["cad", "brep", "geometry", "solid-modeling", "3d"]
+categories = ["graphics", "mathematics", "science"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
