@@ -1,0 +1,55 @@
+name: Geometry failure
+description: An operation produced wrong, invalid or silently changed geometry, or failed where it should succeed.
+labels: ["geometry", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Geometry bugs become regression cases in the test corpus, so a script that reproduces the problem is required.
+  - type: textarea
+    id: script
+    attributes:
+      label: Reproduction script
+      description: A complete, minimal `.star` script. Remove everything that is not needed to show the problem.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+      description: What the geometry should be. Measurements help, for example a volume, a face count or a distance.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: What you got. Paste the build report or diagnostic as JSON if you have it.
+      render: json
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of failure
+      options:
+        - Wrong geometry reported as success
+        - Invalid solid (not closed, self-intersecting, wrong orientation)
+        - Operation failed but should succeed
+        - Unhelpful or wrong diagnostic
+        - Exported file is wrong or does not open elsewhere
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `mihengir --version`, or the commit you built.
+    validations:
+      required: true
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Attachments
+      description: Exported files or renders, if they help. Drag and drop them here.
