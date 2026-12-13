@@ -9,7 +9,10 @@
 //!   transforms, intervals, exact predicates and a damped Newton solver.
 //! - [`mesh`]: indexed triangle meshes with per-triangle source tags, a
 //!   closed-manifold check and signed volume.
+//! - [`boolean`]: the manifold mesh boolean on proxy meshes, with source
+//!   tags carried through to the result.
 
+pub mod boolean;
 pub mod math;
 pub mod mesh;
 pub mod tol;
