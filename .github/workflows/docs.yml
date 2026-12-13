@@ -20,7 +20,7 @@ jobs:
     name: Build the book
     # A Pages site is public even when its repository is private, and private
     # Pages needs a paid plan. CI builds the book on every pull request, so
-    # deploy only from a public repository (ADR 0004).
+    # deploy only from a public repository (ADR 0005).
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     steps:

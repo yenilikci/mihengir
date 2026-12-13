@@ -1,4 +1,4 @@
-# 0004 Publish only from a public repository
+# 0005 Publish only from a public repository
 
 - Status: accepted
 - Date: 2026-12-14
