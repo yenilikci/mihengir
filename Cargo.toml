@@ -19,6 +19,11 @@ mihengir-render = { path = "crates/mihengir-render", version = "0.0.0" }
 mihengir-script = { path = "crates/mihengir-script", version = "0.0.0" }
 
 clap = { version = "4.6", features = ["derive"] }
+glam = { version = "0.34.3", default-features = false, features = ["std", "f64", "libm"] }
+libm = "0.2.16"
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+robust = "1.2.0"
+thiserror = "2.0.21"
 wasm-bindgen = "0.2.130"
 
 [workspace.lints.rust]
