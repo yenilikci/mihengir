@@ -51,11 +51,11 @@ All eleven failing pairs are two boxes in a rotated frame, so their shared faces
 
 ### Determinism
 
-- The CI subset (200 pairs, 600 operations) pins an FNV-1a hash of every output bit. It is identical on macOS aarch64 natively and on `wasm32-wasip1` under Node's WASI, and CI checks it on Linux, macOS and Windows and, with a new job, under `wasmtime`.
+- The CI subset (200 pairs, 600 operations) pins an FNV-1a hash of every output bit. It is identical on macOS aarch64 natively, on `wasm32-wasip1` under Node's WASI, and in CI on Linux x86_64, macOS, Windows x86_64 and `wasm32-wasip1` under `wasmtime` (a new job).
 - All 90,000 operations of the three seeds give identical hashes on macOS aarch64 and `wasm32-wasip1` (`f274d80c9894d9b4`, `99c2f1e8d9236933` and `39eb20e5db74ed1d`). Repeated runs, in one process and across processes, are identical; the debug and release builds are identical.
 - Binary audit of the engine's code path (aarch64 release build, symbols and disassembly): no fused multiply-add instruction, no `powi`, and one platform transcendental, `acos`, called three times in `boolmesh::manifold::hmesh::Hmesh::new`. It is not reached through `glam`: forcing `glam` 0.32's `libm` feature leaves it in place. Platform `acos` implementations may differ in the last bit, so a platform could in principle diverge; no divergence has been observed.
 
-**Verdict: met on the platforms measured**, subject to the CI matrix on Linux and Windows x86_64 and to the `acos` caveat.
+**Verdict: met** on Linux, macOS, Windows and WASM, subject to the `acos` caveat.
 
 ### 400 holes in a plate
 
