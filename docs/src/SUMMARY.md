@@ -25,3 +25,4 @@
   - [0001 Record architecture decisions](adr/0001-record-architecture-decisions.md)
   - [0002 Scope of milestone M0](adr/0002-scope-of-milestone-m0.md)
   - [0003 Tolerance calibration and dimensionless values](adr/0003-tolerance-calibration-and-dimensionless-values.md)
+  - [0004 Publish only from a public repository](adr/0004-publish-only-from-a-public-repository.md)
