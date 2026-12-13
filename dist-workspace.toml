@@ -21,5 +21,8 @@ install-updater = false
 github-attestations = true
 # Attach a CycloneDX SBOM for each app
 cargo-cyclonedx = true
-# Dependabot updates the pinned actions in release.yml; do not fail the plan on that
+# Dependabot bumps the actions pinned in release.yml, so dist must not reject
+# a release.yml that differs from its template. The flip side: `dist generate`
+# skips release.yml while this is set. After changing this file or upgrading
+# dist, delete this line, run `dist generate`, then restore it.
 allow-dirty = ["ci"]

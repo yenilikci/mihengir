@@ -12,10 +12,13 @@ jobs:
   # v{version} tag, which starts the cargo-dist release workflow.
   release:
     name: Release
-    if: github.repository_owner == 'yenilikci'
+    # Nothing is published while the repository is private (ADR 0005).
+    if: github.repository_owner == 'yenilikci' && !github.event.repository.private
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Find the release PR a commit came from.
+      pull-requests: read
       # crates.io trusted publishing
       id-token: write
     steps:
@@ -34,7 +37,8 @@ jobs:
   # Opens or updates the release pull request with version bumps and changelog.
   release-pr:
     name: Release PR
-    if: github.repository_owner == 'yenilikci'
+    # Nothing is published while the repository is private (ADR 0005).
+    if: github.repository_owner == 'yenilikci' && !github.event.repository.private
     runs-on: ubuntu-latest
     permissions:
       contents: write

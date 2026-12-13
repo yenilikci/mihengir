@@ -179,9 +179,13 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
+          # An assignment, so that a failing rev-list stops the step under bash -e
+          # instead of looping over nothing.
+          commits=$(git rev-list --no-merges "$BASE..$HEAD")
           missing=0
-          for commit in $(git rev-list --no-merges "$BASE..$HEAD"); do
-            if ! git show -s --format=%B "$commit" | grep -q '^Signed-off-by: '; then
+          for commit in $commits; do
+            message=$(git show -s --format=%B "$commit")
+            if ! grep -q '^Signed-off-by: ' <<< "$message"; then
               echo "::error::Commit $commit has no Signed-off-by line. Amend it with 'git commit -s'."
               missing=1
             fi
