@@ -535,6 +535,62 @@ fn tracks<'a>(
     }
 }
 
+/// Halvings of a piece whose parameters turn too far. Not a tolerance: it
+/// bounds the work on a degenerate edge, and 16 halvings split a piece into
+/// 65,536.
+const MAX_TURN_HALVINGS: u32 = 16;
+
+/// `cuts` with pieces halved until each turns by at most a third of a
+/// period in every periodic parameter of `surface`, so that unwrapping
+/// within half a period of a piece's start is unambiguous. An edge whose
+/// parameters advance unevenly, such as a circle tilted against a sphere's
+/// axis, can turn by more than half a period in one of its
+/// [`PIECES_PER_EDGE`] pieces (ADR 0014). Ends at a singular point, where
+/// *u* is arbitrary, are not checked.
+fn within_turns(surface: &Surface, curve: &Curve, cuts: &[f64]) -> Result<Vec<f64>, GeomError> {
+    let periods = periods(surface);
+    if periods.iter().all(Option::is_none) {
+        return Ok(cuts.to_vec());
+    }
+    let at = |t: f64| -> Result<Option<[f64; 2]>, GeomError> {
+        let p = parameters(surface, curve.point(t))?;
+        Ok((!Sample::on(surface, p[0], p[1]).singular).then_some(p))
+    };
+    // The turn from `p` to `q`, per coordinate, taken within half a period.
+    let turn = |p: [f64; 2], q: [f64; 2]| {
+        let r = unwrap(p, q, periods);
+        [r[0] - p[0], r[1] - p[1]]
+    };
+    let mut out = vec![cuts[0]];
+    for w in cuts.windows(2) {
+        let mut stack = vec![(w[0], w[1], 0)];
+        while let Some((a, b, depth)) = stack.pop() {
+            let m = f64::midpoint(a, b);
+            let split = depth < MAX_TURN_HALVINGS
+                && match (at(a)?, at(m)?, at(b)?) {
+                    (Some(pa), Some(pm), Some(pb)) => {
+                        let (whole, first, second) = (turn(pa, pb), turn(pa, pm), turn(pm, pb));
+                        (0..2).any(|i| {
+                            periods[i].is_some_and(|period| {
+                                whole[i].abs() > period / 3.0
+                                    || (first[i] + second[i] - whole[i]).abs() > period / 2.0
+                            })
+                        })
+                    }
+                    _ => false,
+                };
+            if split {
+                // Second half pushed first, so that the first is cut first.
+                stack.push((m, b, depth + 1));
+                stack.push((a, m, depth + 1));
+            } else {
+                out.push(b);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Adds the pieces of the loop integral around `loop_id`, whose coedges
 /// are `tracks`, with inner integrals from `from_inner`, set to the
 /// loop's start if unset.
@@ -553,7 +609,7 @@ fn trace<'a>(
     let periods = periods(surface);
     let mut previous: Option<[f64; 2]> = None;
     for (curve, from, to) in tracks {
-        let cuts = cuts(curve, from, to);
+        let cuts = within_turns(surface, curve, &cuts(curve, from, to))?;
         for w in cuts.windows(2) {
             let (a, b) = (w[0], w[1]);
             let start_point = curve.point(a);

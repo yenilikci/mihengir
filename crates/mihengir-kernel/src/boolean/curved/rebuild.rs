@@ -672,9 +672,10 @@ fn chain_edge(
     }
     let key = (pair.0.min(pair.1), pair.0.max(pair.1));
     let mut candidates: Vec<Curve> = prepared.inherited.get(&key).cloned().unwrap_or_default();
+    let inherited = candidates.len();
     candidates.extend(sa.section(sb).unwrap_or_default());
-    let mut best: Option<(f64, Curve)> = None;
-    for curve in candidates {
+    let mut best: Option<(f64, usize, Curve)> = None;
+    for (index, curve) in candidates.into_iter().enumerate() {
         if corners.is_none() && curve.domain().period().is_none() {
             continue;
         }
@@ -694,12 +695,15 @@ fn chain_edge(
                     <= tol::LINEAR_RESOLUTION.mm()
             })
         });
-        if worst <= 1.0 && on && best.as_ref().is_none_or(|(b, _)| worst < *b) {
-            best = Some((worst, curve));
+        if worst <= 1.0 && on && best.as_ref().is_none_or(|(b, _, _)| worst < *b) {
+            best = Some((worst, index, curve));
         }
     }
+    let new_edge = best
+        .as_ref()
+        .is_none_or(|&(_, index, _)| index >= inherited);
     let (curve, made) = match best {
-        Some((_, curve)) => (curve, false),
+        Some((_, _, curve)) => (curve, false),
         None => (
             traced(
                 prepared,
@@ -751,7 +755,63 @@ fn chain_edge(
             (draft.edges.len() - 1, along)
         }
     };
+    if new_edge {
+        transversal(sa, sb, &draft.edges[edge.0])?;
+    }
     Ok(Some(edge))
+}
+
+/// Samples per edge in the search for its least normal angle, at least,
+/// and per segment of an intersection curve. Not a tolerance: the search
+/// then narrows around the least sample.
+const TANGENCY_SAMPLES: u32 = 64;
+
+/// Narrowings of the interval around the least sample. Not a tolerance:
+/// 64 thirds of the interval reach the resolution of an `f64`.
+const TANGENCY_NARROWINGS: u32 = 64;
+
+/// Checks that `sa` and `sb` cross along `edge` at more than
+/// [`tol::MIN_SPANNING_ANGLE`]: where two surfaces touch tangentially, the
+/// curves through the touching point branch, and neither they nor the
+/// vertices on them are determined to the resolution.
+fn transversal(sa: &Surface, sb: &Surface, edge: &Edge) -> Result<(), Defect> {
+    let (lo, hi) = edge.range();
+    let sine = |t: f64| -> Result<f64, Defect> {
+        let p = edge.curve.point(t).to_mm_dvec3();
+        let (_, na) = signed_distance(sa, p).map_err(|e| Defect::NoCurve { reason: e.code() })?;
+        let (_, nb) = signed_distance(sb, p).map_err(|e| Defect::NoCurve { reason: e.code() })?;
+        Ok(na.cross(nb).length())
+    };
+    let segments = match &edge.curve {
+        Curve::Intersection(_) => (hi - lo).ceil().max(1.0),
+        _ => 1.0,
+    };
+    let count = f64::from(TANGENCY_SAMPLES) * segments;
+    let at = |k: f64| lo + (hi - lo) * k / count;
+    let (mut best, mut least) = (0.0, f64::INFINITY);
+    let mut k = 0.0;
+    while k <= count {
+        let s = sine(at(k))?;
+        if s < least {
+            (best, least) = (k, s);
+        }
+        k += 1.0;
+    }
+    let (mut a, mut b) = (at((best - 1.0).max(0.0)), at((best + 1.0).min(count)));
+    for _ in 0..TANGENCY_NARROWINGS {
+        let (m1, m2) = (a + (b - a) / 3.0, b - (b - a) / 3.0);
+        let (s1, s2) = (sine(m1)?, sine(m2)?);
+        least = least.min(s1).min(s2);
+        if s1 < s2 {
+            b = m2;
+        } else {
+            a = m1;
+        }
+    }
+    if least < tol::MIN_SPANNING_ANGLE.sin() {
+        return Err(Defect::TangentContact { sine: least });
+    }
+    Ok(())
 }
 
 /// Whether the closed chain through `points` goes around the closed

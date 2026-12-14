@@ -94,6 +94,17 @@ pub enum Defect {
     /// A face whose loops are not one outer loop and holes.
     #[error("a face's loops are not one outer loop and holes")]
     LoopLayout,
+    /// A new edge along which its two surfaces come within
+    /// [`tol::MIN_SPANNING_ANGLE`] of tangency, where the meeting curve
+    /// and the vertices on it are not determined to the resolution
+    /// (ADR 0014).
+    #[error(
+        "two surfaces meet along a new edge with a normal angle of sine {sine}, within the spanning angle of tangency"
+    )]
+    TangentContact {
+        /// The least sine of the angle between the normals along the edge.
+        sine: f64,
+    },
 }
 
 /// A rebuilt body and what the reconstruction changed.

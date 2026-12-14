@@ -146,6 +146,62 @@ fn a_box_face_caps_a_sphere() -> Fallible<()> {
     Ok(())
 }
 
+/// A plane tilted against the sphere's axis cuts it in a circle whose
+/// parameters advance unevenly: the mass properties must follow its turn
+/// around the axis piece by piece.
+#[test]
+fn a_tilted_box_face_caps_a_sphere_off_its_axis() -> Fallible<()> {
+    let (r, depth, tilt) = (4.25, 1.18, 1.2);
+    let ball = sphere(FeatureId::new(1), MM(r))?;
+    let above = block(2, DVec3::new(-10.0, -10.0, -depth), DVec3::splat(20.0))?
+        .transformed(turn(DVec3::X, tilt)?);
+    let h = r + depth;
+    let cap = PI * h * h * (3.0 * r - h) / 3.0;
+    check(&ball, &above, BooleanOp::Intersection, cap)?;
+    check(
+        &ball,
+        &above,
+        BooleanOp::Difference,
+        4.0 / 3.0 * PI * r * r * r - cap,
+    )?;
+    Ok(())
+}
+
+/// Two cylinders whose crossing axes lie the difference of their radii
+/// apart touch tangentially, where the meeting curves branch: the result
+/// is exact or refused, never wrong.
+#[test]
+#[expect(
+    clippy::many_single_char_names,
+    reason = "the radii, offset and substitution of the reference"
+)]
+fn tangent_crossed_cylinders_are_exact_or_refused() -> Fallible<()> {
+    let (big, r) = (1.75, 1.25);
+    let d = big - r;
+    let a = moved(&rod(1, big, 8.0)?, DVec3::new(0.0, 0.0, -4.0));
+    let b =
+        moved(&rod(2, r, 10.0)?, DVec3::new(0.0, -d, -5.0)).transformed(turn(DVec3::Y, FRAC_PI_2)?);
+    // ∫ 4 √(R² − y²) √(r² − (y + d)²) dy, by y = −d + r sin θ.
+    let n = 4096;
+    let step = PI / f64::from(n);
+    let both = (0..n)
+        .map(|i| {
+            let theta = -FRAC_PI_2 + step * f64::from(i);
+            let (s, c) = (libm::sin(theta), libm::cos(theta));
+            let y = -d + r * s;
+            4.0 * libm::sqrt(big * big - y * y) * r * c * r * c
+        })
+        .sum::<f64>()
+        * step;
+    match boolean(&a, &b, BooleanOp::Intersection) {
+        Ok(_) => {
+            check(&a, &b, BooleanOp::Intersection, both)?;
+        }
+        Err(e) => assert_eq!(e.code(), "E_BOOLEAN_UNVERIFIED", "{e}"),
+    }
+    Ok(())
+}
+
 /// ∫ 4 √(r² − x²) √(R² − x²) dx over [−r, r]: the intersection of two
 /// perpendicular cylinders of radii r ≤ R whose axes cross, by the
 /// trapezoidal rule on x = r sin θ, which converges geometrically for this
