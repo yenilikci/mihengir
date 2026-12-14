@@ -34,3 +34,4 @@
   - [0010 Deterministic raster renderer](adr/0010-deterministic-raster-renderer.md)
   - [0011 Planar boolean pipeline](adr/0011-planar-boolean-pipeline.md)
   - [0012 Cone inner integrals start on the face](adr/0012-cone-inner-integrals-start-on-the-face.md)
+  - [0013 Self-intersection and containment checks](adr/0013-self-intersection-and-containment-checks.md)

@@ -6,12 +6,13 @@
 //!
 //! Each layout is run five times; the median is reported. The process fails
 //! when the median for 10 mm proxy cells, or for the plate tessellated by
-//! the kernel, exceeds the budget.
+//! the kernel, exceeds the budget. The validity check of the exact plate
+//! body with 400 holes is timed too, but not gated (ADR 0013).
 
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use mihengir_bench_robustness::plate::{Plate, plate, tessellated_plate};
+use mihengir_bench_robustness::plate::{Plate, holed_plate, plate, tessellated_plate};
 use mihengir_kernel::boolean::{BooleanOp, mesh_boolean};
 
 const BUDGET: Duration = Duration::from_millis(500);
@@ -41,6 +42,9 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     gated.push(median);
+    if report_check().is_none() {
+        return ExitCode::FAILURE;
+    }
     if let Some(worst) = gated.into_iter().max()
         && worst > BUDGET
     {
@@ -75,4 +79,34 @@ fn time(name: &str, p: &Plate) -> Option<Duration> {
         times[RUNS - 1]
     );
     Some(median)
+}
+
+/// Prints the median time of `Body::check` on the exact plate body with 400
+/// holes over [`RUNS`] runs, or `None` if the body fails to build or check.
+fn report_check() -> Option<Duration> {
+    let body = match holed_plate(20) {
+        Ok(body) => body,
+        Err(error) => {
+            eprintln!("plate: exact body: {error}");
+            return None;
+        }
+    };
+    let mut times = Vec::with_capacity(RUNS);
+    for _ in 0..RUNS {
+        let start = Instant::now();
+        let result = body.check();
+        times.push(start.elapsed());
+        if let Err(error) = result {
+            eprintln!("plate: check: {}: {error}", error.code());
+            return None;
+        }
+    }
+    times.sort_unstable();
+    println!(
+        "plate, 400 holes, exact body check: median {:?} (min {:?}, max {:?})",
+        times[RUNS / 2],
+        times[0],
+        times[RUNS - 1]
+    );
+    Some(times[RUNS / 2])
 }

@@ -16,11 +16,14 @@ use core::f64::consts::{PI, TAU};
 use std::error::Error;
 
 use glam::{DMat3, DVec3};
-use mihengir_kernel::math::{Length, Point3};
+use mihengir_kernel::geom::{Circle, Curve, Cylinder, Line, Plane, Sense, Surface};
+use mihengir_kernel::math::{Frame, Length, Point3, UnitVector3, Vector3};
 use mihengir_kernel::mesh::{SourceTag, TessellationSettings, TriMesh, tessellate};
 use mihengir_kernel::ops;
 use mihengir_kernel::tol::ChordDeviation;
-use mihengir_kernel::topo::FeatureId;
+use mihengir_kernel::topo::{
+    Body, BodyBuilder, EdgeId, FaceId, FaceOrigin, FeatureId, ParamRange, Role, ShellId,
+};
 
 use crate::solid::ConvexSolid;
 
@@ -222,6 +225,166 @@ fn append(first: &TriMesh, second: &TriMesh) -> TriMesh {
     let tags = first.tags().iter().chain(second.tags()).copied().collect();
     TriMesh::new(positions, triangles, tags)
         .unwrap_or_else(|e| unreachable!("appending valid meshes is valid: {e}"))
+}
+
+/// The plate with `holes` × `holes` round holes as one exact body: what the
+/// validity check of a large body is timed on (ADR 0013).
+///
+/// The holes have [`HOLE_RADIUS`] and stand on the grid of
+/// [`tessellated_plate`]. The top and bottom faces carry one hole loop per
+/// hole; each hole wall is a cylinder face with a seam, facing its axis.
+///
+/// # Errors
+///
+/// If a geometric construction fails or the body is not valid.
+pub fn holed_plate(holes: u32) -> Result<Body, Box<dyn Error>> {
+    let range = |start, end| ParamRange { start, end };
+    let mut b = BodyBuilder::new();
+    let solid = b.add_solid()?;
+    let shell = b.add_shell(solid)?;
+    let corners = [
+        [0.0, 0.0, 0.0],
+        [SIDE, 0.0, 0.0],
+        [SIDE, SIDE, 0.0],
+        [0.0, SIDE, 0.0],
+        [0.0, 0.0, THICKNESS],
+        [SIDE, 0.0, THICKNESS],
+        [SIDE, SIDE, THICKNESS],
+        [0.0, SIDE, THICKNESS],
+    ]
+    .map(|[x, y, z]| Point3::from_mm(x, y, z));
+    let vertices = corners
+        .iter()
+        .map(|&point| b.add_vertex(point))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut lines: Vec<((usize, usize), EdgeId)> = Vec::new();
+    let mut faces = Vec::new();
+    // Bottom, top, then the four sides, each counter-clockwise from outside.
+    for corners_of in [
+        [0, 3, 2, 1],
+        [4, 5, 6, 7],
+        [0, 1, 5, 4],
+        [1, 2, 6, 5],
+        [2, 3, 7, 6],
+        [3, 0, 4, 7],
+    ] {
+        let [a, q, c] = [0, 1, 2].map(|k| corners[corners_of[k]]);
+        let normal = (q - a).to_mm_dvec3().cross((c - q).to_mm_dvec3());
+        let frame = Frame::new(
+            a,
+            UnitVector3::new(Vector3::from_mm_dvec3(normal))?,
+            UnitVector3::new(q - a)?,
+        )?;
+        let face = b.add_face(
+            shell,
+            Surface::Plane(Plane::new(frame)),
+            Sense::Same,
+            FaceOrigin {
+                feature: FeatureId::new(1),
+                role: Role::indexed("face", u32::try_from(faces.len())?),
+                ordinal: 0,
+            },
+        )?;
+        let mut coedges = Vec::with_capacity(4);
+        for k in 0..4 {
+            let (from, to) = (corners_of[k], corners_of[(k + 1) % 4]);
+            let key = (from.min(to), from.max(to));
+            let edge = if let Some(&(_, edge)) = lines.iter().find(|(known, _)| *known == key) {
+                edge
+            } else {
+                let (start, end) = (corners[key.0], corners[key.1]);
+                let line = Line::new(start, UnitVector3::new(end - start)?);
+                let edge = b.add_edge(
+                    Curve::Line(line),
+                    range(0.0, start.distance(end).mm()),
+                    vertices[key.0],
+                    vertices[key.1],
+                )?;
+                lines.push((key, edge));
+                edge
+            };
+            let sense = if from < to {
+                Sense::Same
+            } else {
+                Sense::Opposite
+            };
+            coedges.push((edge, sense));
+        }
+        b.add_loop(face, &coedges)?;
+        faces.push(face);
+    }
+    let pitch = SIDE / f64::from(holes);
+    for i in 0..holes {
+        for j in 0..holes {
+            let centre = [pitch * (f64::from(i) + 0.5), pitch * (f64::from(j) + 0.5)];
+            add_hole(&mut b, shell, [faces[0], faces[1]], centre, i * holes + j)?;
+        }
+    }
+    Ok(b.build()?)
+}
+
+/// Adds to `shell` a hole of [`HOLE_RADIUS`] through the plate at `centre`:
+/// its wall, a cylinder face with a seam facing its axis, and a hole loop
+/// in each of the bottom and top faces.
+fn add_hole(
+    b: &mut BodyBuilder,
+    shell: ShellId,
+    [bottom, top]: [FaceId; 2],
+    [x, y]: [f64; 2],
+    index: u32,
+) -> Result<(), Box<dyn Error>> {
+    let radius = Length::from_mm(HOLE_RADIUS);
+    let axis = |z| Frame::new(Point3::from_mm(x, y, z), UnitVector3::Z, UnitVector3::X);
+    let low_point = Point3::from_mm(x + HOLE_RADIUS, y, 0.0);
+    let low = b.add_vertex(low_point)?;
+    let high = b.add_vertex(Point3::from_mm(x + HOLE_RADIUS, y, THICKNESS))?;
+    let full = ParamRange {
+        start: 0.0,
+        end: TAU,
+    };
+    let low_circle = b.add_edge(
+        Curve::Circle(Circle::new(axis(0.0)?, radius)?),
+        full,
+        low,
+        low,
+    )?;
+    let high_circle = b.add_edge(
+        Curve::Circle(Circle::new(axis(THICKNESS)?, radius)?),
+        full,
+        high,
+        high,
+    )?;
+    let seam = b.add_edge(
+        Curve::Line(Line::new(low_point, UnitVector3::Z)),
+        ParamRange {
+            start: 0.0,
+            end: THICKNESS,
+        },
+        low,
+        high,
+    )?;
+    let wall = b.add_face(
+        shell,
+        Surface::Cylinder(Cylinder::new(axis(0.0)?, radius)?),
+        Sense::Opposite,
+        FaceOrigin {
+            feature: FeatureId::new(2),
+            role: Role::indexed("hole", index),
+            ordinal: 0,
+        },
+    )?;
+    b.add_loop(
+        wall,
+        &[
+            (seam, Sense::Same),
+            (high_circle, Sense::Same),
+            (seam, Sense::Opposite),
+            (low_circle, Sense::Opposite),
+        ],
+    )?;
+    b.add_loop(bottom, &[(low_circle, Sense::Same)])?;
+    b.add_loop(top, &[(high_circle, Sense::Opposite)])?;
+    Ok(())
 }
 
 #[cfg(test)]
