@@ -469,3 +469,105 @@ proptest! {
         }
     }
 }
+
+/// A solid bounded by planar faces, each given by its corners
+/// counter-clockwise seen from outside, the first three on its plane. Each
+/// edge is a line between its two corners.
+fn planar_solid(points: &[[f64; 3]], faces: &[&[usize]]) -> Fallible<Body> {
+    use mihengir_kernel::geom::{Curve, Line, Plane, Surface};
+    use mihengir_kernel::math::Frame;
+    use mihengir_kernel::topo::{BodyBuilder, FaceOrigin, ParamRange, Role};
+    let points: Vec<Point3> = points
+        .iter()
+        .map(|&[x, y, z]| Point3::from_mm(x, y, z))
+        .collect();
+    let mut b = BodyBuilder::new();
+    let solid = b.add_solid()?;
+    let shell = b.add_shell(solid)?;
+    let vertices = points
+        .iter()
+        .map(|&p| b.add_vertex(p))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut edges = std::collections::BTreeMap::new();
+    for (ordinal, corners) in faces.iter().enumerate() {
+        let [a, q, c] = [corners[0], corners[1], corners[2]].map(|k| points[k]);
+        let normal = (q - a).to_mm_dvec3().cross((c - q).to_mm_dvec3());
+        let frame = Frame::new(
+            a,
+            UnitVector3::new(Vector3::from_mm_dvec3(normal))?,
+            UnitVector3::new(q - a)?,
+        )?;
+        let origin = FaceOrigin {
+            feature: FEATURE,
+            role: Role::new("side"),
+            ordinal: u32::try_from(ordinal)?,
+        };
+        let face = b.add_face(
+            shell,
+            Surface::Plane(Plane::new(frame)),
+            Sense::Same,
+            origin,
+        )?;
+        let mut coedges = Vec::new();
+        for k in 0..corners.len() {
+            let (from, to) = (corners[k], corners[(k + 1) % corners.len()]);
+            let key = (from.min(to), from.max(to));
+            let edge = if let Some(&edge) = edges.get(&key) {
+                edge
+            } else {
+                let (start, end) = (points[key.0], points[key.1]);
+                let edge = b.add_edge(
+                    Curve::Line(Line::new(start, UnitVector3::new(end - start)?)),
+                    ParamRange {
+                        start: 0.0,
+                        end: start.distance(end).mm(),
+                    },
+                    vertices[key.0],
+                    vertices[key.1],
+                )?;
+                edges.insert(key, edge);
+                edge
+            };
+            let sense = if from < to {
+                Sense::Same
+            } else {
+                Sense::Opposite
+            };
+            coedges.push((edge, sense));
+        }
+        b.add_loop(face, &coedges)?;
+    }
+    Ok(b.build()?)
+}
+
+/// A thin wedge whose two large faces, 5.5e-6 mm apart at one end, share
+/// the bent chain of edges where they meet: two vertices of that chain,
+/// not joined by an edge, are corners of both faces, and the chord between
+/// them is a natural diagonal of each. The end face between them is a
+/// sliver 5.5e-6 mm wide and 28 mm long.
+#[test]
+fn faces_that_share_a_chord_of_their_corners_mesh_it_apart() -> Fallible<()> {
+    let h = 5.5e-6;
+    let points = [
+        [0.0, 0.0, 0.0],
+        [2.0026, 0.0, 0.0],
+        [2.0026, 29.1114, 0.0],
+        [0.0, 28.6186, 0.0],
+        [0.0, 28.556, 0.0],
+        [0.0, 0.0, h],
+        [2.0026, 0.0, h],
+    ];
+    let faces: [&[usize]; 5] = [
+        &[1, 0, 4, 3, 2],
+        &[5, 6, 2, 3, 4],
+        &[0, 5, 4],
+        &[1, 2, 6],
+        &[0, 1, 6, 5],
+    ];
+    let body = planar_solid(&points, &faces)?;
+    for deviation in [ChordDeviation::PREVIEW, ChordDeviation::FINEST] {
+        let tessellation = tessellate(&body, &TessellationSettings::new(deviation))?;
+        tessellation.mesh().check_closed_manifold()?;
+    }
+    Ok(())
+}
