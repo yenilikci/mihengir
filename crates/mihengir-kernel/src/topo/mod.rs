@@ -57,8 +57,10 @@
 //! geometric defects, the measured distance, area or volume. Each shell's
 //! exact signed volume, integrated as for
 //! [`props::mass_properties`](crate::props::mass_properties), must be
-//! positive for an outer shell and negative for a void. Self-intersection is
-//! not checked yet (ADR 0007).
+//! positive for an outer shell and negative for a void. Loops, faces and
+//! shells must not cross or touch, holes and voids must lie inside what
+//! bounds them, decided with exact predicates on loop traces and on the
+//! body's tessellation (ADR 0013).
 //!
 //! # Determinism
 //!
@@ -76,6 +78,7 @@
 
 mod body;
 mod builder;
+mod intersection;
 mod naming;
 pub(crate) mod outline;
 mod validity;
@@ -92,6 +95,7 @@ pub use naming::{FaceOrigin, FeatureId, Role};
 
 use crate::geom::{GeomError, SurfaceId};
 use crate::math::{Length, Volume};
+use crate::mesh::TessellationError;
 
 /// A misuse of [`BodyBuilder`] or a defect [`Body::check`] found.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -316,6 +320,84 @@ pub enum TopoError {
         /// The shell.
         shell: ShellId,
     },
+    /// Two loops of a face, traced in its parameter plane, that cross or
+    /// touch, or one loop that crosses or touches itself (`first` equal to
+    /// `second`).
+    #[error("loops {first:?} and {second:?} of face {face:?} cross")]
+    CrossingLoops {
+        /// The face.
+        face: FaceId,
+        /// The loop listed first in the face.
+        first: LoopId,
+        /// The other loop.
+        second: LoopId,
+    },
+    /// A hole that lies outside its face's outer loop.
+    #[error("hole {loop_id:?} of face {face:?} lies outside its outer loop")]
+    HoleOutsideFace {
+        /// The face.
+        face: FaceId,
+        /// The hole.
+        loop_id: LoopId,
+    },
+    /// A hole that lies inside another hole of the same face.
+    #[error("hole {hole:?} of face {face:?} lies inside hole {within:?}")]
+    NestedHoles {
+        /// The face.
+        face: FaceId,
+        /// The inner hole.
+        hole: LoopId,
+        /// The hole around it.
+        within: LoopId,
+    },
+    /// Two faces that cross or touch away from the edges and vertices they
+    /// share, including faces of two shells that touch.
+    #[error("faces {first:?} and {second:?} intersect")]
+    SelfIntersection {
+        /// The face with the lower id.
+        first: FaceId,
+        /// The other face.
+        second: FaceId,
+    },
+    /// A void that lies outside the outer shell of its solid.
+    #[error("void {void:?} lies outside its outer shell {outer:?}")]
+    VoidOutsideShell {
+        /// The void.
+        void: ShellId,
+        /// The outer shell of its solid.
+        outer: ShellId,
+    },
+    /// A void that lies inside another void of the same solid.
+    #[error("void {void:?} lies inside void {within:?}")]
+    NestedVoids {
+        /// The inner void.
+        void: ShellId,
+        /// The void around it.
+        within: ShellId,
+    },
+    /// A solid that lies inside the material of another solid: inside its
+    /// outer shell and outside all its voids.
+    #[error("solid {solid:?} lies inside solid {other:?}")]
+    SolidInsideSolid {
+        /// The inner solid.
+        solid: SolidId,
+        /// The solid around it.
+        other: SolidId,
+    },
+    /// A shell whose position relative to another shell could not be decided:
+    /// every ray tried from its vertices grazed an edge or a vertex of the
+    /// other shell.
+    #[error("whether shell {shell:?} lies inside shell {other:?} could not be decided")]
+    UndecidedContainment {
+        /// The shell whose vertices were tried.
+        shell: ShellId,
+        /// The shell they were classified against.
+        other: ShellId,
+    },
+    /// The tessellation the self-intersection check runs on failed. Wrapped
+    /// errors report their own code.
+    #[error("tessellation for the self-intersection check: {0}")]
+    Tessellation(Box<TessellationError>),
 }
 
 impl TopoError {
@@ -354,6 +436,15 @@ impl TopoError {
             Self::MisorientedLoop { .. } => "E_MISORIENTED_LOOP",
             Self::MisorientedShell { .. } => "E_MISORIENTED_SHELL",
             Self::UnmeasurableShell { .. } => "E_UNMEASURABLE_SHELL",
+            Self::CrossingLoops { .. } => "E_CROSSING_LOOPS",
+            Self::HoleOutsideFace { .. } => "E_HOLE_OUTSIDE_FACE",
+            Self::NestedHoles { .. } => "E_NESTED_HOLES",
+            Self::SelfIntersection { .. } => "E_SELF_INTERSECTION",
+            Self::VoidOutsideShell { .. } => "E_VOID_OUTSIDE_SHELL",
+            Self::NestedVoids { .. } => "E_NESTED_VOIDS",
+            Self::SolidInsideSolid { .. } => "E_SOLID_INSIDE_SOLID",
+            Self::UndecidedContainment { .. } => "E_UNDECIDED_CONTAINMENT",
+            Self::Tessellation(error) => error.code(),
         }
     }
 }

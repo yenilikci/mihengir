@@ -6,6 +6,7 @@ use std::error::Error;
 
 use mihengir_kernel::geom::{Circle, Curve, Cylinder, Line, Plane, Sense, Surface};
 use mihengir_kernel::math::{Angle, Frame, Length, Point3, RigidTransform, UnitVector3, Vector3};
+use mihengir_kernel::ops;
 use mihengir_kernel::tol;
 use mihengir_kernel::topo::{
     Body, BodyBuilder, EdgeId, FaceId, FaceOrigin, FeatureId, ParamRange, Role, TopoError, VertexId,
@@ -312,5 +313,37 @@ proptest! {
         // The edge ends where the vertex was, so the measured distance is the
         // offset, up to the rounding of the placed corner.
         prop_assert!((measured.mm() - distance).abs() <= tol::CLOSED_FORM_ACCURACY.mm());
+    }
+}
+
+/// A primitive of each kind (cuboid, cylinder, cone, sphere, torus, by
+/// `kind` modulo 5) with dimensions taken from `sizes`, for the property
+/// that valid primitives pass the self-intersection and containment steps
+/// of the check.
+fn primitive(kind: u8, sizes: [f64; 3], ratio: f64) -> Result<Body, ops::PrimitiveError> {
+    let feature = FeatureId::new(3);
+    let mm = Length::from_mm;
+    let [a, b, c] = sizes;
+    match kind % 5 {
+        0 => ops::cuboid(feature, mm(a), mm(b), mm(c)),
+        1 => ops::cylinder(feature, mm(a), mm(b)),
+        2 => ops::cone(feature, mm(a), mm(a * ratio), mm(b)),
+        3 => ops::sphere(feature, mm(a)),
+        _ => ops::torus(feature, mm(a), mm(a * ratio.max(0.1))),
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    #[test]
+    fn placed_primitives_pass_the_check(
+        kind in 0..5_u8,
+        sizes in [0.5..20.0_f64, 0.5..20.0_f64, 0.5..20.0_f64],
+        ratio in 0.0..0.9_f64,
+        motion in transform(),
+    ) {
+        let body = primitive(kind, sizes, ratio).unwrap();
+        prop_assert_eq!(body.transformed(motion).check(), Ok(()));
     }
 }
