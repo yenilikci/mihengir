@@ -11,7 +11,8 @@
 //! The same corpus runs through the full boolean pipeline (plan section 3.2,
 //! ADR 0011): a CI subset with its own pinned hash, and the full corpus of
 //! three seeds, ignored, which must never give a wrong body and pins the
-//! operations that end in a typed error. Run them all with
+//! operations that end in a typed error. CI runs the ignored tests on every
+//! change to the code, one job per seed (ADR 0020). Run them all with
 //!
 //! ```text
 //! cargo test --release -p mihengir-bench-robustness --test corpus -- --ignored --nocapture
@@ -137,9 +138,13 @@ fn pipeline_full_corpus_is_never_wrong_and_fails_only_the_known_operations() {
 }
 
 #[test]
-#[ignore = "60,000 operations, about 14 min in release; see the module documentation"]
-fn pipeline_more_seeds_are_never_wrong_and_fail_only_the_known_operations() {
-    for (seed, _) in MORE_SEEDS {
-        pipeline_full_corpus(seed);
-    }
+#[ignore = "30,000 operations, about 7 min in release; see the module documentation"]
+fn pipeline_seed_1_is_never_wrong_and_fails_only_the_known_operations() {
+    pipeline_full_corpus(MORE_SEEDS[0].0);
+}
+
+#[test]
+#[ignore = "30,000 operations, about 7 min in release; see the module documentation"]
+fn pipeline_seed_2_is_never_wrong_and_fails_only_the_known_operations() {
+    pipeline_full_corpus(MORE_SEEDS[1].0);
 }
