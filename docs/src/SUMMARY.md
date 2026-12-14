@@ -31,3 +31,4 @@
   - [0007 Tessellation method and proxy triangle size](adr/0007-tessellation-method-and-proxy-size.md)
   - [0008 Mass properties and shell orientation](adr/0008-mass-properties-and-shell-orientation.md)
   - [0009 STL and GLB export](adr/0009-stl-and-glb-export.md)
+  - [0011 Planar boolean pipeline](adr/0011-planar-boolean-pipeline.md)

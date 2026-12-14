@@ -42,3 +42,4 @@ What becomes easier or harder, and what follow-up work this creates.
 | [0007](0007-tessellation-method-and-proxy-size.md) | Tessellation method and proxy triangle size | accepted |
 | [0008](0008-mass-properties-and-shell-orientation.md) | Mass properties and shell orientation | accepted |
 | [0009](0009-stl-and-glb-export.md) | STL and GLB export | accepted |
+| [0011](0011-planar-boolean-pipeline.md) | Planar boolean pipeline | accepted |
