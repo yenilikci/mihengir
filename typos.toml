@@ -6,3 +6,7 @@ extend-exclude = [
     "CHANGELOG.md",
     "Cargo.lock",
 ]
+
+[default.extend-words]
+# The PNG filter named after Alan W. Paeth.
+Paeth = "Paeth"

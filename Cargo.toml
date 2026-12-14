@@ -22,6 +22,7 @@ boolmesh = { version = "=0.2.3", default-features = false }
 clap = { version = "4.6", features = ["derive"] }
 glam = { version = "0.34.3", default-features = false, features = ["std", "f64", "libm"] }
 libm = "0.2.16"
+png = "0.18.1"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 robust = "1.2.0"
 spade = "2.15.1"
