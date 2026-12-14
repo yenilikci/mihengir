@@ -87,6 +87,9 @@ jobs:
       - run: cargo test --package mihengir-bench-robustness --test corpus --target wasm32-wasip1 --locked
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
+      - run: cargo test --package mihengir-io --target wasm32-wasip1 --locked
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
 
   docs:
     name: docs
