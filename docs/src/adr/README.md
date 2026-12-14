@@ -38,3 +38,4 @@ What becomes easier or harder, and what follow-up work this creates.
 | [0003](0003-tolerance-calibration-and-dimensionless-values.md) | Tolerance calibration and dimensionless values | accepted |
 | [0004](0004-boolean-engine-decision-gate.md) | Boolean engine decision gate | accepted |
 | [0005](0005-publish-only-from-a-public-repository.md) | Publish only from a public repository | accepted |
+| [0006](0006-b-rep-topology-representation.md) | B-rep topology representation | accepted |

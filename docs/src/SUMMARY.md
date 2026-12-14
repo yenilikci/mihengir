@@ -27,3 +27,4 @@
   - [0003 Tolerance calibration and dimensionless values](adr/0003-tolerance-calibration-and-dimensionless-values.md)
   - [0004 Boolean engine decision gate](adr/0004-boolean-engine-decision-gate.md)
   - [0005 Publish only from a public repository](adr/0005-publish-only-from-a-public-repository.md)
+  - [0006 B-rep topology representation](adr/0006-b-rep-topology-representation.md)

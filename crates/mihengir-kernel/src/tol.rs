@@ -28,8 +28,9 @@ use crate::math::{Angle, Area, Length, Volume};
 /// 2⁻³⁶ mm ≈ 1.46e-11 mm, so [`LINEAR_RESOLUTION`] stays more than 6e4 units
 /// in the last place above rounding noise.
 ///
-/// **Used** to derive [`ANGULAR_RESOLUTION`]. Rejecting input beyond this
-/// extent with a diagnostic belongs to the validity check (milestone M1).
+/// **Used** to derive [`ANGULAR_RESOLUTION`].
+/// [`Body::check`](crate::topo::Body::check) rejects a vertex beyond this
+/// extent.
 pub const MAX_MODEL_EXTENT: Length = Length::from_mm(1e5);
 
 /// Distance below which two points are the same point: 1e-6 mm (1 nm).
@@ -51,8 +52,10 @@ pub const MAX_MODEL_EXTENT: Length = Length::from_mm(1e5);
 /// triangle lies on a face plane. In [`geom`](crate::geom) it is the
 /// smallest radius of a curve or surface and of a polyline segment, it
 /// decides whether a point sits at the apex of a cone or on the axis of a
-/// revolution, and whether two curves coincide. Validity checks (vertices
-/// and edges on their surfaces) will compare against it.
+/// revolution, and whether two curves coincide.
+/// [`Body::check`](crate::topo::Body::check) compares against it whether a
+/// vertex lies at its edge's end, an edge on its faces' surfaces, two
+/// vertices of an edge apart, and a surface singular at a loop's point.
 pub const LINEAR_RESOLUTION: Length = Length::from_mm(1e-6);
 
 /// Angle below which two directions are parallel: 1e-11 rad.
@@ -184,8 +187,10 @@ pub const MIN_CHORD_DEVIATION: Length = Length::from_mm(100.0 * LINEAR_RESOLUTIO
 /// the linear resolution through the speed keeps parameter-space and
 /// model-space decisions consistent.
 ///
-/// **Used** by tessellation in parameter space (milestone M1), and by the
-/// property tests of [`geom`](crate::geom) to compare recovered parameters.
+/// **Used** by tessellation in parameter space (milestone M1), by
+/// [`topo`](crate::topo) to decide whether an edge spans one period of a
+/// periodic curve, and by the property tests of [`geom`](crate::geom) to
+/// compare recovered parameters.
 ///
 /// # Errors
 ///
