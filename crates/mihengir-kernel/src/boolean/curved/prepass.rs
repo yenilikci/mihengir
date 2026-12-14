@@ -53,6 +53,8 @@ pub(super) struct Prepared {
     pub proxies: [TriMesh; 2],
     /// The proxies' chord deviation, in millimetres.
     pub chord: f64,
+    /// The longest edge of a proxy triangle, in millimetres.
+    pub max_edge: f64,
     /// How many faces of the second proxy the offset moved, and by how much.
     pub offset_faces: usize,
     pub offset: Length,
@@ -217,6 +219,7 @@ pub(super) fn prepare(
         inherited,
         proxies: [a, TriMesh::empty()],
         chord: chord.length().mm(),
+        max_edge: settings.max_edge().unwrap_or(extent).mm(),
         offset_faces: 0,
         offset: Length::ZERO,
         bent_vertices: 0,

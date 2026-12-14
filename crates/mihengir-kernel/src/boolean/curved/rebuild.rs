@@ -756,7 +756,11 @@ fn chain_edge(
         }
     };
     if new_edge {
-        transversal(sa, sb, &draft.edges[edge.0])?;
+        // The proxies decide where the surfaces meet only to within
+        // reach / sine across the edge; past one proxy edge, branches of the
+        // meeting curve that lie closer than that cannot be told apart.
+        let least = tol::MIN_SPANNING_ANGLE.sin().max(reach / prepared.max_edge);
+        transversal(sa, sb, &draft.edges[edge.0], least)?;
     }
     Ok(Some(edge))
 }
@@ -770,11 +774,11 @@ const TANGENCY_SAMPLES: u32 = 64;
 /// 64 thirds of the interval reach the resolution of an `f64`.
 const TANGENCY_NARROWINGS: u32 = 64;
 
-/// Checks that `sa` and `sb` cross along `edge` at more than
-/// [`tol::MIN_SPANNING_ANGLE`]: where two surfaces touch tangentially, the
-/// curves through the touching point branch, and neither they nor the
-/// vertices on them are determined to the resolution.
-fn transversal(sa: &Surface, sb: &Surface, edge: &Edge) -> Result<(), Defect> {
+/// Checks that `sa` and `sb` cross along `edge` at an angle whose sine is
+/// at least `least`: where two surfaces nearly touch, the curves through
+/// the touching point branch, and neither they nor the vertices on them
+/// are determined by the proxies.
+fn transversal(sa: &Surface, sb: &Surface, edge: &Edge, least: f64) -> Result<(), Defect> {
     let (lo, hi) = edge.range();
     let sine = |t: f64| -> Result<f64, Defect> {
         let p = edge.curve.point(t).to_mm_dvec3();
@@ -788,12 +792,12 @@ fn transversal(sa: &Surface, sb: &Surface, edge: &Edge) -> Result<(), Defect> {
     };
     let count = f64::from(TANGENCY_SAMPLES) * segments;
     let at = |k: f64| lo + (hi - lo) * k / count;
-    let (mut best, mut least) = (0.0, f64::INFINITY);
+    let (mut best, mut smallest) = (0.0, f64::INFINITY);
     let mut k = 0.0;
     while k <= count {
         let s = sine(at(k))?;
-        if s < least {
-            (best, least) = (k, s);
+        if s < smallest {
+            (best, smallest) = (k, s);
         }
         k += 1.0;
     }
@@ -801,15 +805,15 @@ fn transversal(sa: &Surface, sb: &Surface, edge: &Edge) -> Result<(), Defect> {
     for _ in 0..TANGENCY_NARROWINGS {
         let (m1, m2) = (a + (b - a) / 3.0, b - (b - a) / 3.0);
         let (s1, s2) = (sine(m1)?, sine(m2)?);
-        least = least.min(s1).min(s2);
+        smallest = smallest.min(s1).min(s2);
         if s1 < s2 {
             b = m2;
         } else {
             a = m1;
         }
     }
-    if least < tol::MIN_SPANNING_ANGLE.sin() {
-        return Err(Defect::TangentContact { sine: least });
+    if smallest < least {
+        return Err(Defect::TangentContact { sine: smallest });
     }
     Ok(())
 }

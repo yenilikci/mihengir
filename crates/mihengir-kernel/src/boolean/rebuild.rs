@@ -94,12 +94,12 @@ pub enum Defect {
     /// A face whose loops are not one outer loop and holes.
     #[error("a face's loops are not one outer loop and holes")]
     LoopLayout,
-    /// A new edge along which its two surfaces come within
-    /// [`tol::MIN_SPANNING_ANGLE`] of tangency, where the meeting curve
-    /// and the vertices on it are not determined to the resolution
-    /// (ADR 0014).
+    /// A new edge along which its two surfaces meet so nearly tangentially
+    /// that the proxies cannot place it: the reach divided by the sine of
+    /// the angle between the normals exceeds a proxy edge, or the angle is
+    /// within [`tol::MIN_SPANNING_ANGLE`] of tangency (ADR 0014).
     #[error(
-        "two surfaces meet along a new edge with a normal angle of sine {sine}, within the spanning angle of tangency"
+        "two surfaces meet along a new edge with a normal angle of sine {sine}, too nearly tangent for the proxies"
     )]
     TangentContact {
         /// The least sine of the angle between the normals along the edge.
