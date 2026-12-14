@@ -27,7 +27,7 @@ pub(super) struct CanonicalPlane {
 }
 
 impl CanonicalPlane {
-    fn new(surface: Plane) -> Self {
+    pub(super) fn new(surface: Plane) -> Self {
         let frame = surface.frame();
         let normal = frame.z_axis().to_dvec3();
         let origin = frame.origin().to_mm_dvec3();
@@ -201,7 +201,12 @@ fn intern(planes: &mut Vec<CanonicalPlane>, plane: &Plane, lo: DVec3, hi: DVec3)
 /// The sense in which `b` coincides with `a` across the box `lo`..`hi`: the
 /// two planes are within [`tol::SURFACE_COINCIDENCE`] of each other at
 /// every corner of the box, hence everywhere in it (ADR 0011).
-fn coincide_in_box(a: &CanonicalPlane, b: &CanonicalPlane, lo: DVec3, hi: DVec3) -> Option<Sense> {
+pub(super) fn coincide_in_box(
+    a: &CanonicalPlane,
+    b: &CanonicalPlane,
+    lo: DVec3,
+    hi: DVec3,
+) -> Option<Sense> {
     let cosine = a.normal.dot(b.normal);
     let (sense, s) = if cosine > 0.0 {
         (Sense::Same, 1.0)
@@ -440,7 +445,7 @@ fn offset_proxy(
 
 /// The motion `d` with `n · d = o` for each row `(n, o)`, in the least
 /// squares sense over the best-conditioned normals.
-fn solve_motion(rows: &[(DVec3, f64)]) -> DVec3 {
+pub(super) fn solve_motion(rows: &[(DVec3, f64)]) -> DVec3 {
     let conditioning = tol::MIN_SPANNING_ANGLE.sin();
     // Three independent normals: least squares over all rows.
     let independent = rows.iter().enumerate().any(|(i, a)| {

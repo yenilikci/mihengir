@@ -1,0 +1,240 @@
+//! The general boolean: operands with curved faces (milestone M1.10, ADR
+//! 0014).
+//!
+//! It runs the pipeline of plan section 3.2 as the planar boolean does
+//! (ADR 0011), on any analytic faces:
+//!
+//! 1. **Pre-pass** ([`prepass`]): surfaces are interned across both
+//!    operands; faces of the second operand on a surface of the first have
+//!    their proxy moved by [`tol::PROXY_OFFSET`](crate::tol::PROXY_OFFSET)
+//!    along the exact normal; both operands become exact solids
+//!    ([`exact`]) for classification.
+//! 2. **Engine**: [`mesh_boolean`] on the proxies.
+//! 3. **Reconstruction and re-anchoring** ([`rebuild`], [`seams`]): faces
+//!    by surface, corners by Newton iteration, edges on exact curves,
+//!    seams on periodic faces.
+//! 4. **Verification** ([`verify`]): [`Body::check`], the volume contract,
+//!    and the membership test against the exact operands.
+//!
+//! An attempt that fails is retried with the operands swapped or turned,
+//! then with the refined proxy, up to [`MAX_ATTEMPTS`].
+
+mod exact;
+mod prepass;
+mod rays;
+mod rebuild;
+mod seams;
+mod verify;
+
+use glam::DVec3;
+
+use self::exact::ExactSolid;
+use self::prepass::{Prepared, prepare};
+use self::verify::Solids;
+use super::contracts::check_volume;
+use super::engine::{BooleanError, BooleanOp, Operand, mesh_boolean};
+use super::pipeline::{Attempt, BooleanReport, BooleanResult, MAX_ATTEMPTS, Rejection, turned};
+use super::rebuild::Defect;
+use crate::math::{Area, Volume};
+use crate::mesh::{TessellationSettings, TriMesh, tessellate};
+use crate::props::{self, Bounded};
+use crate::topo::Body;
+
+/// The attempts of a curved boolean: whether the proxy is refined, whether
+/// the operands are swapped, and the rotation. Union and intersection
+/// retry swapped, difference turned, each first with the given proxy and
+/// then with the refined one.
+const fn plan(op: BooleanOp) -> [(bool, bool, Option<usize>); MAX_ATTEMPTS] {
+    match op {
+        BooleanOp::Union | BooleanOp::Intersection => [
+            (false, false, None),
+            (false, true, None),
+            (true, false, None),
+            (true, true, None),
+        ],
+        BooleanOp::Difference => [
+            (false, false, None),
+            (false, false, Some(0)),
+            (true, false, None),
+            (true, false, Some(0)),
+        ],
+    }
+}
+
+/// The regularised boolean `op` of two non-empty bodies, at least one with
+/// a curved face; see [`boolean`](super::boolean).
+pub(super) fn boolean(
+    first: &Body,
+    second: &Body,
+    op: BooleanOp,
+) -> Result<BooleanResult, BooleanError> {
+    let measure = |operand: Operand, body: &Body| {
+        props::mass_properties(body).map_err(|error| BooleanError::Unmeasurable { operand, error })
+    };
+    let (pa, pb) = (
+        measure(Operand::First, first)?,
+        measure(Operand::Second, second)?,
+    );
+    let area = pa.area.value + pb.area.value;
+    let coarse = prepare(first, second, op, true, false)?;
+    let mut refined: Option<Prepared> = None;
+    let mut report = BooleanReport {
+        exact: false,
+        offset_faces: coarse.offset_faces,
+        proxy_offset: coarse.offset,
+        bent_vertices: coarse.bent_vertices,
+        attempts: Vec::new(),
+    };
+    for (fine, swapped, rotation) in plan(op) {
+        let mut attempt = Attempt {
+            swapped,
+            rotation,
+            refined: fine,
+            ..Attempt::default()
+        };
+        let prepared = if fine {
+            if refined.is_none() {
+                refined = Some(prepare(first, second, op, true, true)?);
+            }
+            refined.as_ref().unwrap_or(&coarse)
+        } else {
+            &coarse
+        };
+        match run(prepared, op, &mut attempt, (pa.volume, pb.volume, area)) {
+            Ok(body) => {
+                report.attempts.push(attempt);
+                return Ok(BooleanResult::new(body, report));
+            }
+            Err(rejection) => {
+                attempt.rejection = Some(rejection);
+                report.attempts.push(attempt);
+            }
+        }
+    }
+    Err(BooleanError::Unverified {
+        op,
+        attempts: report.attempts,
+    })
+}
+
+/// One attempt: engine, reconstruction and verification.
+fn run(
+    prepared: &Prepared,
+    op: BooleanOp,
+    attempt: &mut Attempt,
+    volumes: (Bounded<Volume>, Bounded<Volume>, Area),
+) -> Result<Body, Rejection> {
+    let centre = (prepared.lo + prepared.hi) / 2.0;
+    let [a, b] = match attempt.rotation {
+        None => prepared.proxies.clone(),
+        Some(k) => [
+            turned(&prepared.proxies[0], centre, k, 1.0)?,
+            turned(&prepared.proxies[1], centre, k, 1.0)?,
+        ],
+    };
+    let engine = |e: BooleanError| Rejection::Engine {
+        code: e.code(),
+        message: e.to_string(),
+    };
+    let mesh = if attempt.swapped {
+        mesh_boolean(&b, &a, op)
+    } else {
+        mesh_boolean(&a, &b, op)
+    }
+    .map_err(engine)?;
+    attempt.plane_lookups = mesh.plane_lookups();
+    let output = match attempt.rotation {
+        None => mesh.mesh().clone(),
+        Some(k) => turned(mesh.mesh(), centre, k, -1.0)?,
+    };
+    accept(prepared, op, attempt, &output, volumes)
+}
+
+/// Reconstruction and verification of `output`, the engine's mesh in the
+/// operands' frame.
+fn accept(
+    prepared: &Prepared,
+    op: BooleanOp,
+    attempt: &mut Attempt,
+    output: &TriMesh,
+    (va, vb, area): (Bounded<Volume>, Bounded<Volume>, Area),
+) -> Result<Body, Rejection> {
+    let rebuilt = rebuild::rebuild(output, prepared, op).map_err(|defect| match defect {
+        Defect::Invalid(error) => Rejection::Validity(error),
+        other => Rejection::Reconstruction(other),
+    })?;
+    attempt.merged_vertices = rebuilt.merged_vertices;
+    attempt.collapsed_edges = rebuilt.collapsed_edges;
+    attempt.collapsed_faces = rebuilt.collapsed_faces;
+    attempt.dropped_shells = rebuilt.dropped_shells;
+    let body = rebuilt.body;
+    let empty = body.solids().next().is_none();
+    let volume = if empty {
+        Bounded {
+            value: Volume::ZERO,
+            error: Volume::ZERO,
+        }
+    } else {
+        props::mass_properties(&body)
+            .map_err(|e| Rejection::Unmeasurable { code: e.code() })?
+            .volume
+    };
+    check_volume(op, va, vb, volume, area).map_err(Rejection::Contract)?;
+    let unmeasurable = |code: &'static str| Rejection::Unmeasurable { code };
+    let extent = (prepared.hi - prepared.lo).max_element();
+    let settings = TessellationSettings::boolean_proxy(crate::math::Length::from_mm(extent))
+        .map_err(|e| unmeasurable(e.code()))?;
+    let mesh = if empty {
+        TriMesh::empty()
+    } else {
+        tessellate(&body, &settings)
+            .map_err(|e| unmeasurable(e.code()))?
+            .into_mesh()
+    };
+    let result =
+        exact_solid(&body, &mesh, prepared).map_err(|_| unmeasurable("E_BOOLEAN_UNTRACEABLE"))?;
+    let solids = Solids {
+        first: (&prepared.solids[0], &prepared.tessellations[0]),
+        second: (&prepared.solids[1], &prepared.tessellations[1]),
+        result: (&result, &mesh),
+    };
+    let membership = verify::verify(op, &solids)?;
+    attempt.samples = membership.samples;
+    attempt.undecided_sites = membership.undecided;
+    Ok(body)
+}
+
+/// `body` as an exact solid, each face boxed by its triangles in `mesh`
+/// widened by the chord deviation, or by both operands' box if it has no
+/// triangles.
+fn exact_solid(
+    body: &Body,
+    mesh: &TriMesh,
+    prepared: &Prepared,
+) -> Result<ExactSolid, crate::topo::FaceId> {
+    let widen = DVec3::splat(
+        prepared.chord + crate::tol::MEMBERSHIP_TOLERANCE.mm() + crate::tol::LINEAR_RESOLUTION.mm(),
+    );
+    let mut boxes =
+        vec![(DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)); body.faces().count()];
+    for (corners, tag) in mesh.triangles().iter().zip(mesh.tags()) {
+        if let Some(entry) = boxes.get_mut(tag.get() as usize) {
+            for &c in corners {
+                let p = mesh.positions()[c as usize].to_mm_dvec3();
+                entry.0 = entry.0.min(p);
+                entry.1 = entry.1.max(p);
+            }
+        }
+    }
+    let boxes: Vec<(DVec3, DVec3)> = boxes
+        .into_iter()
+        .map(|(lo, hi)| {
+            if lo.x <= hi.x {
+                (lo - widen, hi + widen)
+            } else {
+                (prepared.lo, prepared.hi)
+            }
+        })
+        .collect();
+    ExactSolid::new(body, &boxes)
+}

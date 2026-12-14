@@ -1,0 +1,1319 @@
+//! Reconstruction and re-anchoring of a general boolean result (plan
+//! section 3.2, steps 3 and 4; ADR 0014).
+//!
+//! The engine's result triangles are grouped by the interned surface and
+//! orientation of the face their tag names; each connected group is a face
+//! region. Its boundary cycles are cut at corners: proxy vertices on three
+//! or more surfaces, where the neighbouring region changes, or at a
+//! surface's singular point. Corners are re-anchored by Newton iteration on
+//! the signed distances to three of their surfaces, which removes every
+//! proxy coordinate and the pre-pass offset. Each stretch of boundary
+//! between corners, or a whole cycle without corners, becomes one edge on
+//! an exact curve: an operand edge it inherits, a closed form of the two
+//! surfaces' intersection, or else an [`IntersectionCurve`] refined from the
+//! proxy's points.
+//!
+//! Re-anchoring makes the thin walls the offset leaves between coincident
+//! faces degenerate: coincident edges are merged, loops that cancel are
+//! removed, and faces on one surface that come to share an edge are
+//! merged. Faces on periodic surfaces then get their seams
+//! ([`seams`](super::seams)), and the result is built through
+//! [`BodyBuilder`], so that [`Body::check`](crate::topo::Body::check) runs
+//! on it.
+
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
+
+use glam::DVec3;
+
+use super::prepass::Prepared;
+use super::seams;
+use crate::boolean::engine::{BooleanOp, Operand};
+use crate::boolean::rebuild::{Defect, Rebuilt, Sets};
+use crate::geom::meet::{Constraint, meet, signed_distance};
+use crate::geom::{Curve, IntersectionCurve, ParametricCurve, ParametricSurface, Sense, Surface};
+use crate::math::Point3;
+use crate::mesh::TriMesh;
+use crate::tol;
+use crate::topo::{Body, BodyBuilder, EdgeId, FaceOrigin, ParamRange, VertexId};
+
+/// How far apart, in proxy chord deviations, the proxy points an
+/// intersection curve is refined from are kept at least. Not a tolerance:
+/// the curve inserts points where it needs them (ADR 0014), so the proxy
+/// only has to place it on the right branch.
+const POINT_SPACING: f64 = 8.0;
+
+/// The span of an edge: its parameter range and its end vertices.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Span {
+    pub start: f64,
+    pub end: f64,
+    pub from: usize,
+    pub to: usize,
+}
+
+/// An edge of the result during reconstruction.
+#[derive(Clone, Debug)]
+pub(super) struct Edge {
+    pub curve: Curve,
+    /// `None` for a closed curve whose vertex is not placed yet.
+    pub span: Option<Span>,
+}
+
+impl Edge {
+    /// The parameter range the edge covers, a whole period for a closed
+    /// curve without a vertex.
+    pub fn range(&self) -> (f64, f64) {
+        if let Some(span) = self.span {
+            (span.start, span.end)
+        } else {
+            let domain = self.curve.domain();
+            (
+                domain.start(),
+                domain.start() + domain.period().unwrap_or(0.0),
+            )
+        }
+    }
+
+    /// The vertex a use of the edge starts at, if placed.
+    pub fn first(&self, along: bool) -> Option<usize> {
+        self.span.map(|s| if along { s.from } else { s.to })
+    }
+}
+
+/// A face region of the result.
+#[derive(Clone, Debug)]
+pub(super) struct Region {
+    pub surface: usize,
+    pub positive: bool,
+    pub component: usize,
+    pub tags: BTreeSet<u32>,
+    /// Loops of edge uses: the edge and whether the loop runs along it.
+    pub loops: Vec<Vec<(usize, bool)>>,
+    /// The area-weighted centre of its proxy triangles, for naming.
+    pub centre: DVec3,
+    pub weight: f64,
+    pub alive: bool,
+}
+
+/// The vertices, edges and face regions under reconstruction.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Draft {
+    pub points: Vec<DVec3>,
+    pub edges: Vec<Edge>,
+    pub regions: Vec<Region>,
+}
+
+impl Draft {
+    /// Splits edge `e` at parameter `t`, inside its span, at a new vertex,
+    /// in every loop that uses it; returns the new vertex. A closed edge
+    /// without a vertex gets its vertex there instead.
+    pub fn split(&mut self, e: usize, t: f64) -> usize {
+        let point = self.edges[e].curve.point(t).to_mm_dvec3();
+        self.points.push(point);
+        let v = self.points.len() - 1;
+        let edge = &mut self.edges[e];
+        let Some(span) = edge.span else {
+            let period = edge.curve.domain().period().unwrap_or(0.0);
+            edge.span = Some(Span {
+                start: t,
+                end: t + period,
+                from: v,
+                to: v,
+            });
+            return v;
+        };
+        edge.span = Some(Span {
+            end: t,
+            to: v,
+            ..span
+        });
+        let tail = Edge {
+            curve: edge.curve.clone(),
+            span: Some(Span {
+                start: t,
+                from: v,
+                ..span
+            }),
+        };
+        self.edges.push(tail);
+        let f = self.edges.len() - 1;
+        for region in &mut self.regions {
+            for cycle in &mut region.loops {
+                let mut split = Vec::with_capacity(cycle.len() + 1);
+                for &(g, along) in cycle.iter() {
+                    if g != e {
+                        split.push((g, along));
+                    } else if along {
+                        split.extend([(e, true), (f, true)]);
+                    } else {
+                        split.extend([(f, false), (e, false)]);
+                    }
+                }
+                *cycle = split;
+            }
+        }
+        v
+    }
+
+    /// Adds a vertex at `point`, or returns the one already there.
+    pub fn vertex_at(&mut self, point: DVec3) -> usize {
+        if let Some(v) = self
+            .points
+            .iter()
+            .position(|p| p.distance(point) <= tol::LINEAR_RESOLUTION.mm())
+        {
+            return v;
+        }
+        self.points.push(point);
+        self.points.len() - 1
+    }
+}
+
+/// A stretch of a region's boundary cycle between corners.
+struct Chain {
+    /// Its half-edges in order.
+    half_edges: Vec<usize>,
+    /// The corners it starts and ends at, `None` for a whole cycle.
+    corners: Option<(u32, u32)>,
+}
+
+/// The body bounded by `mesh`, a boolean result whose tags name the
+/// sources in `prepared`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the steps of reconstruction, in order, each commented; the larger ones are functions"
+)]
+pub(super) fn rebuild(
+    mesh: &TriMesh,
+    prepared: &Prepared,
+    op: BooleanOp,
+) -> Result<Rebuilt, Defect> {
+    if mesh.is_empty() {
+        return Ok(Rebuilt {
+            body: Body::default(),
+            merged_vertices: 0,
+            collapsed_edges: 0,
+            collapsed_faces: 0,
+            dropped_shells: 0,
+        });
+    }
+    let triangles = mesh.triangles();
+    let count = triangles.len();
+    let positions: Vec<DVec3> = mesh.positions().iter().map(|p| p.to_mm_dvec3()).collect();
+    // The surface and orientation of each triangle's face in the result.
+    let keys: Vec<(usize, bool)> = mesh
+        .tags()
+        .iter()
+        .map(|tag| {
+            let source = &prepared.sources[tag.get() as usize];
+            let reversed = op == BooleanOp::Difference && source.operand == Operand::Second;
+            (source.surface, source.positive != reversed)
+        })
+        .collect();
+    // Half-edge `3t + k` runs from corner k of triangle t to corner k + 1.
+    let ends = |h: usize| {
+        let c = triangles[h / 3];
+        (c[h % 3], c[(h + 1) % 3])
+    };
+    let mut directed: Vec<((u32, u32), usize)> = (0..3 * count).map(|h| (ends(h), h)).collect();
+    directed.sort_unstable();
+    let twin: Vec<usize> = (0..3 * count)
+        .map(|h| {
+            let (a, b) = ends(h);
+            directed
+                .binary_search_by(|probe| probe.0.cmp(&(b, a)))
+                .map(|i| directed[i].1)
+                .map_err(|_| Defect::OpenBoundary)
+        })
+        .collect::<Result<_, _>>()?;
+    let mut region_sets = Sets::new(count);
+    let mut component_sets = Sets::new(count);
+    for (h, &other) in twin.iter().enumerate() {
+        let (t, u) = (h / 3, other / 3);
+        component_sets.union(t, u);
+        if keys[t] == keys[u] {
+            region_sets.union(t, u);
+        }
+    }
+    let region_of: Vec<usize> = (0..count).map(|t| region_sets.find(t)).collect();
+    let component_of: Vec<usize> = (0..count).map(|t| component_sets.find(t)).collect();
+    let boundary = |h: usize| region_of[h / 3] != region_of[twin[h] / 3];
+    let neighbour = |h: usize| region_of[twin[h] / 3];
+    let next_in_triangle = |h: usize| h - h % 3 + (h + 1) % 3;
+    // The surfaces around each vertex.
+    let mut surfaces_at: Vec<Vec<usize>> = vec![Vec::new(); positions.len()];
+    for (corners, &(surface, _)) in triangles.iter().zip(&keys) {
+        for &c in corners {
+            let at = &mut surfaces_at[c as usize];
+            if !at.contains(&surface) {
+                at.push(surface);
+            }
+        }
+    }
+    // Boundary cycles of each region, as half-edges.
+    let mut cycles: BTreeMap<usize, Vec<Vec<usize>>> = BTreeMap::new();
+    let mut visited = vec![false; 3 * count];
+    for start in 0..3 * count {
+        if visited[start] || !boundary(start) {
+            continue;
+        }
+        let mut cycle = Vec::new();
+        let mut h = start;
+        loop {
+            visited[h] = true;
+            cycle.push(h);
+            // Turn around the head vertex inside the region to the next
+            // boundary half-edge.
+            let mut g = next_in_triangle(h);
+            let mut turns = 0;
+            while !boundary(g) {
+                g = next_in_triangle(twin[g]);
+                turns += 1;
+                if turns > 3 * count {
+                    return Err(Defect::OpenBoundary);
+                }
+            }
+            h = g;
+            if h == start {
+                break;
+            }
+            if visited[h] {
+                return Err(Defect::OpenBoundary);
+            }
+        }
+        cycles.entry(region_of[start / 3]).or_default().push(cycle);
+    }
+    // Corners, re-anchored.
+    let reach = prepared.reach();
+    let near_pole = |v: u32| {
+        surfaces_at[v as usize].iter().any(|&s| {
+            prepared.surfaces[s]
+                .poles()
+                .iter()
+                .any(|(_, pole)| pole.to_mm_dvec3().distance(positions[v as usize]) <= reach)
+        })
+    };
+    let mut corner_of: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut corners: Vec<(usize, DVec3, Vec<usize>)> = Vec::new();
+    let mut chains_of: BTreeMap<usize, Vec<Vec<Chain>>> = BTreeMap::new();
+    for (&region, list) in &cycles {
+        let mut region_chains = Vec::with_capacity(list.len());
+        for cycle in list {
+            let n = cycle.len();
+            let at_corner: Vec<usize> = (0..n)
+                .filter(|&i| {
+                    let (incoming, outgoing) = (cycle[(i + n - 1) % n], cycle[i]);
+                    let v = ends(outgoing).0;
+                    surfaces_at[v as usize].len() >= 3
+                        || neighbour(incoming) != neighbour(outgoing)
+                        || near_pole(v)
+                })
+                .collect();
+            for &i in &at_corner {
+                let v = ends(cycle[i]).0;
+                if let Entry::Vacant(slot) = corner_of.entry(v) {
+                    let surfaces = &surfaces_at[v as usize];
+                    let point = reanchor(prepared, surfaces, positions[v as usize])?;
+                    slot.insert(corners.len());
+                    corners.push((component_of[region], point, surfaces.clone()));
+                }
+            }
+            let mut chains = Vec::new();
+            if at_corner.is_empty() {
+                chains.push(Chain {
+                    half_edges: cycle.clone(),
+                    corners: None,
+                });
+            } else {
+                for (k, &i) in at_corner.iter().enumerate() {
+                    let j = at_corner[(k + 1) % at_corner.len()];
+                    let length = if j > i { j - i } else { j + n - i };
+                    let half_edges: Vec<usize> = (0..length).map(|s| cycle[(i + s) % n]).collect();
+                    let (a, b) = (ends(cycle[i]).0, ends(cycle[j]).0);
+                    chains.push(Chain {
+                        half_edges,
+                        corners: Some((a, b)),
+                    });
+                }
+            }
+            region_chains.push(chains);
+        }
+        chains_of.insert(region, region_chains);
+    }
+    // Corners of one component that re-anchor to one point become one
+    // vertex.
+    let mut order: Vec<usize> = (0..corners.len()).collect();
+    order.sort_by(|&i, &j| {
+        (corners[i].0, corners[i].1.x)
+            .partial_cmp(&(corners[j].0, corners[j].1.x))
+            .unwrap_or(core::cmp::Ordering::Equal)
+            .then(i.cmp(&j))
+    });
+    let resolution = tol::LINEAR_RESOLUTION.mm();
+    let mut same = Sets::new(corners.len());
+    for (k, &i) in order.iter().enumerate() {
+        for &j in &order[k + 1..] {
+            if corners[j].0 != corners[i].0 || corners[j].1.x - corners[i].1.x > resolution {
+                break;
+            }
+            if corners[i].1.distance(corners[j].1) <= resolution {
+                same.union(i, j);
+            }
+        }
+    }
+    let mut draft = Draft::default();
+    let mut vertex_of = vec![0; corners.len()];
+    let mut first: BTreeMap<usize, usize> = BTreeMap::new();
+    for (i, slot) in vertex_of.iter_mut().enumerate() {
+        let root = same.find(i);
+        *slot = *first.entry(root).or_insert_with(|| {
+            draft.points.push(corners[root].1);
+            draft.points.len() - 1
+        });
+    }
+    let merged_vertices = corners.len() - draft.points.len();
+    let vertex = |v: u32| corner_of.get(&v).map(|&c| vertex_of[c]);
+    // Edges: each chain once, from the region that meets it first.
+    let mut use_of: BTreeMap<usize, Option<(usize, bool)>> = BTreeMap::new();
+    let mut collapsed_edges = 0;
+    let mut collapsed_faces = 0;
+    for (&region, list) in &chains_of {
+        let mut loops = Vec::new();
+        for chains in list {
+            let mut cycle = Vec::new();
+            for chain in chains {
+                let first_half = chain.half_edges[0];
+                let last_half = chain.half_edges[chain.half_edges.len() - 1];
+                let found = if let Some(found) = use_of.get(&twin[last_half]) {
+                    if use_of.get(&twin[first_half]) != Some(found) {
+                        return Err(Defect::OpenBoundary);
+                    }
+                    found.map(|(e, along)| (e, !along))
+                } else {
+                    let created = chain_edge(
+                        prepared,
+                        &mut draft,
+                        chain,
+                        &positions,
+                        (keys[region].0, keys[neighbour(first_half)].0),
+                        &ends,
+                        &vertex,
+                    )?;
+                    if created.is_none() {
+                        collapsed_edges += 1;
+                    }
+                    created
+                };
+                for &h in &chain.half_edges {
+                    use_of.insert(h, found);
+                }
+                if let Some(entry) = found {
+                    cycle.push(entry);
+                }
+            }
+            if !cycle.is_empty() {
+                loops.push(cycle);
+            }
+        }
+        let (surface, positive) = keys[region];
+        let mut tags = BTreeSet::new();
+        let (mut centre, mut weight) = (DVec3::ZERO, 0.0);
+        for t in (0..count).filter(|&t| region_of[t] == region) {
+            tags.insert(mesh.tags()[t].get());
+            let [a, b, c] = triangles[t].map(|i| positions[i as usize]);
+            let area = (b - a).cross(c - a).length() / 2.0;
+            centre += (a + b + c) / 3.0 * area;
+            weight += area;
+        }
+        // A region whose every boundary collapsed is a sliver the offset
+        // left; on a closed surface it is the whole surface.
+        let alive = !loops.is_empty() || closed_surface(&prepared.surfaces[surface]);
+        if !alive {
+            collapsed_faces += 1;
+        }
+        draft.regions.push(Region {
+            surface,
+            positive,
+            component: component_of[region],
+            tags,
+            loops,
+            centre: if weight > 0.0 {
+                centre / weight
+            } else {
+                centre
+            },
+            weight,
+            alive,
+        });
+    }
+    // Regions without boundary: whole closed surfaces.
+    let bounded: BTreeSet<usize> = cycles.keys().copied().collect();
+    let mut whole: BTreeSet<usize> = BTreeSet::new();
+    for &region in &region_of {
+        if !bounded.contains(&region) {
+            whole.insert(region);
+        }
+    }
+    for region in whole {
+        let (surface, positive) = keys[region];
+        let mut tags = BTreeSet::new();
+        let (mut centre, mut weight) = (DVec3::ZERO, 0.0);
+        for t in (0..count).filter(|&t| region_of[t] == region) {
+            tags.insert(mesh.tags()[t].get());
+            let [a, b, c] = triangles[t].map(|i| positions[i as usize]);
+            let area = (b - a).cross(c - a).length() / 2.0;
+            centre += (a + b + c) / 3.0 * area;
+            weight += area;
+        }
+        draft.regions.push(Region {
+            surface,
+            positive,
+            component: component_of[region],
+            tags,
+            loops: Vec::new(),
+            centre: if weight > 0.0 {
+                centre / weight
+            } else {
+                centre
+            },
+            weight,
+            alive: true,
+        });
+    }
+    // Clean-up of what the offset left.
+    collapsed_edges += merge_edges(&mut draft);
+    for region in draft.regions.iter_mut().filter(|r| r.alive) {
+        let had = !region.loops.is_empty();
+        collapsed_edges += cancel(&mut region.loops);
+        if had && region.loops.is_empty() && !closed_surface(&prepared.surfaces[region.surface]) {
+            region.alive = false;
+            collapsed_faces += 1;
+        }
+    }
+    collapsed_edges += merge_regions(&mut draft);
+    // Seams, loop order, and the vertices of closed edges.
+    seams::lay_out(&mut draft, prepared)?;
+    let used: BTreeSet<usize> = draft
+        .regions
+        .iter()
+        .filter(|r| r.alive)
+        .flat_map(|r| r.loops.iter().flatten().map(|&(e, _)| e))
+        .collect();
+    for &e in &used {
+        if draft.edges[e].span.is_none() {
+            let t = draft.edges[e].curve.domain().start();
+            draft.split(e, t);
+        }
+    }
+    // Shells, voids and the body.
+    let (shells, dropped_shells) = assemble(&draft, mesh, &component_of, &positions)?;
+    let body = build(&draft, &shells, prepared)?;
+    Ok(Rebuilt {
+        body,
+        merged_vertices,
+        collapsed_edges,
+        collapsed_faces,
+        dropped_shells,
+    })
+}
+
+/// Whether `surface` is closed, so that a face on it may have no loops.
+fn closed_surface(surface: &Surface) -> bool {
+    matches!(surface, Surface::Sphere(_) | Surface::Torus(_))
+}
+
+/// The point where the surfaces at a proxy corner meet: a singular point of
+/// one of them within the proxy's reach, or the meeting point of the
+/// best-conditioned three, found by Newton iteration from the proxy vertex.
+fn reanchor(prepared: &Prepared, surfaces: &[usize], proxy: DVec3) -> Result<DVec3, Defect> {
+    let reach = prepared.reach();
+    let resolution = tol::LINEAR_RESOLUTION.mm();
+    let off = |point: DVec3| -> Result<f64, Defect> {
+        surfaces.iter().try_fold(0.0_f64, |m, &s| {
+            let (d, _) = signed_distance(&prepared.surfaces[s], point)
+                .map_err(|e| Defect::NoCurve { reason: e.code() })?;
+            Ok(m.max(d.abs()))
+        })
+    };
+    for &s in surfaces {
+        for (_, pole) in prepared.surfaces[s].poles() {
+            let pole = pole.to_mm_dvec3();
+            if pole.distance(proxy) <= reach {
+                let distance = off(pole)?;
+                if distance > resolution {
+                    return Err(Defect::VertexOffPlane { distance });
+                }
+                return Ok(pole);
+            }
+        }
+    }
+    let normals: Vec<DVec3> = surfaces
+        .iter()
+        .map(|&s| {
+            signed_distance(&prepared.surfaces[s], proxy)
+                .map(|(_, n)| n)
+                .map_err(|e| Defect::NoCurve { reason: e.code() })
+        })
+        .collect::<Result<_, _>>()?;
+    let mut best = (0.0, [0, 0, 0]);
+    for i in 0..surfaces.len() {
+        for j in i + 1..surfaces.len() {
+            for k in j + 1..surfaces.len() {
+                let det = normals[i].dot(normals[j].cross(normals[k])).abs();
+                if det > best.0 {
+                    best = (det, [i, j, k]);
+                }
+            }
+        }
+    }
+    if best.0 < tol::MIN_VERTEX_CONDITIONING {
+        return Err(Defect::IllConditionedVertex {
+            conditioning: best.0,
+        });
+    }
+    let [a, b, c] = best
+        .1
+        .map(|i| Constraint::Surface(&prepared.surfaces[surfaces[i]]));
+    let point = meet([a, b, c], proxy).map_err(|_| Defect::IllConditionedVertex {
+        conditioning: best.0,
+    })?;
+    // The proxy vertex lies within the reach of each of its faces; where
+    // they meet at an angle, the exact corner may lie farther, by up to the
+    // reach over the conditioning, and twice that from both sides.
+    let distance = point.distance(proxy);
+    if distance.is_nan() || distance > 2.0 * reach / best.0 + resolution {
+        return Err(Defect::FarFromProxy { distance });
+    }
+    let distance = off(point)?;
+    if distance > resolution {
+        return Err(Defect::VertexOffPlane { distance });
+    }
+    Ok(point)
+}
+
+/// The edge of `chain` between surfaces `pair`, the first being its own
+/// region's: the edge and whether the region's loop runs along it, or
+/// `None` if the chain collapsed onto one vertex.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the candidates, the fit and the traced fallback of one chain, in order"
+)]
+fn chain_edge(
+    prepared: &Prepared,
+    draft: &mut Draft,
+    chain: &Chain,
+    positions: &[DVec3],
+    pair: (usize, usize),
+    ends: &impl Fn(usize) -> (u32, u32),
+    vertex: &impl Fn(u32) -> Option<usize>,
+) -> Result<Option<(usize, bool)>, Defect> {
+    if pair.0 == pair.1 {
+        return Err(Defect::Fold);
+    }
+    let reach = prepared.reach();
+    let mut points: Vec<DVec3> = chain
+        .half_edges
+        .iter()
+        .map(|&h| positions[ends(h).0 as usize])
+        .collect();
+    let corners = match chain.corners {
+        Some((a, b)) => {
+            let last = chain.half_edges[chain.half_edges.len() - 1];
+            points.push(positions[ends(last).1 as usize]);
+            let (from, to) = (
+                vertex(a).ok_or(Defect::OpenBoundary)?,
+                vertex(b).ok_or(Defect::OpenBoundary)?,
+            );
+            if from == to {
+                let length: f64 = points.windows(2).map(|w| w[0].distance(w[1])).sum();
+                if length <= 2.0 * reach {
+                    return Ok(None);
+                }
+            }
+            Some((from, to))
+        }
+        None => None,
+    };
+    let (sa, sb) = (&prepared.surfaces[pair.0], &prepared.surfaces[pair.1]);
+    // Samples of the chain away from its ends, and how far each may lie
+    // from the exact curve.
+    let n = points.len();
+    let picks: Vec<usize> = if corners.is_some() {
+        if n > 2 {
+            vec![n / 4, n / 2, (3 * n) / 4]
+                .into_iter()
+                .map(|i| i.clamp(1, n - 2))
+                .collect()
+        } else {
+            vec![]
+        }
+    } else {
+        vec![0, n / 4, n / 2, (3 * n) / 4]
+    };
+    let mut samples = Vec::with_capacity(picks.len().max(1));
+    for &i in &picks {
+        samples.push(points[i]);
+    }
+    if samples.is_empty() {
+        samples.push((points[0] + points[n - 1]) / 2.0);
+    }
+    let mut allowance = Vec::with_capacity(samples.len());
+    for &p in &samples {
+        let (_, na) = signed_distance(sa, p).map_err(|e| Defect::NoCurve { reason: e.code() })?;
+        let (_, nb) = signed_distance(sb, p).map_err(|e| Defect::NoCurve { reason: e.code() })?;
+        let sine = na.cross(nb).length();
+        if sine < tol::MIN_SPANNING_ANGLE.sin() {
+            return Err(Defect::NoCurve {
+                reason: "E_TANGENT_SURFACES",
+            });
+        }
+        allowance.push(2.0 * reach / sine + tol::LINEAR_RESOLUTION.mm());
+    }
+    let key = (pair.0.min(pair.1), pair.0.max(pair.1));
+    let mut candidates: Vec<Curve> = prepared.inherited.get(&key).cloned().unwrap_or_default();
+    candidates.extend(sa.section(sb).unwrap_or_default());
+    let mut best: Option<(f64, Curve)> = None;
+    for curve in candidates {
+        if corners.is_none() && curve.domain().period().is_none() {
+            continue;
+        }
+        let worst = samples.iter().zip(&allowance).fold(0.0_f64, |m, (&p, &a)| {
+            let foot = curve.project(Point3::from_mm_dvec3(p)).point.to_mm_dvec3();
+            m.max(foot.distance(p) / a)
+        });
+        // The corners must lie on it, as they lie on both surfaces.
+        let on = corners.is_none_or(|(from, to)| {
+            [from, to].iter().all(|&v| {
+                let p = draft.points[v];
+                curve
+                    .project(Point3::from_mm_dvec3(p))
+                    .point
+                    .to_mm_dvec3()
+                    .distance(p)
+                    <= tol::LINEAR_RESOLUTION.mm()
+            })
+        });
+        if worst <= 1.0 && on && best.as_ref().is_none_or(|(b, _)| worst < *b) {
+            best = Some((worst, curve));
+        }
+    }
+    let (curve, made) = match best {
+        Some((_, curve)) => (curve, false),
+        None => (
+            traced(
+                prepared,
+                sa,
+                sb,
+                &points,
+                corners.map(|(f, t)| (draft.points[f], draft.points[t])),
+            )?,
+            true,
+        ),
+    };
+    if corners.is_none() && !made && !goes_around(&curve, &points) {
+        // A closed chain that does not go around its curve, as around a
+        // sliver the offset leaves between coincident faces, collapses
+        // onto the curve.
+        return Ok(None);
+    }
+    let edge = match corners {
+        None => {
+            // A closed curve: its direction against the chain's.
+            let along = made || {
+                let i = n / 2;
+                let direction = points[(i + 1) % n] - points[(i + n - 1) % n];
+                let t = curve.project(Point3::from_mm_dvec3(points[i])).t;
+                curve.tangent(t).to_dvec3().dot(direction) > 0.0
+            };
+            draft.edges.push(Edge { curve, span: None });
+            (draft.edges.len() - 1, along)
+        }
+        Some((from, to)) => {
+            let (span, along) = if made {
+                let end = curve.domain().end();
+                (
+                    Span {
+                        start: 0.0,
+                        end,
+                        from,
+                        to,
+                    },
+                    true,
+                )
+            } else {
+                span(&curve, &points, (from, to), draft)?
+            };
+            draft.edges.push(Edge {
+                curve,
+                span: Some(span),
+            });
+            (draft.edges.len() - 1, along)
+        }
+    };
+    Ok(Some(edge))
+}
+
+/// Whether the closed chain through `points` goes around the closed
+/// `curve` once, by the parameters of its points' feet.
+fn goes_around(curve: &Curve, points: &[DVec3]) -> bool {
+    let Some(period) = curve.domain().period() else {
+        return false;
+    };
+    let t: Vec<f64> = points
+        .iter()
+        .map(|&p| curve.project(Point3::from_mm_dvec3(p)).t)
+        .collect();
+    let n = t.len();
+    let total: f64 = (0..n)
+        .map(|i| {
+            let step = t[(i + 1) % n] - t[i];
+            step - period * (step / period).round()
+        })
+        .sum();
+    (total / period).round() != 0.0
+}
+
+/// The span on `curve` of a chain through `points` from vertex `from` to
+/// vertex `to`, and whether the chain runs along the curve.
+fn span(
+    curve: &Curve,
+    points: &[DVec3],
+    (from, to): (usize, usize),
+    draft: &Draft,
+) -> Result<(Span, bool), Defect> {
+    let n = points.len();
+    let i = (n / 2).clamp(1, n - 1);
+    let direction = points[i] - points[i - 1];
+    let middle = (points[i] + points[i - 1]) / 2.0;
+    let tm = curve.project(Point3::from_mm_dvec3(middle)).t;
+    let along = curve.tangent(tm).to_dvec3().dot(direction) > 0.0;
+    let (first, last) = if along { (from, to) } else { (to, from) };
+    let t0 = curve.project(Point3::from_mm_dvec3(draft.points[first])).t;
+    let t1 = curve.project(Point3::from_mm_dvec3(draft.points[last])).t;
+    let end = match curve.domain().period() {
+        Some(period) => {
+            let gap = (t1 - t0).rem_euclid(period);
+            if first == last || gap == 0.0 {
+                t0 + period
+            } else {
+                t0 + gap
+            }
+        }
+        None if t1 > t0 => t1,
+        None => {
+            return Err(Defect::NoCurve {
+                reason: "the chain runs against its curve",
+            });
+        }
+    };
+    Ok((
+        Span {
+            start: t0,
+            end,
+            from: first,
+            to: last,
+        },
+        along,
+    ))
+}
+
+/// An intersection curve of `sa` and `sb` through the chain's `points`,
+/// refined onto both surfaces, from and to the exact `corners` if open.
+fn traced(
+    prepared: &Prepared,
+    sa: &Surface,
+    sb: &Surface,
+    points: &[DVec3],
+    corners: Option<(DVec3, DVec3)>,
+) -> Result<Curve, Defect> {
+    let spacing = POINT_SPACING * prepared.chord;
+    let n = points.len();
+    let mut kept: Vec<usize> = vec![0];
+    for i in 1..n {
+        let last_kept = points[kept[kept.len() - 1]];
+        let at_end = corners.is_some() && i == n - 1;
+        if at_end || points[i].distance(last_kept) >= spacing {
+            kept.push(i);
+        }
+    }
+    if corners.is_none() && kept.len() < 4 {
+        kept = (0..n).collect();
+    }
+    let m = kept.len();
+    let mut refined = Vec::with_capacity(m);
+    for (k, &i) in kept.iter().enumerate() {
+        let exact = match corners {
+            Some((a, _)) if k == 0 => a,
+            Some((_, b)) if k == m - 1 => b,
+            _ => {
+                let (prev, next) = match corners {
+                    Some(_) => (
+                        points[kept[k.saturating_sub(1)]],
+                        points[kept[(k + 1).min(m - 1)]],
+                    ),
+                    None => (points[kept[(k + m - 1) % m]], points[kept[(k + 1) % m]]),
+                };
+                let p = points[i];
+                meet(
+                    [
+                        Constraint::Surface(sa),
+                        Constraint::Surface(sb),
+                        Constraint::Plane(p, next - prev),
+                    ],
+                    p,
+                )
+                .map_err(|e| Defect::NoCurve { reason: e.code() })?
+            }
+        };
+        refined.push(Point3::from_mm_dvec3(exact));
+    }
+    if corners.is_none() {
+        refined.push(refined[0]);
+    }
+    IntersectionCurve::new(sa.clone(), sb.clone(), refined, corners.is_none())
+        .map(Curve::Intersection)
+        .map_err(|e| Defect::NoCurve { reason: e.code() })
+}
+
+/// Whether `p` lies on edge `edge` within the resolution, inside its span.
+fn on_edge(edge: &Edge, p: DVec3) -> bool {
+    let foot = edge.curve.project(Point3::from_mm_dvec3(p));
+    if foot.point.to_mm_dvec3().distance(p) > tol::LINEAR_RESOLUTION.mm() {
+        return false;
+    }
+    let (start, end) = edge.range();
+    match edge.curve.domain().period() {
+        Some(period) => start + (foot.t - start).rem_euclid(period) <= end,
+        None => (start..=end).contains(&foot.t),
+    }
+}
+
+/// Points of `edge` at a quarter, half and three quarters of its range.
+fn quarters(edge: &Edge) -> [DVec3; 3] {
+    let (start, end) = edge.range();
+    [0.25, 0.5, 0.75].map(|f| edge.curve.point(start + (end - start) * f).to_mm_dvec3())
+}
+
+/// Merges edges that coincide: the same end vertices, or none, and each
+/// lying on the other. Returns how many edges it merged away.
+fn merge_edges(draft: &mut Draft) -> usize {
+    let key = |e: &Edge| {
+        e.span.map_or((usize::MAX, usize::MAX), |s| {
+            (s.from.min(s.to), s.from.max(s.to))
+        })
+    };
+    let mut groups: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+    for (index, edge) in draft.edges.iter().enumerate() {
+        groups.entry(key(edge)).or_default().push(index);
+    }
+    let mut replace: BTreeMap<usize, (usize, bool)> = BTreeMap::new();
+    for list in groups.values() {
+        for (k, &e) in list.iter().enumerate() {
+            if replace.contains_key(&e) {
+                continue;
+            }
+            for &f in &list[k + 1..] {
+                if replace.contains_key(&f) {
+                    continue;
+                }
+                let (a, b) = (&draft.edges[e], &draft.edges[f]);
+                let coincide = quarters(b).iter().all(|&p| on_edge(a, p))
+                    && quarters(a).iter().all(|&p| on_edge(b, p));
+                if !coincide {
+                    continue;
+                }
+                let p = quarters(b)[1];
+                let tb = b.curve.project(Point3::from_mm_dvec3(p)).t;
+                let ta = a.curve.project(Point3::from_mm_dvec3(p)).t;
+                let flip = a
+                    .curve
+                    .tangent(ta)
+                    .to_dvec3()
+                    .dot(b.curve.tangent(tb).to_dvec3())
+                    < 0.0;
+                replace.insert(f, (e, flip));
+            }
+        }
+    }
+    for region in &mut draft.regions {
+        for cycle in &mut region.loops {
+            for entry in cycle.iter_mut() {
+                if let Some(&(e, flip)) = replace.get(&entry.0) {
+                    *entry = (e, entry.1 != flip);
+                }
+            }
+        }
+    }
+    replace.len()
+}
+
+/// Removes edges that loops of one face use in both directions: two loops
+/// that share one are joined around it, a loop that uses one twice is cut
+/// in two there, and loops left empty are dropped. Returns how many edges
+/// it removed.
+pub(super) fn cancel(loops: &mut Vec<Vec<(usize, bool)>>) -> usize {
+    let mut removed = 0;
+    loop {
+        let mut uses: BTreeMap<usize, Vec<(usize, usize, bool)>> = BTreeMap::new();
+        for (l, cycle) in loops.iter().enumerate() {
+            for (p, &(e, along)) in cycle.iter().enumerate() {
+                uses.entry(e).or_default().push((l, p, along));
+            }
+        }
+        let Some(pair) = uses.values().find_map(|list| {
+            let a = list.iter().find(|u| u.2)?;
+            let b = list.iter().find(|u| !u.2)?;
+            Some((*a, *b))
+        }) else {
+            break;
+        };
+        let ((l1, p1, _), (l2, p2, _)) = pair;
+        removed += 1;
+        if l1 == l2 {
+            let cycle = loops.remove(l1);
+            let (i, j) = (p1.min(p2), p1.max(p2));
+            let inner: Vec<_> = cycle[i + 1..j].to_vec();
+            let outer: Vec<_> = cycle[j + 1..].iter().chain(&cycle[..i]).copied().collect();
+            for part in [inner, outer] {
+                if !part.is_empty() {
+                    loops.push(part);
+                }
+            }
+        } else {
+            let rotate = |cycle: &[(usize, bool)], p: usize| -> Vec<(usize, bool)> {
+                cycle[p + 1..].iter().chain(&cycle[..p]).copied().collect()
+            };
+            let mut joined = rotate(&loops[l1], p1);
+            joined.extend(rotate(&loops[l2], p2));
+            let (hi, lo) = (l1.max(l2), l1.min(l2));
+            loops.remove(hi);
+            loops.remove(lo);
+            if !joined.is_empty() {
+                loops.push(joined);
+            }
+        }
+    }
+    removed
+}
+
+/// Merges regions on one surface, with one orientation, in one shell, that
+/// share an edge, and removes the edges between them. Returns how many
+/// edges it removed.
+fn merge_regions(draft: &mut Draft) -> usize {
+    let mut removed = 0;
+    loop {
+        let mut users: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (r, region) in draft.regions.iter().enumerate() {
+            if region.alive {
+                for &(e, _) in region.loops.iter().flatten() {
+                    users.entry(e).or_default().push(r);
+                }
+            }
+        }
+        let key = |r: usize| {
+            let region = &draft.regions[r];
+            (region.surface, region.positive, region.component)
+        };
+        let Some((i, j)) = users.values().find_map(|list| {
+            let (&a, &b) = (list.first()?, list.last()?);
+            (a != b && key(a) == key(b)).then_some((a.min(b), a.max(b)))
+        }) else {
+            break;
+        };
+        let other = core::mem::take(&mut draft.regions[j].loops);
+        let (tags, centre, weight) = {
+            let region = &draft.regions[j];
+            (region.tags.clone(), region.centre, region.weight)
+        };
+        draft.regions[j].alive = false;
+        let region = &mut draft.regions[i];
+        region.loops.extend(other);
+        region.tags.extend(tags);
+        let total = region.weight + weight;
+        if total > 0.0 {
+            region.centre = (region.centre * region.weight + centre * weight) / total;
+        }
+        region.weight = total;
+        removed += cancel(&mut region.loops);
+    }
+    removed
+}
+
+/// A shell of the result: its regions, and the outer shell a void lies in.
+struct ShellOut {
+    regions: Vec<usize>,
+    within: Option<usize>,
+}
+
+/// Groups regions into shells by component, drops components left without
+/// faces, and puts each void into the smallest outer shell around it, by
+/// the proxy.
+fn assemble(
+    draft: &Draft,
+    mesh: &TriMesh,
+    component_of: &[usize],
+    positions: &[DVec3],
+) -> Result<(Vec<ShellOut>, usize), Defect> {
+    let mut by_component: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (r, region) in draft.regions.iter().enumerate() {
+        by_component.entry(region.component).or_default();
+        if region.alive {
+            by_component.entry(region.component).or_default().push(r);
+        }
+    }
+    let mut triangles_of: BTreeMap<usize, Vec<[u32; 3]>> = BTreeMap::new();
+    for (t, corners) in mesh.triangles().iter().enumerate() {
+        triangles_of
+            .entry(component_of[t])
+            .or_default()
+            .push(*corners);
+    }
+    let volume = |c: usize| {
+        triangles_of.get(&c).map_or(0.0, |list| {
+            list.iter()
+                .map(|&[a, b, d]| {
+                    let [a, b, d] = [a, b, d].map(|i| positions[i as usize]);
+                    a.dot(b.cross(d)) / 6.0
+                })
+                .sum()
+        })
+    };
+    let mut dropped = 0;
+    let mut outer: Vec<(f64, usize, Vec<usize>)> = Vec::new();
+    let mut voids: Vec<(usize, Vec<usize>)> = Vec::new();
+    for (component, regions) in by_component {
+        if regions.is_empty() {
+            dropped += 1;
+            continue;
+        }
+        let v = volume(component);
+        if v > 0.0 {
+            outer.push((v, component, regions));
+        } else {
+            voids.push((component, regions));
+        }
+    }
+    let mut shells: Vec<ShellOut> = outer
+        .iter()
+        .map(|(_, _, regions)| ShellOut {
+            regions: regions.clone(),
+            within: None,
+        })
+        .collect();
+    for (component, regions) in voids {
+        let probe = triangles_of
+            .get(&component)
+            .and_then(|list| list.first())
+            .map(|c| positions[c[0] as usize])
+            .ok_or(Defect::OrphanVoid)?;
+        let owner = (0..outer.len())
+            .filter(|&k| {
+                triangles_of
+                    .get(&outer[k].1)
+                    .is_some_and(|list| inside_mesh(list, positions, probe))
+            })
+            .min_by(|&a, &b| outer[a].0.total_cmp(&outer[b].0))
+            .ok_or(Defect::OrphanVoid)?;
+        shells.push(ShellOut {
+            regions,
+            within: Some(owner),
+        });
+    }
+    Ok((shells, dropped))
+}
+
+/// Whether `p` lies inside the closed triangle mesh `triangles`, by the
+/// parity of a ray's crossings. A void's vertex lies far from any other
+/// shell's triangles, so one ray suffices; a ray that grazes an edge tries
+/// the next direction.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "the names follow the formulas"
+)]
+fn inside_mesh(triangles: &[[u32; 3]], positions: &[DVec3], p: DVec3) -> bool {
+    for d in crate::boolean::planar::RAY_DIRECTIONS {
+        let d = DVec3::from_array(d).normalize();
+        let mut inside = false;
+        let mut clean = true;
+        for &[a, b, c] in triangles {
+            let [a, b, c] = [a, b, c].map(|i| positions[i as usize]);
+            let (e1, e2) = (b - a, c - a);
+            let h = d.cross(e2);
+            let det = e1.dot(h);
+            if det == 0.0 {
+                continue;
+            }
+            let s = p - a;
+            let u = s.dot(h) / det;
+            let q = s.cross(e1);
+            let v = d.dot(q) / det;
+            let t = e2.dot(q) / det;
+            if t <= 0.0 {
+                continue;
+            }
+            let margin = 0.0;
+            if u < margin || v < margin || u + v > 1.0 - margin {
+                continue;
+            }
+            #[expect(
+                clippy::float_cmp,
+                reason = "only a hit exactly on an edge is ambiguous"
+            )]
+            let on_edge = u == 0.0 || v == 0.0 || u + v == 1.0;
+            if on_edge {
+                clean = false;
+                break;
+            }
+            inside = !inside;
+        }
+        if clean {
+            return inside;
+        }
+    }
+    false
+}
+
+/// The origin of each region, as in the planar reconstruction (ADR 0011):
+/// the smallest origin among its sources; where several regions claim one
+/// origin, they are numbered anew by the position of their centre in the
+/// parameter plane of their source's surface.
+fn origins(
+    draft: &Draft,
+    prepared: &Prepared,
+    live: &[usize],
+) -> Result<BTreeMap<usize, FaceOrigin>, crate::boolean::rebuild::Defect> {
+    let primary = |r: usize| {
+        draft.regions[r]
+            .tags
+            .iter()
+            .map(|&t| (prepared.sources[t as usize].origin, t))
+            .min()
+    };
+    let mut claims: BTreeMap<FaceOrigin, usize> = BTreeMap::new();
+    for &r in live {
+        if let Some((origin, _)) = primary(r) {
+            *claims.entry(origin).or_default() += 1;
+        }
+    }
+    let mut reserved: BTreeSet<(crate::topo::FeatureId, crate::topo::Role, u32)> = claims
+        .iter()
+        .filter(|&(_, &n)| n == 1)
+        .map(|(o, _)| (o.feature, o.role, o.ordinal))
+        .collect();
+    let mut result = BTreeMap::new();
+    let mut renumber = Vec::new();
+    for &r in live {
+        let (origin, tag) = primary(r).ok_or(Defect::OpenBoundary)?;
+        if claims[&origin] == 1 {
+            result.insert(r, origin);
+        } else {
+            let surface = &prepared.surfaces[prepared.sources[tag as usize].surface];
+            let at = surface
+                .project(Point3::from_mm_dvec3(draft.regions[r].centre))
+                .map_or([0.0, 0.0], |f| [f.u, f.v]);
+            renumber.push((origin.feature, origin.role, at, tag, r));
+        }
+    }
+    renumber.sort_by(|a, b| {
+        (a.0, a.1)
+            .cmp(&(b.0, b.1))
+            .then(a.2[0].total_cmp(&b.2[0]))
+            .then(a.2[1].total_cmp(&b.2[1]))
+            .then(a.3.cmp(&b.3))
+            .then(a.4.cmp(&b.4))
+    });
+    for (feature, role, _, _, r) in renumber {
+        let ordinal = (0..=u32::MAX)
+            .find(|&o| !reserved.contains(&(feature, role, o)))
+            .ok_or(Defect::OrdinalsExhausted)?;
+        reserved.insert((feature, role, ordinal));
+        result.insert(
+            r,
+            FaceOrigin {
+                feature,
+                role,
+                ordinal,
+            },
+        );
+    }
+    Ok(result)
+}
+
+/// Builds the body: one solid per outer shell, with its voids.
+fn build(draft: &Draft, shells: &[ShellOut], prepared: &Prepared) -> Result<Body, Defect> {
+    let live: Vec<usize> = shells
+        .iter()
+        .flat_map(|s| s.regions.iter().copied())
+        .collect();
+    let origins = origins(draft, prepared, &live)?;
+    let mut b = BodyBuilder::new();
+    let mut solid_of = Vec::with_capacity(shells.len());
+    for shell in shells {
+        let solid = match shell.within {
+            None => b.add_solid().map_err(Defect::Build)?,
+            Some(owner) => solid_of[owner],
+        };
+        solid_of.push(solid);
+    }
+    let mut vertices: BTreeMap<usize, VertexId> = BTreeMap::new();
+    let mut edges: BTreeMap<usize, EdgeId> = BTreeMap::new();
+    for (s, shell) in shells.iter().enumerate() {
+        let shell_id = b.add_shell(solid_of[s]).map_err(Defect::Build)?;
+        let mut order = shell.regions.clone();
+        order.sort_by_key(|r| (origins[r], *r));
+        for r in order {
+            let region = &draft.regions[r];
+            let sense = if region.positive {
+                Sense::Same
+            } else {
+                Sense::Opposite
+            };
+            let face = b
+                .add_face(
+                    shell_id,
+                    prepared.surfaces[region.surface].clone(),
+                    sense,
+                    origins[&r],
+                )
+                .map_err(Defect::Build)?;
+            for cycle in &region.loops {
+                let mut coedges = Vec::with_capacity(cycle.len());
+                for &(e, along) in cycle {
+                    let id = if let Some(&id) = edges.get(&e) {
+                        id
+                    } else {
+                        let edge = &draft.edges[e];
+                        let span = edge.span.ok_or(Defect::NoSeam)?;
+                        let mut ends: Vec<VertexId> = Vec::with_capacity(2);
+                        for v in [span.from, span.to] {
+                            ends.push(match vertices.entry(v) {
+                                Entry::Occupied(found) => *found.get(),
+                                Entry::Vacant(free) => *free.insert(
+                                    b.add_vertex(Point3::from_mm_dvec3(draft.points[v]))
+                                        .map_err(Defect::Build)?,
+                                ),
+                            });
+                        }
+                        let id = b
+                            .add_edge(
+                                edge.curve.clone(),
+                                ParamRange {
+                                    start: span.start,
+                                    end: span.end,
+                                },
+                                ends[0],
+                                ends[1],
+                            )
+                            .map_err(Defect::Build)?;
+                        edges.insert(e, id);
+                        id
+                    };
+                    coedges.push((id, if along { Sense::Same } else { Sense::Opposite }));
+                }
+                b.add_loop(face, &coedges).map_err(Defect::Build)?;
+            }
+        }
+    }
+    b.build().map_err(Defect::Invalid)
+}

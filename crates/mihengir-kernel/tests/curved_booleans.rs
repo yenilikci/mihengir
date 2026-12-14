@@ -1,4 +1,4 @@
-//! Booleans of bodies with curved faces (plan section 3.2, ADR 0012): each
+//! Booleans of bodies with curved faces (plan section 3.2, ADR 0014): each
 //! case has a closed-form or quadrature reference volume, and every result
 //! must be a valid body whose faces lie on the operands' surfaces.
 
@@ -18,13 +18,13 @@ type Fallible<T> = Result<T, Box<dyn Error>>;
 
 const MM: fn(f64) -> Length = Length::from_mm;
 
-fn moved(body: Body, at: DVec3) -> Body {
+fn moved(body: &Body, at: DVec3) -> Body {
     body.transformed(RigidTransform::translation(Vector3::from_mm_dvec3(at)))
 }
 
 fn block(feature: u64, at: DVec3, size: DVec3) -> Fallible<Body> {
     Ok(moved(
-        cuboid(FeatureId::new(feature), MM(size.x), MM(size.y), MM(size.z))?,
+        &cuboid(FeatureId::new(feature), MM(size.x), MM(size.y), MM(size.z))?,
         at,
     ))
 }
@@ -88,7 +88,7 @@ fn check(a: &Body, b: &Body, op: BooleanOp, expected: f64) -> Fallible<Body> {
 #[test]
 fn a_cylinder_drills_a_through_hole() -> Fallible<()> {
     let block = block(1, DVec3::ZERO, DVec3::splat(10.0))?;
-    let rod = moved(rod(2, 2.0, 14.0)?, DVec3::new(5.0, 4.0, -2.0));
+    let rod = moved(&rod(2, 2.0, 14.0)?, DVec3::new(5.0, 4.0, -2.0));
     let disk = PI * 4.0;
     let hole = check(&block, &rod, BooleanOp::Difference, 1000.0 - disk * 10.0)?;
     assert_eq!(hole.faces().count(), 7);
@@ -105,7 +105,7 @@ fn a_tilted_cylinder_meets_a_slab_in_ellipses() -> Fallible<()> {
         DVec3::new(40.0, 40.0, 6.0),
     )?;
     let tilt = 0.4;
-    let rod = moved(rod(2, 1.5, 20.0)?, DVec3::new(0.0, 0.0, -10.0))
+    let rod = moved(&rod(2, 1.5, 20.0)?, DVec3::new(0.0, 0.0, -10.0))
         .transformed(turn(DVec3::X, tilt)?)
         .transformed(RigidTransform::translation(Vector3::from_mm(0.5, 0.0, 3.0)));
     let inside = PI * 1.5 * 1.5 * 6.0 / libm::cos(tilt);
@@ -118,7 +118,7 @@ fn a_tilted_cylinder_meets_a_slab_in_ellipses() -> Fallible<()> {
 fn two_spheres_meet_in_a_circle() -> Fallible<()> {
     let (r, d) = (5.0, 6.0);
     let a = sphere(FeatureId::new(1), MM(r))?;
-    let b = moved(sphere(FeatureId::new(2), MM(r))?, DVec3::new(d, 0.0, 0.0));
+    let b = moved(&sphere(FeatureId::new(2), MM(r))?, DVec3::new(d, 0.0, 0.0));
     let ball = 4.0 / 3.0 * PI * r * r * r;
     let lens = PI * (4.0 * r + d) * (2.0 * r - d) * (2.0 * r - d) / 12.0;
     check(&a, &b, BooleanOp::Intersection, lens)?;
@@ -166,8 +166,8 @@ fn crossed(r: f64, big: f64) -> f64 {
 #[test]
 fn crossed_cylinders_meet_in_quartic_curves() -> Fallible<()> {
     let (r, big) = (3.0, 5.0);
-    let a = moved(rod(1, r, 20.0)?, DVec3::new(0.0, 0.0, -10.0));
-    let b = moved(rod(2, big, 24.0)?, DVec3::new(0.0, 0.0, -12.0))
+    let a = moved(&rod(1, r, 20.0)?, DVec3::new(0.0, 0.0, -10.0));
+    let b = moved(&rod(2, big, 24.0)?, DVec3::new(0.0, 0.0, -12.0))
         .transformed(turn(DVec3::Y, FRAC_PI_2)?);
     let both = crossed(r, big);
     let (va, vb) = (PI * r * r * 20.0, PI * big * big * 24.0);
@@ -188,7 +188,7 @@ fn a_slab_halves_a_torus() -> Fallible<()> {
         DVec3::new(40.0, 40.0, 20.0),
     )?;
     // 4πR ∫ √(r² − z²) dz from `low` to r.
-    let segment = |z: f64| 0.5 * (z * libm::sqrt(r * r - z * z) + r * r * libm::asin(z / r));
+    let segment = |z: f64| f64::midpoint(z * libm::sqrt(r * r - z * z), r * r * libm::asin(z / r));
     let upper = 4.0 * PI * big * (segment(r) - segment(low));
     let whole = 2.0 * PI * PI * big * r * r;
     check(&ring, &slab, BooleanOp::Intersection, upper)?;
@@ -215,7 +215,7 @@ fn a_cone_tip_is_cut_off() -> Fallible<()> {
 #[test]
 fn coaxial_cylinders_of_one_radius_merge() -> Fallible<()> {
     let a = rod(1, 2.0, 5.0)?;
-    let b = moved(rod(2, 2.0, 5.0)?, DVec3::new(0.0, 0.0, 3.0));
+    let b = moved(&rod(2, 2.0, 5.0)?, DVec3::new(0.0, 0.0, 3.0));
     let disk = PI * 4.0;
     check(&a, &b, BooleanOp::Union, disk * 8.0)?;
     check(&a, &b, BooleanOp::Intersection, disk * 2.0)?;
@@ -227,8 +227,8 @@ fn coaxial_cylinders_of_one_radius_merge() -> Fallible<()> {
 fn chained_holes_cross_each_other() -> Fallible<()> {
     let (r1, r2) = (1.5, 2.0);
     let cube = block(1, DVec3::splat(-5.0), DVec3::splat(10.0))?;
-    let first = moved(rod(2, r1, 14.0)?, DVec3::new(0.0, 0.0, -7.0));
-    let second = moved(rod(3, r2, 14.0)?, DVec3::new(0.0, 0.0, -7.0))
+    let first = moved(&rod(2, r1, 14.0)?, DVec3::new(0.0, 0.0, -7.0));
+    let second = moved(&rod(3, r2, 14.0)?, DVec3::new(0.0, 0.0, -7.0))
         .transformed(turn(DVec3::Y, FRAC_PI_2)?);
     let once = boolean(&cube, &first, BooleanOp::Difference)?.into_body();
     let disks = PI * (r1 * r1 + r2 * r2) * 10.0;

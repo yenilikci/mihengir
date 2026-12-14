@@ -462,6 +462,30 @@ fn along(from: f64, to: f64, k: u32) -> f64 {
     from + (to - from) * f64::from(k) / f64::from(PIECES_PER_EDGE)
 }
 
+/// Where the pieces of an edge from `from` to `to` start and end: the
+/// [`PIECES_PER_EDGE`] equal pieces, and on an intersection curve also
+/// the whole parameters where it changes segment and the integrand has a
+/// kink (ADR 0014): a curve of hundreds of segments has more kinks than the
+/// panel budget of four pieces can bisect.
+fn cuts(curve: &Curve, from: f64, to: f64) -> Vec<f64> {
+    let mut cuts: Vec<f64> = (0..=PIECES_PER_EDGE).map(|k| along(from, to, k)).collect();
+    if matches!(curve, Curve::Intersection(_)) {
+        let (lo, hi) = (from.min(to), from.max(to));
+        let mut corner = lo.floor() + 1.0;
+        while corner < hi {
+            cuts.push(corner);
+            corner += 1.0;
+        }
+        if to < from {
+            cuts.sort_by(|a, b| b.total_cmp(a));
+        } else {
+            cuts.sort_by(f64::total_cmp);
+        }
+        cuts.dedup();
+    }
+    cuts
+}
+
 /// A coedge as its edge's curve and the parameters it runs from and to.
 type Run<'a> = (&'a Curve, f64, f64);
 
@@ -529,8 +553,9 @@ fn trace<'a>(
     let periods = periods(surface);
     let mut previous: Option<[f64; 2]> = None;
     for (curve, from, to) in tracks {
-        for k in 0..PIECES_PER_EDGE {
-            let (a, b) = (along(from, to, k), along(from, to, k + 1));
+        let cuts = cuts(curve, from, to);
+        for w in cuts.windows(2) {
+            let (a, b) = (w[0], w[1]);
             let start_point = curve.point(a);
             let start = parameters(surface, start_point)?;
             let end = parameters(surface, curve.point(b))?;

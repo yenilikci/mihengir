@@ -10,7 +10,9 @@
 //! - a result triangle whose corners name different source faces (the
 //!   engine merged coplanar triangles) gets the first of those faces whose
 //!   plane contains it, a plane lookup that is counted in the result. The
-//!   engine merges only coplanar triangles, so the faces involved are planar;
+//!   engine merges only coplanar triangles: a planar face is looked up by
+//!   the plane of its largest triangle, and a curved face, whose triangles
+//!   lie in many planes, by the plane of each of its triangles (ADR 0014);
 //! - the result is checked to be a closed manifold before it is returned.
 
 use core::ops::{Add, Mul};
@@ -232,7 +234,9 @@ fn from_engine(
                 });
                 let planes = planes.get_or_insert_with(|| source_planes(first, second));
                 plane_lookups += 1;
-                lookup_plane(values, points, planes).ok_or(lost)?
+                lookup_plane(values, points, planes)
+                    .or_else(|| lookup_triangle(values, points, first, second))
+                    .ok_or(lost)?
             }
         };
         triangles.push(corners);
@@ -292,6 +296,43 @@ fn lookup_plane(
     })
 }
 
+/// The first tag among `values` with an input triangle whose plane holds
+/// all `points` within the linear resolution: a triangle the engine merged
+/// with a coplanar triangle of a curved face.
+fn lookup_triangle(
+    values: &[Corner],
+    points: [DVec3; 3],
+    first: &TriMesh,
+    second: &TriMesh,
+) -> Option<u32> {
+    let mut candidates: Vec<u32> = values
+        .iter()
+        .filter_map(|v| match v {
+            Corner::Tag(t) => Some(*t),
+            Corner::Unset | Corner::Mixed => None,
+        })
+        .collect();
+    candidates.sort_unstable();
+    candidates.dedup();
+    candidates.into_iter().find(|&tag| {
+        [first, second].iter().any(|mesh| {
+            mesh.triangles()
+                .iter()
+                .zip(mesh.tags())
+                .filter(|(_, t)| t.get() == tag)
+                .any(|(&[a, b, c], _)| {
+                    let [a, b, c] = [a, b, c].map(|i| mesh.positions()[i as usize].to_mm_dvec3());
+                    let normal = (b - a).cross(c - a);
+                    let size = normal.length();
+                    size > 0.0
+                        && points.iter().all(|p| {
+                            ((*p - a).dot(normal) / size).abs() <= tol::LINEAR_RESOLUTION.mm()
+                        })
+                })
+        })
+    })
+}
+
 /// A boolean that cannot be computed, or whose result fails verification.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
@@ -328,11 +369,12 @@ pub enum BooleanError {
         /// What is wrong with it.
         defect: MeshError,
     },
-    /// An operand has a face that is not planar. The planar boolean
-    /// (milestone M1.7) refuses it as a whole; booleans of curved faces
-    /// arrive later (ADR 0011).
+    /// An operand of [`verify_engine_output`](super::verify_engine_output),
+    /// which takes planar operands only, has a face that is not planar.
+    /// [`boolean`](super::boolean) sends operands with curved faces to its
+    /// curved path instead (ADR 0014) and does not return this.
     #[error(
-        "face {face:?} of the {operand:?} operand lies on a {kind}, but booleans support planar faces only for now; hint: build the operand from planar faces"
+        "face {face:?} of the {operand:?} operand lies on a {kind}, but verify_engine_output takes planar operands only; hint: run boolean for curved operands"
     )]
     NonPlanarFace {
         /// The operand.
@@ -341,6 +383,17 @@ pub enum BooleanError {
         face: FaceId,
         /// The kind of its surface, such as `cylinder`.
         kind: &'static str,
+    },
+    /// An operand face whose loops cannot be traced in its parameter
+    /// plane, so that points cannot be classified against it (ADR 0014).
+    #[error(
+        "face {face:?} of the {operand:?} operand cannot be traced in its parameter plane; hint: check the operand with Body::check"
+    )]
+    Untraceable {
+        /// The operand.
+        operand: Operand,
+        /// The face.
+        face: FaceId,
     },
     /// An operand's proxy mesh could not be made.
     #[error(
@@ -404,6 +457,7 @@ impl BooleanError {
             Self::ProvenanceLost { .. } => "E_BOOLEAN_PROVENANCE_LOST",
             Self::InvalidResult { .. } => "E_BOOLEAN_INVALID_RESULT",
             Self::NonPlanarFace { .. } => "E_BOOLEAN_NON_PLANAR_FACE",
+            Self::Untraceable { .. } => "E_BOOLEAN_UNTRACEABLE",
             Self::Tessellation { error, .. } => error.code(),
             Self::Unmeasurable { error, .. } => error.code(),
             Self::Unverified { .. } => "E_BOOLEAN_UNVERIFIED",
