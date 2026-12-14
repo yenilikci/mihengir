@@ -46,3 +46,4 @@ What becomes easier or harder, and what follow-up work this creates.
 | [0011](0011-planar-boolean-pipeline.md) | Planar boolean pipeline | accepted |
 | [0012](0012-cone-inner-integrals-start-on-the-face.md) | Cone inner integrals start on the face | accepted |
 | [0013](0013-self-intersection-and-containment-checks.md) | Self-intersection and containment checks | accepted |
+| [0018](0018-start-releases-when-the-maintainer-enables-them.md) | Start releases when the maintainer enables them | accepted |
