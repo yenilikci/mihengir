@@ -40,7 +40,7 @@ This ADR records how the pipeline handles these, the limits it accepts, and the 
 
   A candidate fits if every chain point lies within 2 × reach / sine of the angle between the surfaces, plus `LINEAR_RESOLUTION`, and both corners lie on the curve within `LINEAR_RESOLUTION`. If none fits, the edge is a `Curve::Intersection` traced through the chain. It has a point every 8 × chord deviation, each refined onto both surfaces by Newton iteration, and is densified until every segment stays within a thirty-second of its chord.
 
-  An edge that is not an inherited operand edge must be transversal: the least sine of the angle between its two surfaces' normals along it, found by sampling and narrowing around the least sample, must exceed the sine of `MIN_SPANNING_ANGLE`. Otherwise the attempt is rejected (`TangentContact`). Where two surfaces touch tangentially, the curves through the touching point branch, and the vertices on them are not determined to the resolution: such a result can pass every check with a volume error above the contract's slack.
+  An edge that is not an inherited operand edge must be transversal: the least sine of the angle between its two surfaces' normals along it, found by sampling and narrowing around the least sample, must be at least reach divided by the proxy's longest triangle edge, and at least the sine of `MIN_SPANNING_ANGLE`. Otherwise the attempt is rejected (`TangentContact`). The proxies place the meeting of two surfaces only to within reach divided by that sine across the edge. Near tangent contact the meeting curve has branches closer together than that, and beyond one proxy edge the proxy cannot tell them apart. Such a result can pass every check with a volume error above the contract's slack. At `BOOLEAN_PROXY` and 20 edges per extent, the bound is a sine of about 0.02 for a 10 mm model. The first form of this rule used only `MIN_SPANNING_ANGLE`. A crossed-cylinder case with a least sine of 1.04 × 10⁻⁴ passed it with a wrong volume.
 - **Collapse.** These edges collapse:
   - a chain that starts and ends at one corner and is no longer than 2 × reach;
   - a closed chain that does not go around its closed curve, which is the sliver an offset leaves between coincident faces.
@@ -88,22 +88,20 @@ Four attempts, the proxy refined in the last two to `ChordDeviation::BOOLEAN_PRO
 
 ### Measurements
 
-The curved corpus (`bench/robustness/src/curved.rs`) has five families of 200 cases each, half of them randomly rotated, with three operations per case. References are closed-form or quadrature volumes: two spheres (lens formula), a cylinder through a box, coaxial cylinders, a sphere cut by a slab, and crossed cylinders. A result passes if `Body::check` accepts it, its volume lies within `volume_resolution` of the operands' area, and every face lies on an operand surface. Results with the CI corpus seed, on an Apple M4 with Rust 1.100.1 in a release build:
+The curved corpus (`bench/robustness/src/curved.rs`) has five families of 200 cases each, half of them randomly rotated, with three operations per case. References are closed-form or quadrature volumes: two spheres (lens formula), a cylinder through a box, coaxial cylinders, a sphere cut by a slab, and crossed cylinders. A result passes if `Body::check` accepts it, its volume lies within `volume_resolution` of the operands' area, and every face lies on an operand surface. Results with three seeds (the CI corpus seed, 1 and 2), on an Apple M4 with Rust 1.100.1 in a release build, on main with the checks of ADR 0013 and ADR 0017:
 
-| Family | Operations | Passed | Typed errors | Wrong |
+| Family | Operations | Passed | Typed errors (CI seed, 1, 2) | Wrong |
 |---|---|---|---|---|
-| Spheres | 600 | 594 | 6 | 0 |
-| Cylinder through box | 600 | 584 | 16 | 0 |
-| Coaxial cylinders | 600 | 600 | 0 | 0 |
-| Sphere and slab | 600 | 600 | 0 | 0 |
-| Crossed cylinders | 600 | 583 | 17 | 0 |
-| **All** | **3,000** | **2,961 (98.7 %)** | **39 (1.3 %)** | **0** |
+| Spheres | 1,800 | 1,771 | 29 (6, 9, 14) | 0 |
+| Cylinder through box | 1,800 | 1,746 | 54 (18, 23, 13) | 0 |
+| Coaxial cylinders | 1,800 | 1,800 | 0 | 0 |
+| Sphere and slab | 1,800 | 1,800 | 0 | 0 |
+| Crossed cylinders | 1,800 | 1,773 | 27 (18, 3, 6) | 0 |
+| **All** | **9,000** | **8,890 (98.8 %)** | **110 (42, 35, 33)** | **0** |
 
-Every typed error is `E_BOOLEAN_UNVERIFIED`. They are pinned in `curved_known_errors.txt`, and the full run takes about four minutes. The first full run found nine wrong results. Eight of them were the mass-property unwrapping error, and one was a tangent contact between crossed cylinders. Both are fixed above, and these measurements were taken after the fixes. A CI subset of 10 cases pins its output hash and takes about 40 s in a debug build.
+Every typed error is `E_BOOLEAN_UNVERIFIED`. They are pinned in `curved_known_errors.txt`, and each seed's run takes about four minutes. The first full run found nine wrong results. Eight of them were the mass-property unwrapping error, and one was a tangent contact between crossed cylinders. Both are fixed above, and these measurements were taken after the fixes. A CI subset of 10 cases pins its output hash and takes about 40 s in a debug build.
 
-The planar full corpus of ADR 0011 (30,000 operations) still gives 29,673 passed, 327 typed errors and 0 wrong, with the same pinned errors.
-
-These counts were measured on main before the self-intersection and containment checks of ADR 0013. Those checks reject touching faces as `E_SELF_INTERSECTION` or `E_CROSSING_LOOPS`. On top of them, the full runs still give 0 wrong, but 110 more planar operations and 8 more curved operations end in typed errors. Each of those results passed exact verification before. They are false positives of the check and are not pinned: the known-error files keep the counts above until the check is fixed.
+This change does not touch the planar path or its pinned errors. Before the checks of ADR 0013, its full corpus on the CI seed gave 29,673 passed, 327 typed errors and 0 wrong.
 
 The exact plate benchmark is a 200 × 200 × 10 mm plate minus a grid of through cylinders of radius 2.5 mm, as one difference with a body of disjoint cylinders. Times are single runs of the tests in `bench/robustness/tests/plate.rs` in a release build; `cargo bench --bench plate` reports the median:
 
