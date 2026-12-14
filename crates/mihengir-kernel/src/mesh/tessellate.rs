@@ -1,7 +1,7 @@
 //! Tessellation of a body into a closed triangle mesh (plan section 3.1).
 
 use core::f64::consts::TAU;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use spade::{ConstrainedDelaunayTriangulation, HasPosition, Point2, Triangulation};
 
@@ -262,7 +262,14 @@ impl TessellationError {
 ///    so that the fan there winds in the parameter plane as on the surface.
 ///    New vertices are evaluated on the exact surface. Boundary segments
 ///    are never split: their deviation was settled by the edge sampling.
-/// 5. **Output.** Triangles whose corners collapse onto one mesh vertex (at
+/// 5. **Shared diagonals.** Two faces that meet at two corners of each
+///    other, such as the walls of a wedge thinner than the chord deviation,
+///    can both take the chord between those corners as a diagonal; the
+///    mesh would then use it in four triangles. Each such face is
+///    triangulated again with that chord split at a vertex of its own, as
+///    often as new shared diagonals appear. A face that shares no diagonal
+///    keeps its triangles.
+/// 6. **Output.** Triangles whose corners collapse onto one mesh vertex (at
 ///    a singular line) are dropped; the rest are wound counter-clockwise
 ///    around the face normal, tagged with their face's id, and given the
 ///    exact face normal at each corner (none at a singular point, where the
@@ -313,6 +320,8 @@ pub fn tessellate(
         let samples = out.sample_edge(edge)?;
         edge_samples.push(samples);
     }
+    let mut faces = Vec::new();
+    let none = BTreeSet::new();
     for (id, face) in body.faces() {
         let surface = body
             .surfaces()
@@ -325,7 +334,35 @@ pub fn tessellate(
         } else {
             out.loop_boundaries(body, id, face, surface, &edge_samples)?
         };
-        out.triangulate(id, face.sense(), surface, &loops)?;
+        out.triangulate(id, face.sense(), surface, &loops, &none)?;
+        faces.push((id, face.sense(), surface, loops));
+    }
+    // Faces that meet at two corners of each other can both take the
+    // chord between them as a diagonal, as the walls of a wedge thinner
+    // than the chord deviation do: the mesh would use it four times. Each
+    // such face is triangulated again with the chord split at a vertex of
+    // its own, until no face shares a diagonal.
+    let mut chords: BTreeMap<u32, BTreeSet<(u32, u32)>> = BTreeMap::new();
+    loop {
+        let shared = out.shared_diagonals();
+        if shared.is_empty() {
+            break;
+        }
+        let mut again = BTreeSet::new();
+        for (tag, chord) in shared {
+            if chords.entry(tag).or_default().insert(chord) {
+                again.insert(tag);
+            }
+        }
+        if again.is_empty() {
+            break;
+        }
+        out.drop_faces(&again);
+        for (id, sense, surface, loops) in &faces {
+            if again.contains(&id.get()) {
+                out.triangulate(*id, *sense, surface, loops, &chords[&id.get()])?;
+            }
+        }
     }
     let mesh = TriMesh::new(out.positions, out.triangles, out.tags)?;
     mesh.check_closed_manifold()?;
@@ -696,17 +733,64 @@ impl Output {
         sense: Sense,
         surface: &Surface,
         loops: &[Vec<Boundary>],
+        chords: &BTreeSet<(u32, u32)>,
     ) -> Result<(), TessellationError> {
         let rules = Rules::new(&self.settings, surface);
         let mut face = FacePlane::new(id, surface, loops, &rules)?;
-        while self.refine(&mut face, &rules)? {}
+        while self.refine(&mut face, &rules, chords)? {}
         self.emit(&face, sense)
+    }
+
+    /// The diagonals that a face shares with another, as `(face tag, chord)`
+    /// with the chord's mesh vertices in increasing order: a directed edge
+    /// of more than one triangle that runs inside the face, where its
+    /// triangles also use it the other way.
+    fn shared_diagonals(&self) -> Vec<(u32, (u32, u32))> {
+        let mut uses: BTreeMap<(u32, u32), Vec<u32>> = BTreeMap::new();
+        for (&[a, b, c], tag) in self.triangles.iter().zip(&self.tags) {
+            for edge in [(a, b), (b, c), (c, a)] {
+                uses.entry(edge).or_default().push(tag.get());
+            }
+        }
+        let mut shared = BTreeSet::new();
+        for (&(a, b), tags) in &uses {
+            if tags.len() < 2 {
+                continue;
+            }
+            let back = uses.get(&(b, a)).map_or(&[][..], Vec::as_slice);
+            for &tag in tags {
+                if back.contains(&tag) {
+                    shared.insert((tag, (a.min(b), a.max(b))));
+                }
+            }
+        }
+        shared.into_iter().collect()
+    }
+
+    /// Removes the triangles of the faces tagged `tags`.
+    fn drop_faces(&mut self, tags: &BTreeSet<u32>) {
+        let keep: Vec<bool> = self.tags.iter().map(|t| !tags.contains(&t.get())).collect();
+        let kept = |k: &usize| keep[*k];
+        self.triangles = (0..keep.len())
+            .filter(kept)
+            .map(|k| self.triangles[k])
+            .collect();
+        self.normals = (0..keep.len())
+            .filter(kept)
+            .map(|k| self.normals[k])
+            .collect();
+        self.tags = (0..keep.len()).filter(kept).map(|k| self.tags[k]).collect();
     }
 
     /// Runs one round of refinement over the triangles inside the face:
     /// splits every triangle and edge that fails a rule and aligns the fans
     /// at singular points. Returns whether it added anything.
-    fn refine(&mut self, face: &mut FacePlane, rules: &Rules) -> Result<bool, TessellationError> {
+    fn refine(
+        &mut self,
+        face: &mut FacePlane,
+        rules: &Rules,
+        chords: &BTreeSet<(u32, u32)>,
+    ) -> Result<bool, TessellationError> {
         let surface = face.surface;
         let budget = self.triangles.len() + face.plane.num_inner_faces();
         if budget > self.settings.triangle_budget as usize {
@@ -760,7 +844,8 @@ impl Output {
                         aligned.push(face.vertex([other.uv[0], v], pole.index, true));
                     }
                 }
-                let pieces = self.pieces(surface, rules, [a, b], forced[key])?;
+                let chord = chords.contains(&(a.index.min(b.index), a.index.max(b.index)));
+                let pieces = self.pieces(surface, rules, [a, b], forced[key] || chord)?;
                 if pieces > 1 {
                     let length = self.point(a.index).distance(self.point(b.index)).mm();
                     let sides = [edge.face(), edge.rev().face()].map(|f| f.fix().index());
