@@ -259,7 +259,7 @@ impl Body {
             }
             for (vertex, t) in [(edge.start, edge.range.start), (edge.end, edge.range.end)] {
                 let distance = edge.curve.point(t).distance(point(vertex));
-                if distance > tol::LINEAR_RESOLUTION {
+                if !on_resolution(distance) {
                     return Err(TopoError::VertexOffEdge {
                         vertex,
                         edge: id,
@@ -282,11 +282,12 @@ impl Body {
                 for k in 0..=SAMPLES_PER_EDGE {
                     let point = edge.curve.point(along(edge.range.start, edge.range.end, k));
                     let distance = surface.project(point)?.point.distance(point);
-                    if distance > farthest {
+                    // NaN wins, so that it is reported rather than skipped.
+                    if distance.mm().is_nan() || distance > farthest {
                         farthest = distance;
                     }
                 }
-                if farthest > tol::LINEAR_RESOLUTION {
+                if !on_resolution(farthest) {
                     return Err(TopoError::EdgeOffFace {
                         edge: id,
                         face,
@@ -358,6 +359,11 @@ impl Body {
         }
         Ok(samples)
     }
+}
+
+/// Whether `distance` is within [`tol::LINEAR_RESOLUTION`]; false for NaN.
+fn on_resolution(distance: Length) -> bool {
+    distance <= tol::LINEAR_RESOLUTION
 }
 
 /// The parameter `k` / [`SAMPLES_PER_EDGE`] of the way from `from` to `to`.

@@ -93,31 +93,31 @@ use crate::math::Length;
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum TopoError {
-    /// A vertex id this builder did not issue.
+    /// A vertex id that names no vertex of the builder.
     #[error("vertex {vertex:?} does not exist")]
     UnknownVertex {
         /// The id given.
         vertex: VertexId,
     },
-    /// An edge id this builder did not issue.
+    /// An edge id that names no edge of the builder.
     #[error("edge {edge:?} does not exist")]
     UnknownEdge {
         /// The id given.
         edge: EdgeId,
     },
-    /// A face id this builder did not issue.
+    /// A face id that names no face of the builder.
     #[error("face {face:?} does not exist")]
     UnknownFace {
         /// The id given.
         face: FaceId,
     },
-    /// A shell id this builder did not issue.
+    /// A shell id that names no shell of the builder.
     #[error("shell {shell:?} does not exist")]
     UnknownShell {
         /// The id given.
         shell: ShellId,
     },
-    /// A solid id this builder did not issue.
+    /// A solid id that names no solid of the builder.
     #[error("solid {solid:?} does not exist")]
     UnknownSolid {
         /// The id given.

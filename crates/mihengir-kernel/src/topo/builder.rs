@@ -11,8 +11,9 @@ use crate::tol;
 /// Builds a [`Body`] top down: solids, their shells, the shells' faces and
 /// the faces' loops, with vertices and edges shared between faces.
 ///
-/// Each `add_` method checks that the ids it is given were issued by this
-/// builder and returns the id of the new entity. [`build`](Self::build)
+/// Each `add_` method checks that the ids it is given name existing
+/// entities and returns the id of the new entity. An id from another builder
+/// that happens to be in range is not detected. [`build`](Self::build)
 /// checks the whole body (see [`Body::check`]) and hands it out only if it is
 /// valid.
 ///
@@ -100,7 +101,7 @@ impl BodyBuilder {
     ///
     /// # Errors
     ///
-    /// - [`TopoError::UnknownVertex`] if `start` or `end` was not issued by
+    /// - [`TopoError::UnknownVertex`] if `start` or `end` names no vertex of
     ///   this builder.
     /// - [`TopoError::InvalidRange`] unless both ends of `range` are finite,
     ///   `range.start < range.end`, and the range lies in the curve's domain
@@ -138,7 +139,7 @@ impl BodyBuilder {
     ///
     /// # Errors
     ///
-    /// - [`TopoError::UnknownShell`] if `shell` was not issued by this
+    /// - [`TopoError::UnknownShell`] if `shell` names no shell of this
     ///   builder.
     /// - [`TopoError::Geometry`] if the surface registry is full.
     /// - [`TopoError::TooManyEntities`].
@@ -152,6 +153,8 @@ impl BodyBuilder {
         if self.body.shell(shell).is_none() {
             return Err(TopoError::UnknownShell { shell });
         }
+        // Fail on a full arena before interning, which cannot be undone.
+        u32::try_from(self.body.faces.len()).map_err(|_| TopoError::TooManyEntities)?;
         let interned = self.body.surfaces.intern(surface)?;
         let face = Face {
             shell,
@@ -173,7 +176,7 @@ impl BodyBuilder {
     /// # Errors
     ///
     /// - [`TopoError::UnknownFace`] or [`TopoError::UnknownEdge`] for an id
-    ///   this builder did not issue.
+    ///   that names no entity of this builder.
     /// - [`TopoError::EmptyLoop`] if `coedges` is empty.
     /// - [`TopoError::TooManyEntities`].
     pub fn add_loop(
