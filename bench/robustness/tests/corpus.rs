@@ -11,8 +11,10 @@
 //! The same corpus runs through the full boolean pipeline (plan section 3.2,
 //! ADR 0011): a CI subset with its own pinned hash, and the full corpus of
 //! three seeds, ignored, which must never give a wrong body and pins the
-//! operations that end in a typed error. CI runs the ignored tests on every
-//! change to the code, one job per seed (ADR 0020). Run them all with
+//! operations that end in a typed error. The curved corpus (ADR 0014) does
+//! the same for bodies with curved faces: a CI subset with a pinned hash and
+//! the full corpus of three seeds, ignored. CI runs the ignored tests on
+//! every change to the code, one job per seed (ADR 0020). Run them all with
 //!
 //! ```text
 //! cargo test --release -p mihengir-bench-robustness --test corpus -- --ignored --nocapture
@@ -172,25 +174,46 @@ fn curved_ci_subset_is_exact_with_the_pinned_output() {
 /// wrong body.
 const CURVED_KNOWN_ERRORS: &str = include_str!("curved_known_errors.txt");
 
-/// Cases in the full curved corpus: 200 per family.
+/// Cases in each full curved corpus run: 200 per family.
 const CURVED_CASES: u64 = 1_000;
 
-#[test]
-#[ignore = "3,000 operations in release; see the module documentation"]
-fn curved_full_corpus_is_never_wrong_and_fails_only_the_known_operations() {
-    let summary = curved::run(SEED, 0..CURVED_CASES);
-    println!("{summary}");
+/// Runs the full curved corpus with `seed` and checks it against
+/// [`CURVED_KNOWN_ERRORS`].
+fn curved_full_corpus(seed: u64) {
+    let summary = curved::run(seed, 0..CURVED_CASES);
+    println!("seed {seed}: {summary}");
     let wrong: Vec<_> = summary
         .misses
         .iter()
         .filter(|m| matches!(m.outcome, pipeline::Outcome::Wrong(_)))
         .collect();
-    assert!(wrong.is_empty(), "wrong bodies: {wrong:?}");
+    assert!(wrong.is_empty(), "seed {seed}: wrong bodies: {wrong:?}");
     let found: Vec<String> = summary
         .misses
         .iter()
-        .map(|m| format!("{SEED} {} {:?}", m.index, m.op))
+        .map(|m| format!("{seed} {} {:?}", m.index, m.op))
         .collect();
-    let known: Vec<&str> = CURVED_KNOWN_ERRORS.lines().collect();
-    assert_eq!(found, known, "the typed errors changed");
+    let known: Vec<&str> = CURVED_KNOWN_ERRORS
+        .lines()
+        .filter(|l| l.split(' ').next() == Some(seed.to_string().as_str()))
+        .collect();
+    assert_eq!(found, known, "seed {seed}: the typed errors changed");
+}
+
+#[test]
+#[ignore = "3,000 operations, about 4 min in release; see the module documentation"]
+fn curved_full_corpus_is_never_wrong_and_fails_only_the_known_operations() {
+    curved_full_corpus(SEED);
+}
+
+#[test]
+#[ignore = "3,000 operations, about 4 min in release; see the module documentation"]
+fn curved_seed_1_is_never_wrong_and_fails_only_the_known_operations() {
+    curved_full_corpus(1);
+}
+
+#[test]
+#[ignore = "3,000 operations, about 4 min in release; see the module documentation"]
+fn curved_seed_2_is_never_wrong_and_fails_only_the_known_operations() {
+    curved_full_corpus(2);
 }
