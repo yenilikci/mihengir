@@ -274,6 +274,7 @@ pub(super) fn rebuild(
         cycles.entry(region_of[start / 3]).or_default().push(cycle);
     }
     // Corners: boundary vertices on three or more planes, re-anchored.
+    let mut solved = BTreeMap::new();
     let mut corner_of: BTreeMap<u32, usize> = BTreeMap::new();
     let mut corners: Vec<(usize, DVec3, Vec<usize>)> = Vec::new();
     for (&region, list) in &cycles {
@@ -291,6 +292,7 @@ pub(super) fn rebuild(
                 prepared,
                 planes,
                 mesh.positions()[vertex as usize].to_mm_dvec3(),
+                &mut solved,
             )?;
             corner_of.insert(vertex, corners.len());
             corners.push((component_of[region], point, planes.clone()));
@@ -368,9 +370,11 @@ pub(super) fn rebuild(
         });
     }
     clean_up(&mut faces, &mut counts, &points, prepared);
+    split_where_components_touch(&mut faces, &mut points);
     on_source_planes(&faces, &points, prepared)?;
     let mut pieces = split_faces(&faces, &points, prepared)?;
     let separated_vertices = separate(&mut pieces, &mut points, prepared);
+    pieces.retain(|piece| !piece.loops.is_empty());
     let (shells, dropped) = assemble(&pieces, &points, prepared)?;
     let body = build(&shells, &points, prepared)?;
     Ok(Rebuilt {
@@ -386,7 +390,14 @@ pub(super) fn rebuild(
 
 /// The intersection of the best-conditioned three of `planes`, which must
 /// lie within the proxy's accuracy of the proxy vertex `proxy`.
-fn reanchor(prepared: &Prepared, planes: &[usize], proxy: DVec3) -> Result<DVec3, Defect> {
+fn reanchor(
+    prepared: &Prepared,
+    planes: &[usize],
+    proxy: DVec3,
+    solved: &mut BTreeMap<[usize; 3], DVec3>,
+) -> Result<DVec3, Defect> {
+    let mut planes = planes.to_vec();
+    planes.sort_unstable();
     let mut best = (0.0, [0, 0, 0]);
     for i in 0..planes.len() {
         for j in i + 1..planes.len() {
@@ -405,15 +416,20 @@ fn reanchor(prepared: &Prepared, planes: &[usize], proxy: DVec3) -> Result<DVec3
             conditioning: best.0,
         });
     }
-    let [a, b, c] = best.1.map(|p| &prepared.planes[p]);
-    let rows = DMat3::from_cols(a.normal, b.normal, c.normal).transpose();
-    // Solved for the step from the proxy vertex, then refined once: the
-    // offsets are large far from the origin, and nearly parallel planes
-    // amplify their rounding into the solution (ADR 0015).
-    let inverse = rows.inverse();
-    let residual = |x: DVec3| DVec3::new(a.offset, b.offset, c.offset) - rows * x;
-    let start = proxy + inverse * residual(proxy);
-    let point = start + inverse * residual(start);
+    // Solved once for each three planes: corners of different components
+    // on the same planes, such as where solids touch, get one point, so
+    // that exact predicates see them meet only there (ADR 0013).
+    let point = *solved.entry(best.1).or_insert_with(|| {
+        let [a, b, c] = best.1.map(|p| &prepared.planes[p]);
+        let rows = DMat3::from_cols(a.normal, b.normal, c.normal).transpose();
+        // Solved for the step from the proxy vertex, then refined once: the
+        // offsets are large far from the origin, and nearly parallel planes
+        // amplify their rounding into the solution (ADR 0015).
+        let inverse = rows.inverse();
+        let residual = |x: DVec3| DVec3::new(a.offset, b.offset, c.offset) - rows * x;
+        let start = proxy + inverse * residual(proxy);
+        start + inverse * residual(start)
+    });
     // The proxy lies within its chord deviation of the exact faces, moved
     // by at most the pre-pass offset: a vertex farther away is not the one
     // the proxy found, as where nearly parallel planes meet.
@@ -482,6 +498,120 @@ fn same_cycle(a: &[usize], b: &[usize]) -> bool {
         && (0..b.len()).any(|k| b[k] == a[0] && (0..a.len()).all(|m| a[m] == b[(k + m) % b.len()]))
 }
 
+/// The planes a vertex must lie on: the interned plane of each face whose
+/// loops run through it and the exact plane of each source face of those.
+fn planes_of<'a>(
+    faces: impl Iterator<Item = (usize, &'a BTreeSet<u32>, &'a [Vec<usize>])>,
+    prepared: &Prepared,
+    count: usize,
+) -> Vec<Vec<(DVec3, f64)>> {
+    let first = prepared.solids[0].faces.len();
+    let mut planes: Vec<Vec<(DVec3, f64)>> = vec![Vec::new(); count];
+    for (plane, tags, loops) in faces {
+        let canonical = &prepared.planes[plane];
+        let mut own = vec![(canonical.normal, canonical.offset)];
+        for &tag in tags {
+            let tag = tag as usize;
+            let source = if tag < first {
+                &prepared.solids[0].faces[tag]
+            } else {
+                &prepared.solids[1].faces[tag - first]
+            };
+            own.push((source.normal, source.offset));
+        }
+        let vertices: BTreeSet<usize> = loops.iter().flatten().copied().collect();
+        for v in vertices {
+            planes[v].extend(own.iter().copied());
+        }
+    }
+    planes
+}
+
+/// `point` moved toward the least-squares point of `planes`, leaving out
+/// each principal direction along which it would move farther than it
+/// misses them: there nearly parallel planes do not locate it.
+fn fit(point: DVec3, planes: &[(DVec3, f64)]) -> DVec3 {
+    let normal = planes.iter().fold(DMat3::ZERO, |m, &(n, _)| {
+        m + DMat3::from_cols(n * n.x, n * n.y, n * n.z)
+    });
+    let (values, vectors) = symmetric_eigen(normal);
+    let step = |x: DVec3| {
+        let r = planes
+            .iter()
+            .fold(DVec3::ZERO, |r, &(n, d)| r + n * (d - n.dot(x)));
+        let miss = planes
+            .iter()
+            .map(|&(n, d)| (n.dot(x) - d) * (n.dot(x) - d))
+            .sum::<f64>()
+            .sqrt();
+        let mut dx = DVec3::ZERO;
+        for (value, vector) in values.iter().zip(vectors) {
+            let along = vector.dot(r) / value;
+            // Written to leave out NaN too.
+            if along.abs() <= miss {
+                dx += vector * along;
+            }
+        }
+        x + dx
+    };
+    step(step(point))
+}
+
+/// The eigenvalues and unit eigenvectors of a symmetric matrix, by cyclic
+/// Jacobi rotations.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "a, q, c, s, t are the matrix, basis and rotation of the textbook method"
+)]
+fn symmetric_eigen(matrix: DMat3) -> ([f64; 3], [DVec3; 3]) {
+    let mut a = [0.0; 9];
+    for (i, row) in a.chunks_mut(3).enumerate() {
+        row.copy_from_slice(&matrix.row(i).to_array());
+    }
+    let mut q = DMat3::IDENTITY.to_cols_array();
+    // A sweep at least squares the off-diagonal part; a few reach zero.
+    for _ in 0..16 {
+        let mut rotated = false;
+        for (p, r) in [(0, 1), (0, 2), (1, 2)] {
+            let apr = a[3 * p + r];
+            if apr == 0.0 {
+                continue;
+            }
+            let theta = (a[3 * r + r] - a[3 * p + p]) / (2.0 * apr);
+            let t = theta.signum() / (theta.abs() + libm::hypot(theta, 1.0));
+            let t = if theta == 0.0 { 1.0 } else { t };
+            let c = 1.0 / libm::hypot(t, 1.0);
+            let s = t * c;
+            if s == 0.0 {
+                a[3 * p + r] = 0.0;
+                a[3 * r + p] = 0.0;
+                continue;
+            }
+            rotated = true;
+            for k in 0..3 {
+                let (akp, akr) = (a[3 * k + p], a[3 * k + r]);
+                a[3 * k + p] = c * akp - s * akr;
+                a[3 * k + r] = s * akp + c * akr;
+            }
+            for k in 0..3 {
+                let (apk, ark) = (a[3 * p + k], a[3 * r + k]);
+                a[3 * p + k] = c * apk - s * ark;
+                a[3 * r + k] = s * apk + c * ark;
+            }
+            for k in 0..3 {
+                let (qkp, qkr) = (q[3 * p + k], q[3 * r + k]);
+                q[3 * p + k] = c * qkp - s * qkr;
+                q[3 * r + k] = s * qkp + c * qkr;
+            }
+        }
+        if !rotated {
+            break;
+        }
+    }
+    let vector = |k: usize| DVec3::new(q[3 * k], q[3 * k + 1], q[3 * k + 2]);
+    ([a[0], a[4], a[8]], [vector(0), vector(1), vector(2)])
+}
+
 /// Checks that every vertex of every face lies within the resolution of
 /// the exact plane of each source face the face came from, not only of
 /// their interned plane: interning lets those planes differ by up to the
@@ -538,12 +668,7 @@ fn clean_up(faces: &mut [Region], counts: &mut Counts, points: &[DVec3], prepare
 
 /// Inserts into every loop edge the vertices of its component that lie on
 /// it, so that edges which re-anchoring made overlap become equal pieces.
-#[expect(
-    clippy::many_single_char_names,
-    reason = "u, v, w are vertices and a, b, p their points, as in the comments"
-)]
 fn split_at_vertices(faces: &mut [Region], points: &[DVec3]) {
-    let resolution = tol::LINEAR_RESOLUTION.mm();
     let mut by_component: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for face in faces.iter() {
         by_component
@@ -552,40 +677,107 @@ fn split_at_vertices(faces: &mut [Region], points: &[DVec3]) {
             .extend(face.loops.iter().flatten().copied());
     }
     for face in faces.iter_mut() {
-        let candidates: Vec<usize> = by_component[&face.component].iter().copied().collect();
+        let candidates = &by_component[&face.component];
         for cycle in &mut face.loops {
             let mut split = Vec::with_capacity(cycle.len());
             for k in 0..cycle.len() {
                 let (u, v) = (cycle[k], cycle[(k + 1) % cycle.len()]);
                 split.push(u);
-                let (a, b) = (points[u], points[v]);
-                let ab = b - a;
-                let length = ab.length();
-                if length <= resolution {
-                    continue;
-                }
-                let lo = a.min(b) - DVec3::splat(resolution);
-                let hi = a.max(b) + DVec3::splat(resolution);
-                let mut inner: Vec<(f64, usize)> = candidates
-                    .iter()
-                    .filter(|&&w| w != u && w != v)
-                    .filter_map(|&w| {
-                        let p = points[w];
-                        if (p - hi).max_element() > 0.0 || (lo - p).max_element() > 0.0 {
-                            return None;
-                        }
-                        let t = (p - a).dot(ab) / length;
-                        let off = (p - a - ab * (t / length)).length();
-                        (t > resolution && t < length - resolution && off <= resolution)
-                            .then_some((t, w))
-                    })
-                    .collect();
-                inner.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
-                split.extend(inner.into_iter().map(|(_, w)| w));
+                split.extend(inside_edge(points, u, v, candidates.iter().copied()));
             }
             *cycle = split;
         }
     }
+}
+
+/// Inserts into every loop edge a copy of each vertex of another component
+/// that lies on it and on the planes its ends share, at the same point.
+/// Solids that touch along a line then share its pieces exactly, so that
+/// exact predicates see them only touch (ADR 0013); the edges re-anchoring
+/// made collinear would otherwise cross at rounding.
+fn split_where_components_touch(faces: &mut [Region], points: &mut Vec<DVec3>) {
+    let mut by_component: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    let mut planes_at: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for face in faces.iter() {
+        by_component
+            .entry(face.component)
+            .or_default()
+            .extend(face.loops.iter().flatten().copied());
+        for &v in face.loops.iter().flatten() {
+            planes_at.entry(v).or_default().insert(face.plane);
+        }
+    }
+    let mut copies: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    for face in faces.iter_mut() {
+        let others: Vec<usize> = by_component
+            .iter()
+            .filter(|&(&c, _)| c != face.component)
+            .flat_map(|(_, vertices)| vertices.iter().copied())
+            .collect();
+        if others.is_empty() {
+            continue;
+        }
+        for cycle in &mut face.loops {
+            let mut split = Vec::with_capacity(cycle.len());
+            for k in 0..cycle.len() {
+                let (u, v) = (cycle[k], cycle[(k + 1) % cycle.len()]);
+                split.push(u);
+                let line: BTreeSet<usize> = planes_at[&u]
+                    .intersection(&planes_at[&v])
+                    .copied()
+                    .collect();
+                let on_line = others
+                    .iter()
+                    .copied()
+                    .filter(|w| line.len() >= 2 && line.is_subset(&planes_at[w]));
+                for w in inside_edge(points, u, v, on_line) {
+                    let copy = *copies.entry((face.component, w)).or_insert_with(|| {
+                        points.push(points[w]);
+                        points.len() - 1
+                    });
+                    split.push(copy);
+                }
+            }
+            *cycle = split;
+        }
+    }
+}
+
+/// The vertices among `candidates` that lie on the edge from `u` to `v`,
+/// farther than the resolution from its ends, in order along it.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "u, v, w are vertices and a, b, p their points, as in the comments"
+)]
+fn inside_edge(
+    points: &[DVec3],
+    u: usize,
+    v: usize,
+    candidates: impl Iterator<Item = usize>,
+) -> Vec<usize> {
+    let resolution = tol::LINEAR_RESOLUTION.mm();
+    let (a, b) = (points[u], points[v]);
+    let ab = b - a;
+    let length = ab.length();
+    if length <= resolution {
+        return Vec::new();
+    }
+    let lo = a.min(b) - DVec3::splat(resolution);
+    let hi = a.max(b) + DVec3::splat(resolution);
+    let mut inner: Vec<(f64, usize)> = candidates
+        .filter(|&w| w != u && w != v)
+        .filter_map(|w| {
+            let p = points[w];
+            if (p - hi).max_element() > 0.0 || (lo - p).max_element() > 0.0 {
+                return None;
+            }
+            let t = (p - a).dot(ab) / length;
+            let off = (p - a - ab * (t / length)).length();
+            (t > resolution && t < length - resolution && off <= resolution).then_some((t, w))
+        })
+        .collect();
+    inner.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+    inner.into_iter().map(|(_, w)| w).collect()
 }
 
 /// Splits the first loop that passes through a vertex twice into the two
@@ -971,7 +1163,81 @@ fn separate(pieces: &mut [Piece], points: &mut Vec<DVec3>, prepared: &Prepared) 
     for (p, piece) in pieces.iter_mut().enumerate() {
         piece.component = components.find(p);
     }
+    place_copies(pieces, points, prepared, &copy, &ends);
     separated
+}
+
+/// Places the copies that separation made of each vertex, and drops those
+/// left inside a straight edge (ADR 0015).
+fn place_copies(
+    pieces: &mut [Piece],
+    points: &mut [DVec3],
+    prepared: &Prepared,
+    copy: &BTreeMap<usize, usize>,
+    ends: &[(usize, usize)],
+) {
+    // Copies of a vertex in one component part, each moved to its own
+    // fan's planes: within a solid, faces may meet only where they share
+    // vertices (ADR 0013). Copies in different components keep the
+    // re-anchored point: solids may touch at a point, and a common point
+    // is what lets exact predicates see that they only touch.
+    let mut group: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (&fan, &v) in copy {
+        group.entry(ends[fan].1).or_default().push(v);
+    }
+    let mut components_at: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for piece in pieces.iter() {
+        for &v in piece.loops.iter().flatten() {
+            components_at.entry(v).or_default().insert(piece.component);
+        }
+    }
+    let mut moved = BTreeSet::new();
+    for (original, mut members) in group {
+        members.push(original);
+        let mut seen = BTreeSet::new();
+        let apart = members
+            .iter()
+            .flat_map(|v| components_at.get(v).into_iter().flatten())
+            .all(|&c| seen.insert(c));
+        if !apart {
+            moved.extend(members);
+        }
+    }
+    let items = pieces
+        .iter()
+        .map(|p| (p.plane, &p.tags, p.loops.as_slice()));
+    for (v, planes) in planes_of(items, prepared, points.len())
+        .into_iter()
+        .enumerate()
+    {
+        if moved.contains(&v) {
+            points[v] = fit(points[v], &planes);
+        }
+    }
+    // A fan of two faces leaves its vertex inside a straight edge, where
+    // the faces on either side would each claim the sliver between the
+    // edge and the vertex: it leaves the loops (ADR 0015).
+    let mut planes_at: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for piece in pieces.iter() {
+        for &v in piece.loops.iter().flatten() {
+            if moved.contains(&v) {
+                planes_at.entry(v).or_default().insert(piece.plane);
+            }
+        }
+    }
+    let straight: BTreeSet<usize> = planes_at
+        .into_iter()
+        .filter(|(_, planes)| !spans_point(prepared, planes))
+        .map(|(v, _)| v)
+        .collect();
+    // A loop left with fewer than three vertices was a sliver between two
+    // straight edges; it leaves the face.
+    for piece in pieces.iter_mut() {
+        for cycle in &mut piece.loops {
+            cycle.retain(|v| !straight.contains(v));
+        }
+        piece.loops.retain(|cycle| cycle.len() >= 3);
+    }
 }
 
 /// The occurrence each directed edge occurrence of the loops pairs with:

@@ -79,7 +79,7 @@ const PIPELINE_CI_CASES: u64 = 40;
 
 /// The hash of every output of the pipeline's CI subset, identical on every
 /// platform.
-const PIPELINE_CI_HASH: u64 = 0xABB2_FD86_A230_02D1;
+const PIPELINE_CI_HASH: u64 = 0xE6B9_3B00_6624_9286;
 
 /// Unions of the full corpus whose operands touch only to rounding, which
 /// the self-intersection check once took for crossing (ADR 0017): two

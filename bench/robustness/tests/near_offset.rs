@@ -101,3 +101,26 @@ fn nearly_coplanar_faces_around_an_edge_are_reordered() -> Result<(), String> {
 fn a_sliver_thinner_than_the_resolution_is_kept() -> Result<(), String> {
     passes(255, BooleanOp::Union).map(drop)
 }
+
+/// Two solids of a union touch at corners on the same three planes: each
+/// three planes are solved once, so the corners are one point and exact
+/// predicates see the solids only touch.
+#[test]
+fn corners_on_the_same_planes_are_one_point() -> Result<(), String> {
+    passes(1761, BooleanOp::Union).map(drop)
+}
+
+/// Two solids of a union touch along a line that edges of both run on:
+/// each edge is split at the other solid's vertices on it, so that the
+/// solids share its pieces exactly.
+#[test]
+fn solids_touching_along_a_line_share_its_pieces() -> Result<(), String> {
+    passes(1201, BooleanOp::Union).map(drop)
+}
+
+/// A loop between two straight edges loses its separated vertices and
+/// with them its area: it leaves its face.
+#[test]
+fn a_loop_left_without_vertices_leaves_its_face() -> Result<(), String> {
+    passes(255, BooleanOp::Difference).map(drop)
+}
