@@ -54,8 +54,11 @@
 //! 2-manifold whose topology agrees with its geometry within
 //! [`tol::LINEAR_RESOLUTION`](crate::tol::LINEAR_RESOLUTION), and reports the
 //! first defect as a [`TopoError`] with the entities involved and, for
-//! geometric defects, the measured distance or area. Self-intersection and
-//! the outward orientation of whole shells are not checked yet (ADR 0007).
+//! geometric defects, the measured distance, area or volume. Each shell's
+//! exact signed volume, integrated as for
+//! [`props::mass_properties`](crate::props::mass_properties), must be
+//! positive for an outer shell and negative for a void. Self-intersection is
+//! not checked yet (ADR 0007).
 //!
 //! # Determinism
 //!
@@ -88,7 +91,7 @@ pub use builder::BodyBuilder;
 pub use naming::{FaceOrigin, FeatureId, Role};
 
 use crate::geom::{GeomError, SurfaceId};
-use crate::math::Length;
+use crate::math::{Length, Volume};
 
 /// A misuse of [`BodyBuilder`] or a defect [`Body::check`] found.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -293,6 +296,26 @@ pub enum TopoError {
         /// normal, in the product of the units of the two parameters.
         signed_area: f64,
     },
+    /// A shell whose signed volume does not lie beyond
+    /// [`tol::volume_resolution`](crate::tol::volume_resolution) of its area
+    /// on the side it must: positive for the outer shell of a solid,
+    /// negative for a void. An inside-out shell, or a flat one, shows up
+    /// here.
+    #[error("shell {shell:?} has signed volume {volume}: it faces the wrong way or is flat")]
+    MisorientedShell {
+        /// The shell.
+        shell: ShellId,
+        /// The shell's signed volume, positive if its faces point away from
+        /// the region they enclose.
+        volume: Volume,
+    },
+    /// A shell whose signed volume could not be integrated: the integrand
+    /// was not finite or the refinement ran out of budget.
+    #[error("the volume of shell {shell:?} could not be integrated")]
+    UnmeasurableShell {
+        /// The shell.
+        shell: ShellId,
+    },
 }
 
 impl TopoError {
@@ -329,6 +352,8 @@ impl TopoError {
             Self::EdgeOffFace { .. } => "E_EDGE_OFF_FACE",
             Self::LoopWindsAroundSurface { .. } => "E_LOOP_WINDS_AROUND_SURFACE",
             Self::MisorientedLoop { .. } => "E_MISORIENTED_LOOP",
+            Self::MisorientedShell { .. } => "E_MISORIENTED_SHELL",
+            Self::UnmeasurableShell { .. } => "E_UNMEASURABLE_SHELL",
         }
     }
 }

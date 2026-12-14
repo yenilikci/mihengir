@@ -19,11 +19,14 @@
 //!   check.
 //! - [`ops`]: modelling operations, starting with the primitives (cuboid,
 //!   cylinder, cone, sphere, torus).
+//! - [`props`]: mass properties (volume, area, centre of mass, inertia)
+//!   integrated over the exact faces, each with an error bound.
 
 pub mod boolean;
 pub mod geom;
 pub mod math;
 pub mod mesh;
 pub mod ops;
+pub mod props;
 pub mod tol;
 pub mod topo;
