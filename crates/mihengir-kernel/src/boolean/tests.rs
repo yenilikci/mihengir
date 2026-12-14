@@ -160,6 +160,10 @@ fn error_codes_are_stable() {
             face,
             kind: "cylinder",
         },
+        BooleanError::Untraceable {
+            operand: Operand::Second,
+            face,
+        },
         BooleanError::Unverified {
             op: BooleanOp::Union,
             attempts: Vec::new(),
@@ -168,7 +172,11 @@ fn error_codes_are_stable() {
     .map(|e| e.code());
     assert_eq!(
         pipeline,
-        ["E_BOOLEAN_NON_PLANAR_FACE", "E_BOOLEAN_UNVERIFIED"]
+        [
+            "E_BOOLEAN_NON_PLANAR_FACE",
+            "E_BOOLEAN_UNTRACEABLE",
+            "E_BOOLEAN_UNVERIFIED"
+        ]
     );
     let rejections = [
         Rejection::Reconstruction(Defect::Fold),
@@ -195,9 +203,9 @@ fn error_codes_are_stable() {
 }
 
 mod pipeline {
-    use super::super::{BooleanError, BooleanOp, Operand, boolean};
+    use super::super::{BooleanOp, boolean};
     use crate::math::{Angle, Length, RigidTransform, UnitVector3, Vector3};
-    use crate::ops::{cuboid, cylinder};
+    use crate::ops::cuboid;
     use crate::props::mass_properties;
     use crate::topo::{Body, FaceOrigin, FeatureId, Role};
 
@@ -282,22 +290,6 @@ mod pipeline {
         assert_eq!(intersection.faces().count(), 6);
         assert_eq!(difference.faces().count(), 9);
         assert_eq!(intersection.vertices().count(), 8);
-    }
-
-    #[test]
-    fn curved_operands_are_refused_with_the_face_and_its_kind() {
-        let a = block(1, [0.0; 3], [10.0; 3]);
-        let c = cylinder(FeatureId::new(2), mm(3.0), mm(20.0)).unwrap();
-        let error = boolean(&a, &c, BooleanOp::Union).unwrap_err();
-        assert!(matches!(
-            error,
-            BooleanError::NonPlanarFace {
-                operand: Operand::Second,
-                kind: "cylinder",
-                ..
-            }
-        ));
-        assert_eq!(error.code(), "E_BOOLEAN_NON_PLANAR_FACE");
     }
 
     fn solids_and_shells(body: &Body) -> (usize, usize) {

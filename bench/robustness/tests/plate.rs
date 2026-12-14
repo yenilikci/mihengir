@@ -3,11 +3,13 @@
 
 use core::f64::consts::TAU;
 
+use mihengir_bench_robustness::exact_plate::exact_plate;
 use mihengir_bench_robustness::plate::{
     HOLE_RADIUS, THICKNESS, holed_plate, plate, tessellated_plate,
 };
-use mihengir_kernel::boolean::{BooleanOp, mesh_boolean};
+use mihengir_kernel::boolean::{BooleanOp, boolean, mesh_boolean};
 use mihengir_kernel::math::Area;
+use mihengir_kernel::props::mass_properties;
 use mihengir_kernel::tol::{self, ChordDeviation};
 
 #[test]
@@ -59,4 +61,36 @@ fn the_exact_plate_with_400_holes_is_valid() {
     let body = holed_plate(20).unwrap();
     assert_eq!(body.faces().count(), 6 + 400);
     assert_eq!(body.check(), Ok(()));
+}
+
+/// The exact plate with `holes × holes` holes through the full pipeline:
+/// a valid body with the exact volume and a face per hole wall.
+fn check_exact_plate(holes: u32) -> Result<(), Box<dyn std::error::Error>> {
+    let p = exact_plate(holes)?;
+    let result = boolean(&p.plate, &p.holes, BooleanOp::Difference)?;
+    let body = result.body();
+    assert_eq!(body.check(), Ok(()));
+    let volume = mass_properties(body)?.volume.value.mm3();
+    let area = Area::from_mm2(
+        mass_properties(&p.plate)?.area.value.mm2() + mass_properties(&p.holes)?.area.value.mm2(),
+    );
+    let error = (volume - p.expected_volume).abs();
+    assert!(
+        error <= tol::volume_resolution(area).mm3(),
+        "volume error {error} mm³"
+    );
+    // Six plate faces and one wall per hole.
+    assert_eq!(body.faces().count(), 6 + (holes * holes) as usize);
+    Ok(())
+}
+
+#[test]
+fn exact_plate_with_100_holes_is_exact() -> Result<(), Box<dyn std::error::Error>> {
+    check_exact_plate(10)
+}
+
+#[test]
+#[ignore = "400 holes through the full pipeline, about 2.5 s in release"]
+fn exact_plate_with_400_holes_is_exact() -> Result<(), Box<dyn std::error::Error>> {
+    check_exact_plate(20)
 }

@@ -19,6 +19,8 @@
 
 pub mod check;
 pub mod corpus;
+pub mod curved;
+pub mod exact_plate;
 pub mod pipeline;
 pub mod plate;
 pub mod rng;

@@ -1,7 +1,8 @@
 //! Analytic curves and surfaces: the exact geometry that edges and faces lie
 //! on (plan section 3.1).
 //!
-//! - Curves: [`Line`], [`Circle`], [`Ellipse`] and [`Polyline`], gathered in
+//! - Curves: [`Line`], [`Circle`], [`Ellipse`], [`Polyline`] and the
+//!   procedural [`IntersectionCurve`] of two surfaces, gathered in
 //!   [`Curve`]. Each implements [`ParametricCurve`]: evaluation, derivatives,
 //!   unit tangent, closest-point projection, domain and transform.
 //! - Surfaces: [`Plane`], [`Cylinder`], [`Cone`], [`Sphere`], [`Torus`],
@@ -57,6 +58,12 @@
 
 mod curve;
 mod intern;
+mod intersection;
+#[cfg(test)]
+mod intersection_tests;
+pub(crate) mod iso;
+pub(crate) mod meet;
+mod section;
 mod surface;
 mod swept;
 #[cfg(test)]
@@ -68,6 +75,7 @@ use glam::DVec3;
 
 pub use curve::{Circle, Curve, Ellipse, Line, Polyline};
 pub use intern::{Interned, SurfaceId, SurfaceRegistry};
+pub use intersection::{IntersectionCurve, MAX_INTERSECTION_POINTS};
 pub use surface::{Cone, Cylinder, Plane, Sphere, Surface, Torus};
 pub use swept::{Extrusion, Revolution};
 
@@ -97,6 +105,15 @@ impl Domain {
         end: TAU,
         periodic: true,
     };
+
+    /// The range [`start`, `end`), periodic with period `end − start`.
+    pub(crate) const fn periodic(start: f64, end: f64) -> Self {
+        Self {
+            start,
+            end,
+            periodic: true,
+        }
+    }
 
     /// The closed range [`start`, `end`], not periodic.
     pub(crate) const fn closed(start: f64, end: f64) -> Self {
@@ -318,6 +335,13 @@ pub enum GeomError {
         /// The number of points given.
         count: usize,
     },
+    /// A closed intersection curve whose last point does not repeat its
+    /// first.
+    #[error("a closed curve must end where it starts; it ends {gap} away")]
+    UnclosedCurve {
+        /// The distance between the first and last points.
+        gap: Length,
+    },
     /// A polyline segment not longer than [`tol::LINEAR_RESOLUTION`].
     #[error("polyline segment {index} has no length")]
     DegenerateSegment {
@@ -352,6 +376,25 @@ pub enum GeomError {
     /// [`SurfaceId`] can number.
     #[error("the surface registry is full")]
     RegistryFull,
+    /// Two surfaces that meet within [`tol::MIN_SPANNING_ANGLE`] of
+    /// tangency, where their intersection is not determined to the kernel's
+    /// accuracy.
+    #[error("the surfaces meet tangentially at {point:?}")]
+    TangentSurfaces {
+        /// Where they meet.
+        point: Point3,
+    },
+    /// A point that Newton iteration could not refine onto the surfaces it
+    /// must lie on.
+    #[error("refinement onto the surfaces failed: {reason}")]
+    RefinementFailed {
+        /// Why the iteration stopped.
+        reason: crate::math::NewtonFailureReason,
+    },
+    /// A swept surface whose generatrix is a procedural intersection curve,
+    /// which extrusions and revolutions do not take.
+    #[error("a swept surface cannot take an intersection curve as its generatrix")]
+    ProceduralGeneratrix,
 }
 
 impl GeomError {
@@ -364,12 +407,16 @@ impl GeomError {
             Self::NotRingTorus { .. } => "E_NOT_RING_TORUS",
             Self::InvalidHalfAngle { .. } => "E_INVALID_HALF_ANGLE",
             Self::TooFewPoints { .. } => "E_TOO_FEW_POINTS",
+            Self::UnclosedCurve { .. } => "E_UNCLOSED_CURVE",
             Self::DegenerateSegment { .. } => "E_DEGENERATE_SEGMENT",
             Self::DegenerateExtrusion => "E_DEGENERATE_EXTRUSION",
             Self::DegenerateRevolution => "E_DEGENERATE_REVOLUTION",
             Self::SingularPoint { .. } => "E_SINGULAR_POINT",
             Self::ProjectionFailed { .. } => "E_PROJECTION_FAILED",
             Self::RegistryFull => "E_REGISTRY_FULL",
+            Self::TangentSurfaces { .. } => "E_TANGENT_SURFACES",
+            Self::RefinementFailed { .. } => "E_REFINEMENT_FAILED",
+            Self::ProceduralGeneratrix => "E_PROCEDURAL_GENERATRIX",
         }
     }
 }

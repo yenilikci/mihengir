@@ -13,7 +13,7 @@ use crate::topo::{Body, FaceId};
 /// passes clear of every edge. Not tolerances: any directions do, as long
 /// as they are not parallel to the coordinate planes, along which models
 /// tend to be aligned.
-const RAY_DIRECTIONS: [[f64; 3]; 4] = [
+pub(super) const RAY_DIRECTIONS: [[f64; 3]; 4] = [
     [1.0, 2.0, 3.0],
     [-3.0, 2.0, 3.0],
     [5.0, -3.0, 4.0],

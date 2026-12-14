@@ -80,6 +80,31 @@ pub enum Defect {
     /// The rebuilt body failed [`Body::check`].
     #[error("the rebuilt body is not valid: {0}")]
     Invalid(TopoError),
+    /// A boundary between two face regions that no curve of their surfaces
+    /// follows (ADR 0014).
+    #[error("no intersection curve of the two surfaces follows a boundary of the proxy: {reason}")]
+    NoCurve {
+        /// Why: the code of the geometric failure, or what did not match.
+        reason: &'static str,
+    },
+    /// A face on a periodic surface whose loops admit no seam the
+    /// reconstruction supports (ADR 0014).
+    #[error("a face on a periodic surface admits no seam")]
+    NoSeam,
+    /// A face whose loops are not one outer loop and holes.
+    #[error("a face's loops are not one outer loop and holes")]
+    LoopLayout,
+    /// A new edge along which its two surfaces meet so nearly tangentially
+    /// that the proxies cannot place it: the reach divided by the sine of
+    /// the angle between the normals exceeds a proxy edge, or the angle is
+    /// within [`tol::MIN_SPANNING_ANGLE`] of tangency (ADR 0014).
+    #[error(
+        "two surfaces meet along a new edge with a normal angle of sine {sine}, too nearly tangent for the proxies"
+    )]
+    TangentContact {
+        /// The least sine of the angle between the normals along the edge.
+        sine: f64,
+    },
 }
 
 /// A rebuilt body and what the reconstruction changed.
@@ -97,14 +122,14 @@ pub(super) struct Rebuilt {
 }
 
 /// A union–find over `0..n` whose representatives are the smallest members.
-struct Sets(Vec<usize>);
+pub(super) struct Sets(Vec<usize>);
 
 impl Sets {
-    fn new(n: usize) -> Self {
+    pub(super) fn new(n: usize) -> Self {
         Self((0..n).collect())
     }
 
-    fn find(&mut self, mut i: usize) -> usize {
+    pub(super) fn find(&mut self, mut i: usize) -> usize {
         while self.0[i] != i {
             self.0[i] = self.0[self.0[i]];
             i = self.0[i];
@@ -112,7 +137,7 @@ impl Sets {
         i
     }
 
-    fn union(&mut self, a: usize, b: usize) {
+    pub(super) fn union(&mut self, a: usize, b: usize) {
         let (a, b) = (self.find(a), self.find(b));
         let (low, high) = (a.min(b), a.max(b));
         self.0[high] = low;

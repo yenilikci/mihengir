@@ -35,6 +35,7 @@
   - [0011 Planar boolean pipeline](adr/0011-planar-boolean-pipeline.md)
   - [0012 Cone inner integrals start on the face](adr/0012-cone-inner-integrals-start-on-the-face.md)
   - [0013 Self-intersection and containment checks](adr/0013-self-intersection-and-containment-checks.md)
+  - [0014 Curved boolean pipeline](adr/0014-curved-boolean-pipeline.md)
   - [0017 Touching faces are not intersections](adr/0017-touching-faces-are-not-intersections.md)
   - [0018 Start releases when the maintainer enables them](adr/0018-start-releases-when-the-maintainer-enables-them.md)
   - [0019 Disclose AI assistance in one line](adr/0019-disclose-ai-assistance-in-one-line.md)

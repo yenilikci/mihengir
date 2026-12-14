@@ -67,6 +67,11 @@ pub struct BooleanResult {
 }
 
 impl BooleanResult {
+    /// The result `body` with its `report`.
+    pub(super) const fn new(body: Body, report: BooleanReport) -> Self {
+        Self { body, report }
+    }
+
     /// The result body.
     #[must_use]
     pub fn body(&self) -> &Body {
@@ -113,6 +118,9 @@ pub struct Attempt {
     pub swapped: bool,
     /// The index of the rigid motion both proxies were turned by, if any.
     pub rotation: Option<usize>,
+    /// Whether the proxies were the refined ones a curved boolean retries
+    /// with (ADR 0014).
+    pub refined: bool,
     /// Result triangles whose tag the engine's plane lookup chose.
     pub plane_lookups: usize,
     /// Proxy corners that re-anchored onto one vertex.
@@ -210,9 +218,18 @@ impl fmt::Display for Rejection {
     }
 }
 
-/// The regularised boolean `op` of two bodies whose faces are all planar.
+/// The regularised boolean `op` of two bodies.
 ///
-/// The pipeline (plan section 3.2, ADR 0011):
+/// Bodies whose faces are all planar take the planar path below (ADR
+/// 0011). A body with any other face sends both to the curved path (ADR
+/// 0014), which runs the same steps on every analytic surface: surfaces
+/// are interned by coincidence, a second-operand face on a curved surface
+/// of the first is offset by the proxy's chord deviation as well, vertices
+/// are re-anchored by Newton iteration on their surfaces, edges are exact
+/// lines, circles, ellipses or intersection curves, periodic faces get
+/// seams, and classification and membership use the exact surfaces.
+///
+/// The planar pipeline (plan section 3.2, ADR 0011):
 ///
 /// 1. **Pre-pass.** Both operands' planes are interned into one set, and
 ///    the proxy of every face of the second operand that lies on a plane of
@@ -235,8 +252,8 @@ impl fmt::Display for Rejection {
 ///
 /// # Errors
 ///
-/// - [`BooleanError::NonPlanarFace`] if an operand has a face that is not
-///   planar.
+/// - [`BooleanError::Untraceable`] if a face of an operand with curved
+///   faces cannot be located for classification.
 /// - [`BooleanError::Tessellation`] if a proxy cannot be made, for example
 ///   past the triangle budget.
 /// - [`BooleanError::Unmeasurable`] if an operand's volume cannot be
@@ -245,13 +262,9 @@ impl fmt::Display for Rejection {
 ///   lists every attempt with the check that rejected it.
 pub fn boolean(first: &Body, second: &Body, op: BooleanOp) -> Result<BooleanResult, BooleanError> {
     let empty = |body: &Body| body.solids().next().is_none();
-    for (operand, body) in [(Operand::First, first), (Operand::Second, second)] {
-        PlanarSolid::new(body, operand).map_err(|e| BooleanError::NonPlanarFace {
-            operand: e.operand,
-            face: e.face,
-            kind: e.kind,
-        })?;
-    }
+    let planar = [(Operand::First, first), (Operand::Second, second)]
+        .iter()
+        .all(|&(operand, body)| PlanarSolid::new(body, operand).is_ok());
     let exact = |body: Body| {
         Ok(BooleanResult {
             body,
@@ -269,6 +282,9 @@ pub fn boolean(first: &Body, second: &Body, op: BooleanOp) -> Result<BooleanResu
         (_, true, BooleanOp::Union | BooleanOp::Difference) => return exact(first.clone()),
         (true, _, _) | (_, true, _) => return exact(Body::default()),
         _ => {}
+    }
+    if !planar {
+        return super::curved::boolean(first, second, op);
     }
     let prepared = prepare(first, second, op, true)?;
     let measure = |operand: Operand, body: &Body| {
@@ -420,7 +436,12 @@ fn accept(
 
 /// `mesh` turned about `centre` by rotation `k` of [`ROTATIONS`], or back
 /// by it when `sense` is -1.
-fn turned(mesh: &TriMesh, centre: DVec3, k: usize, sense: f64) -> Result<TriMesh, Rejection> {
+pub(super) fn turned(
+    mesh: &TriMesh,
+    centre: DVec3,
+    k: usize,
+    sense: f64,
+) -> Result<TriMesh, Rejection> {
     let (axis, angle) = ROTATIONS[k];
     let axis = UnitVector3::new(Vector3::from_mm_dvec3(DVec3::from_array(axis))).map_err(|e| {
         Rejection::Engine {

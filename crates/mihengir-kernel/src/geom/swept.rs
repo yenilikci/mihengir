@@ -33,6 +33,9 @@ impl Extrusion {
     /// of a polyline segment, or of the plane of a circle or an ellipse,
     /// which holds all their tangents. The surface would fold onto itself
     /// along such a tangent.
+    ///
+    /// [`GeomError::ProceduralGeneratrix`] if `generatrix` is an
+    /// intersection curve, which is defined by surfaces only.
     pub fn new(generatrix: Curve, direction: UnitVector3) -> Result<Self, GeomError> {
         let min_sine = tol::MIN_SPANNING_ANGLE.sin();
         let d = direction.to_dvec3();
@@ -44,6 +47,7 @@ impl Extrusion {
                 let (_, step) = polyline.segment(index);
                 step.normalize().cross(d).length() >= min_sine
             }),
+            Curve::Intersection(_) => return Err(GeomError::ProceduralGeneratrix),
         };
         if transversal {
             Ok(Self {
@@ -161,6 +165,8 @@ impl ParametricSurface for Extrusion {
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .map_or(f64::NAN, |(_, t)| t),
+            // `new` refuses intersection generatrices.
+            Curve::Intersection(_) => return Err(GeomError::ProjectionFailed { point }),
         };
         let u = self.generatrix.domain().wrap(u);
         let v = (point - self.generatrix.point(u)).dot(self.direction).mm();
@@ -258,6 +264,9 @@ impl Revolution {
     /// axis, parallel to it within [`tol::ANGULAR_RESOLUTION`] and within
     /// [`tol::LINEAR_RESOLUTION`] of it, or a polyline with a segment whose
     /// ends both lie within [`tol::LINEAR_RESOLUTION`] of the axis.
+    ///
+    /// [`GeomError::ProceduralGeneratrix`] if `generatrix` is an
+    /// intersection curve, which is defined by surfaces only.
     pub fn new(generatrix: Curve, axis: Line) -> Result<Self, GeomError> {
         let on_axis = |point: Point3| {
             distance_to_line(point, axis.origin(), axis.direction()) <= tol::LINEAR_RESOLUTION
@@ -272,6 +281,7 @@ impl Revolution {
                 .points()
                 .windows(2)
                 .any(|pair| on_axis(pair[0]) && on_axis(pair[1])),
+            Curve::Intersection(_) => return Err(GeomError::ProceduralGeneratrix),
         };
         if degenerate {
             Err(GeomError::DegenerateRevolution)
@@ -338,6 +348,8 @@ impl Revolution {
                     segment: Some(polyline.segment(index)),
                 })
                 .collect(),
+            // `new` refuses intersection generatrices; no piece, no foot.
+            Curve::Intersection(_) => Vec::new(),
         }
     }
 

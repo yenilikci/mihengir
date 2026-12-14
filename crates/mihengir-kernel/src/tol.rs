@@ -349,6 +349,13 @@ impl ChordDeviation {
     /// of holes in one plate.
     pub const BOOLEAN_PROXY: Self = Self(Length::from_mm(0.01));
 
+    /// For the refined proxy a curved boolean retries with: 0.0025 mm, a
+    /// quarter of [`Self::BOOLEAN_PROXY`] (ADR 0014).
+    ///
+    /// A proxy closer to the exact faces separates features the first
+    /// proxy merged, at about four times the triangles of each curved face.
+    pub const BOOLEAN_PROXY_REFINED: Self = Self(Length::from_mm(0.0025));
+
     /// For mesh export (STL, 3MF, glTF): 0.005 mm.
     ///
     /// The exported triangles are the final geometry, so the deviation is
@@ -450,6 +457,8 @@ const _: () = {
     assert!(1e4 * f64::EPSILON < MASS_PROPERTIES_ACCURACY);
     assert!(SURFACE_COINCIDENCE.mm() < PROXY_OFFSET.mm());
     assert!(PROXY_OFFSET.mm() < ChordDeviation::BOOLEAN_PROXY.0.mm());
+    assert!(PROXY_OFFSET.mm() < ChordDeviation::BOOLEAN_PROXY_REFINED.0.mm());
+    assert!(MIN_CHORD_DEVIATION.mm() <= ChordDeviation::BOOLEAN_PROXY_REFINED.0.mm());
     assert!(MEMBERSHIP_TOLERANCE.mm() <= LINEAR_RESOLUTION.mm());
     assert!(MEMBERSHIP_TOLERANCE.mm() < PROXY_OFFSET.mm());
     assert!(ANGULAR_RESOLUTION.radians() <= MIN_VERTEX_CONDITIONING);
