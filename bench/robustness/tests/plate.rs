@@ -65,32 +65,32 @@ fn the_exact_plate_with_400_holes_is_valid() {
 
 /// The exact plate with `holes × holes` holes through the full pipeline:
 /// a valid body with the exact volume and a face per hole wall.
-fn check_exact_plate(holes: u32) {
-    let p = exact_plate(holes).unwrap();
-    let result = boolean(&p.plate, &p.holes, BooleanOp::Difference).unwrap();
+fn check_exact_plate(holes: u32) -> Result<(), Box<dyn std::error::Error>> {
+    let p = exact_plate(holes)?;
+    let result = boolean(&p.plate, &p.holes, BooleanOp::Difference)?;
     let body = result.body();
     assert_eq!(body.check(), Ok(()));
-    let props = mass_properties(body).unwrap();
+    let volume = mass_properties(body)?.volume.value.mm3();
     let area = Area::from_mm2(
-        mass_properties(&p.plate).unwrap().area.value.mm2()
-            + mass_properties(&p.holes).unwrap().area.value.mm2(),
+        mass_properties(&p.plate)?.area.value.mm2() + mass_properties(&p.holes)?.area.value.mm2(),
     );
-    let error = (props.volume.value.mm3() - p.expected_volume).abs();
+    let error = (volume - p.expected_volume).abs();
     assert!(
         error <= tol::volume_resolution(area).mm3(),
         "volume error {error} mm³"
     );
     // Six plate faces and one wall per hole.
     assert_eq!(body.faces().count(), 6 + (holes * holes) as usize);
+    Ok(())
 }
 
 #[test]
-fn exact_plate_with_100_holes_is_exact() {
-    check_exact_plate(10);
+fn exact_plate_with_100_holes_is_exact() -> Result<(), Box<dyn std::error::Error>> {
+    check_exact_plate(10)
 }
 
 #[test]
 #[ignore = "400 holes through the full pipeline, about 2.5 s in release"]
-fn exact_plate_with_400_holes_is_exact() {
-    check_exact_plate(20);
+fn exact_plate_with_400_holes_is_exact() -> Result<(), Box<dyn std::error::Error>> {
+    check_exact_plate(20)
 }
