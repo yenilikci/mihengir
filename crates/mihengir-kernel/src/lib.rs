@@ -14,9 +14,13 @@
 //! - [`geom`]: analytic surfaces and curves with evaluation, normals,
 //!   projection and rigid transforms, and a registry that interns
 //!   coincident surfaces.
+//! - [`topo`]: boundary-representation topology in arenas with typed ids,
+//!   a builder, rigid transforms, face origins for naming and the validity
+//!   check.
 
 pub mod boolean;
 pub mod geom;
 pub mod math;
 pub mod mesh;
 pub mod tol;
+pub mod topo;

@@ -154,8 +154,12 @@ pub enum Sense {
 }
 
 impl Sense {
-    /// The sense of a composition: opposite if exactly one part is.
-    const fn then(self, other: Self) -> Self {
+    /// The sense of a composition: opposite if exactly one part is. For
+    /// example, a face that runs opposite to a surface that is interned
+    /// opposite to its canonical surface runs the same way as the canonical
+    /// surface.
+    #[must_use]
+    pub const fn then(self, other: Self) -> Self {
         match (self, other) {
             (Self::Same, sense) => sense,
             (Self::Opposite, Self::Same) => Self::Opposite,

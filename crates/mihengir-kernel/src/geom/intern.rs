@@ -1,10 +1,10 @@
 //! Surface interning: one canonical instance per surface (plan section 3.1).
 
 use super::{
-    Cone, Curve, Extrusion, GeomError, Plane, Revolution, Sense, Surface, distance_to_line,
-    parallel,
+    Cone, Curve, Extrusion, GeomError, ParametricSurface, Plane, Revolution, Sense, Surface,
+    distance_to_line, parallel,
 };
-use crate::math::{Angle, Length, Point3, UnitVector3};
+use crate::math::{Angle, Length, Point3, RigidTransform, UnitVector3};
 use crate::tol;
 
 /// The id of a canonical surface in a [`SurfaceRegistry`]: its position in
@@ -110,6 +110,23 @@ impl SurfaceRegistry {
     /// The canonical surfaces with their ids, in registration order.
     pub fn iter(&self) -> impl Iterator<Item = (SurfaceId, &Surface)> {
         (0..).map(SurfaceId).zip(&self.surfaces)
+    }
+
+    /// This registry with every surface moved by `transform`, under the same
+    /// ids and in the same order.
+    ///
+    /// A rigid motion preserves distances and angles up to rounding, so
+    /// surfaces that did not coincide still do not, unless they sat within
+    /// rounding of the coincidence tolerances.
+    #[must_use]
+    pub fn transformed(&self, transform: RigidTransform) -> Self {
+        Self {
+            surfaces: self
+                .surfaces
+                .iter()
+                .map(|surface| surface.transformed(transform))
+                .collect(),
+        }
     }
 }
 
