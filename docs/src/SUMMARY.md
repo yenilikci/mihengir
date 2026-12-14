@@ -38,3 +38,4 @@
   - [0017 Touching faces are not intersections](adr/0017-touching-faces-are-not-intersections.md)
   - [0018 Start releases when the maintainer enables them](adr/0018-start-releases-when-the-maintainer-enables-them.md)
   - [0019 Disclose AI assistance in one line](adr/0019-disclose-ai-assistance-in-one-line.md)
+  - [0020 Run the full corpus in CI](adr/0020-run-the-full-corpus-in-ci.md)

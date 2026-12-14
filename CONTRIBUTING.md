@@ -75,7 +75,7 @@ AI tools may help write code, tests and documentation, under the same rules as a
 
 - Disclose it in the pull request description with one line in the "AI assistance" section, for example: `AI-assisted (code, tests, docs) from a maintainer brief.` Write `None.` if no AI tool helped.
 - The change passes the same tests, lints and review as any other, and it carries its own tests.
-- Kernel changes must also pass the full robustness corpus, run on the change merged with the current `main`, with no wrong results and no new typed errors.
+- Kernel changes must also pass the full robustness corpus, run on the change merged with the current `main`, with no wrong results and no new typed errors. CI runs it on every pull request that changes code (ADR 0020).
 - The maintainer approves every merge and answers for what is merged.
 - Do not submit generated text or code you could not have written or checked yourself.
 
