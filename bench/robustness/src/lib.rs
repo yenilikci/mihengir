@@ -19,6 +19,7 @@
 
 pub mod check;
 pub mod corpus;
+pub mod pipeline;
 pub mod plate;
 pub mod rng;
 pub mod solid;

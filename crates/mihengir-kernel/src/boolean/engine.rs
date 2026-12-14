@@ -19,9 +19,12 @@ use std::collections::BTreeMap;
 use boolmesh::prelude::{Manifold, OpType, compute_boolean};
 use glam::DVec3;
 
+use super::pipeline::Attempt;
 use crate::math::Point3;
-use crate::mesh::{MeshError, SourceTag, TriMesh};
+use crate::mesh::{MeshError, SourceTag, TessellationError, TriMesh};
+use crate::props::PropsError;
 use crate::tol;
+use crate::topo::FaceId;
 
 /// The messages with which `boolmesh` 0.2.3 reports an empty result: it
 /// builds the result mesh, and refuses one without vertices or without
@@ -325,6 +328,69 @@ pub enum BooleanError {
         /// What is wrong with it.
         defect: MeshError,
     },
+    /// An operand has a face that is not planar. The planar boolean
+    /// (milestone M1.7) refuses it as a whole; booleans of curved faces
+    /// arrive later (ADR 0011).
+    #[error(
+        "face {face:?} of the {operand:?} operand lies on a {kind}, but booleans support planar faces only for now; hint: build the operand from planar faces"
+    )]
+    NonPlanarFace {
+        /// The operand.
+        operand: Operand,
+        /// The first face that is not planar.
+        face: FaceId,
+        /// The kind of its surface, such as `cylinder`.
+        kind: &'static str,
+    },
+    /// An operand's proxy mesh could not be made.
+    #[error(
+        "the proxy mesh of the {operand:?} operand failed: {error}; hint: {}",
+        tessellation_hint(error)
+    )]
+    Tessellation {
+        /// The operand.
+        operand: Operand,
+        /// The tessellation's error.
+        error: TessellationError,
+    },
+    /// An operand's volume could not be measured for the contracts.
+    #[error("the volume of the {operand:?} operand could not be measured: {error}")]
+    Unmeasurable {
+        /// The operand.
+        operand: Operand,
+        /// The integration's error.
+        error: PropsError,
+    },
+    /// Every attempt within the retry budget was rejected by verification.
+    /// The attempts carry the check that rejected each, with its
+    /// measurements.
+    #[error("{}", unverified_message(*op, attempts))]
+    Unverified {
+        /// The operation.
+        op: BooleanOp,
+        /// Every attempt, in order, each with its rejection.
+        attempts: Vec<Attempt>,
+    },
+}
+
+fn tessellation_hint(error: &TessellationError) -> &'static str {
+    match error {
+        TessellationError::TriangleBudgetExceeded { .. } => {
+            "the operands are too large or too detailed for the triangle budget; split the operation"
+        }
+        _ => "check the operand with Body::check",
+    }
+}
+
+fn unverified_message(op: BooleanOp, attempts: &[Attempt]) -> String {
+    let last = attempts
+        .last()
+        .and_then(|a| a.rejection.as_ref())
+        .map_or_else(|| "none".to_owned(), ToString::to_string);
+    format!(
+        "the {op:?} could not be verified in {} attempts; the last was rejected by: {last}; hint: move one operand by more than the linear resolution, or make nearly coincident faces coincide",
+        attempts.len()
+    )
 }
 
 impl BooleanError {
@@ -337,6 +403,10 @@ impl BooleanError {
             Self::EngineFailed { .. } => "E_BOOLEAN_ENGINE_FAILED",
             Self::ProvenanceLost { .. } => "E_BOOLEAN_PROVENANCE_LOST",
             Self::InvalidResult { .. } => "E_BOOLEAN_INVALID_RESULT",
+            Self::NonPlanarFace { .. } => "E_BOOLEAN_NON_PLANAR_FACE",
+            Self::Tessellation { error, .. } => error.code(),
+            Self::Unmeasurable { error, .. } => error.code(),
+            Self::Unverified { .. } => "E_BOOLEAN_UNVERIFIED",
         }
     }
 }
