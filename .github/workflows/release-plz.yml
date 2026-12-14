@@ -12,8 +12,11 @@ jobs:
   # v{version} tag, which starts the cargo-dist release workflow.
   release:
     name: Release
-    # Nothing is published while the repository is private (ADR 0005).
-    if: github.repository_owner == 'yenilikci' && !github.event.repository.private
+    # Nothing is published while the repository is private (ADR 0005) or
+    # until the maintainer sets RELEASE_PLZ_ENABLED to "true" (ADR 0018).
+    if: >-
+      github.repository_owner == 'yenilikci' && !github.event.repository.private
+      && vars.RELEASE_PLZ_ENABLED == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -37,8 +40,11 @@ jobs:
   # Opens or updates the release pull request with version bumps and changelog.
   release-pr:
     name: Release PR
-    # Nothing is published while the repository is private (ADR 0005).
-    if: github.repository_owner == 'yenilikci' && !github.event.repository.private
+    # Nothing is published while the repository is private (ADR 0005) or
+    # until the maintainer sets RELEASE_PLZ_ENABLED to "true" (ADR 0018).
+    if: >-
+      github.repository_owner == 'yenilikci' && !github.event.repository.private
+      && vars.RELEASE_PLZ_ENABLED == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
