@@ -2,6 +2,7 @@
 
 use glam::DVec3;
 
+use super::intersection::{Proxy, check_face_loops};
 use super::outline::{Outline, Sample, outline, periods, signed_area};
 use super::{Body, CoedgeId, Edge, Face, Loop, TopoError, VertexId};
 use crate::geom::{ParametricCurve, ParametricSurface, Sense, Surface};
@@ -19,6 +20,10 @@ use crate::tol;
 /// shape of curved edges closely enough that the traced area has the sign
 /// of the true one.
 const SAMPLES_PER_EDGE: u32 = 16;
+
+/// Each face's loops traced in its parameter plane as polygons, outer loop
+/// first, or `None` for a face with a loop whose trace is undetermined.
+type Traces = Vec<Option<Vec<Vec<[f64; 2]>>>>;
 
 /// Tables the topological checks build and the later checks reuse.
 struct Adjacency {
@@ -68,24 +73,43 @@ impl Body {
     ///     [`props::mass_properties`](crate::props::mass_properties), refined
     ///     until its error bound is within the same resolution.
     ///
+    /// 12. The loops of each face, traced in its parameter plane, neither
+    ///     cross nor touch one another or themselves; every hole lies inside
+    ///     the outer loop and outside the other holes
+    ///     ([`TopoError::CrossingLoops`], [`TopoError::HoleOutsideFace`],
+    ///     [`TopoError::NestedHoles`]).
+    /// 13. Faces meet only along the edges and at the vertices they share,
+    ///     and shells of one solid do not touch; solids may touch at points
+    ///     and along lines, but not over an area or across each other
+    ///     ([`TopoError::SelfIntersection`]). Decided with exact predicates
+    ///     on the body's tessellation; an intersection involving a curved
+    ///     face or edge is confirmed at [`tol::ChordDeviation::FINEST`].
+    /// 14. Each void lies inside its solid's outer shell and outside its
+    ///     other voids, and no solid lies inside the material of another
+    ///     ([`TopoError::VoidOutsideShell`], [`TopoError::NestedVoids`],
+    ///     [`TopoError::SolidInsideSolid`]).
+    ///
     /// Steps 1 to 6 make each shell a closed, oriented 2-manifold; steps 7
     /// to 11 compare the topology with the geometry within
-    /// [`tol::LINEAR_RESOLUTION`]. Within a step, entities are checked in
-    /// id order.
+    /// [`tol::LINEAR_RESOLUTION`]; steps 12 to 14 place loops, faces and
+    /// shells relative to each other (ADR 0013). Within a step, entities are
+    /// checked in id order.
     ///
-    /// Not checked here: self-intersection, which a tessellation can only
-    /// approximate (ADR 0007); that holes lie inside their outer loop, and
-    /// voids inside their outer shell; and the orientation of a loop that
-    /// passes through two or more singular points of its surface, such as
-    /// both poles of a sphere, whose parameter-plane trace does not tell its
-    /// two sides apart. For the same reason step 11 skips a shell with such
-    /// a loop.
+    /// Not checked here: the orientation of a loop that passes through two
+    /// or more singular points of its surface, such as both poles of a
+    /// sphere, whose parameter-plane trace does not tell its two sides
+    /// apart. For the same reason steps 11 and 12 skip such a shell or face,
+    /// and step 13 fails on it with the tessellation's error. Step 13 does
+    /// not find curved faces that cross by less than about
+    /// [`tol::MIN_CHORD_DEVIATION`], or touch along a tangent.
     ///
     /// # Errors
     ///
     /// The first defect found, as listed above, [`TopoError::Geometry`] if
-    /// a projection fails, or [`TopoError::UnmeasurableShell`] if a shell's
-    /// volume cannot be integrated.
+    /// a projection fails, [`TopoError::UnmeasurableShell`] if a shell's
+    /// volume cannot be integrated, [`TopoError::Tessellation`] if the
+    /// tessellation of step 13 fails, or
+    /// [`TopoError::UndecidedContainment`] if step 14 finds no clean ray.
     pub fn check(&self) -> Result<(), TopoError> {
         self.check_containers()?;
         let uses = self.check_references()?;
@@ -101,8 +125,10 @@ impl Body {
         self.check_extent()?;
         self.check_edge_ends()?;
         self.check_edges_on_faces(&adjacency)?;
-        self.check_loop_orientation()?;
-        self.check_shell_orientation()
+        let polygons = self.check_loop_orientation()?;
+        self.check_shell_orientation()?;
+        self.check_loop_layout(&polygons)?;
+        Proxy::checked(self)?.check_containment(self)
     }
 
     fn surface_of(&self, face: &Face) -> Result<&Surface, TopoError> {
@@ -311,16 +337,23 @@ impl Body {
         Ok(())
     }
 
-    /// Checks step 10.
-    fn check_loop_orientation(&self) -> Result<(), TopoError> {
+    /// Checks step 10 and returns each face's loops traced in its parameter
+    /// plane, or `None` for a face with a loop whose trace is undetermined.
+    fn check_loop_orientation(&self) -> Result<Traces, TopoError> {
+        let mut polygons = Vec::with_capacity(self.faces.len());
         for (face_id, face) in self.faces() {
             let surface = self.surface_of(face)?;
+            let mut traced = Some(Vec::with_capacity(face.loops.len()));
             for (index, &loop_id) in face.loops.iter().enumerate() {
                 let samples = self.trace(surface, &self.loops[loop_id.index()])?;
                 let area = match outline(&samples, periods(surface)) {
                     Outline::Polygon(corners) => {
                         let points: Vec<[f64; 2]> = corners.iter().map(|c| c.at).collect();
-                        signed_area(&points)
+                        let area = signed_area(&points);
+                        if let Some(traced) = &mut traced {
+                            traced.push(points);
+                        }
+                        area
                     }
                     Outline::Winds => {
                         return Err(TopoError::LoopWindsAroundSurface {
@@ -328,7 +361,10 @@ impl Body {
                             loop_id,
                         });
                     }
-                    Outline::Undetermined => continue,
+                    Outline::Undetermined => {
+                        traced = None;
+                        continue;
+                    }
                 };
                 let signed_area = match face.sense {
                     Sense::Same => area,
@@ -346,6 +382,18 @@ impl Body {
                         signed_area,
                     });
                 }
+            }
+            polygons.push(traced);
+        }
+        Ok(polygons)
+    }
+
+    /// Checks step 12 on the traces of step 10.
+    fn check_loop_layout(&self, polygons: &Traces) -> Result<(), TopoError> {
+        for ((face_id, face), traced) in self.faces().zip(polygons) {
+            if let Some(traced) = traced {
+                let surface = self.surface_of(face)?;
+                check_face_loops(face_id, &face.loops, traced, periods(surface))?;
             }
         }
         Ok(())

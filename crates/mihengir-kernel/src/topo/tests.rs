@@ -185,7 +185,12 @@ fn box_with_void(void: &[&[&[usize]]]) -> BodyBuilder {
 
 /// A 4 × 4 × 1 plate with a 2 × 2 square hole through it.
 fn plate_with_hole() -> BodyBuilder {
-    let points = [
+    plate_with_hole_at(0.0)
+}
+
+/// [`plate_with_hole`] with its hole moved by `shift` along x.
+fn plate_with_hole_at(shift: f64) -> BodyBuilder {
+    let mut points = [
         p(0.0, 0.0, 0.0),
         p(4.0, 0.0, 0.0),
         p(4.0, 4.0, 0.0),
@@ -203,6 +208,9 @@ fn plate_with_hole() -> BodyBuilder {
         p(3.0, 3.0, 1.0),
         p(1.0, 3.0, 1.0),
     ];
+    for point in &mut points[8..] {
+        *point = *point + Vector3::from_mm(shift, 0.0, 0.0);
+    }
     polyhedron(
         &points,
         &[
@@ -1068,8 +1076,379 @@ fn errors_have_stable_codes() {
             TopoError::UnmeasurableShell { shell: ShellId(0) },
             "E_UNMEASURABLE_SHELL",
         ),
+        (
+            TopoError::CrossingLoops {
+                face: FaceId(0),
+                first: LoopId(0),
+                second: LoopId(1),
+            },
+            "E_CROSSING_LOOPS",
+        ),
+        (
+            TopoError::HoleOutsideFace {
+                face: FaceId(0),
+                loop_id: LoopId(1),
+            },
+            "E_HOLE_OUTSIDE_FACE",
+        ),
+        (
+            TopoError::NestedHoles {
+                face: FaceId(0),
+                hole: LoopId(2),
+                within: LoopId(1),
+            },
+            "E_NESTED_HOLES",
+        ),
+        (
+            TopoError::SelfIntersection {
+                first: FaceId(0),
+                second: FaceId(1),
+            },
+            "E_SELF_INTERSECTION",
+        ),
+        (
+            TopoError::VoidOutsideShell {
+                void: ShellId(1),
+                outer: ShellId(0),
+            },
+            "E_VOID_OUTSIDE_SHELL",
+        ),
+        (
+            TopoError::NestedVoids {
+                void: ShellId(2),
+                within: ShellId(1),
+            },
+            "E_NESTED_VOIDS",
+        ),
+        (
+            TopoError::SolidInsideSolid {
+                solid: SolidId(1),
+                other: SolidId(0),
+            },
+            "E_SOLID_INSIDE_SOLID",
+        ),
+        (
+            TopoError::UndecidedContainment {
+                shell: ShellId(1),
+                other: ShellId(0),
+            },
+            "E_UNDECIDED_CONTAINMENT",
+        ),
     ];
     for (error, code) in cases {
         assert_eq!(error.code(), code);
     }
+}
+
+// Self-intersection and containment (ADR 0013).
+
+/// `points` moved by `shift`.
+fn shifted(points: &[Point3], shift: [f64; 3]) -> Vec<Point3> {
+    let by = Vector3::from_mm(shift[0], shift[1], shift[2]);
+    points.iter().map(|&q| q + by).collect()
+}
+
+/// The 2 × 3 × 4 box and a second solid, the same box moved by `shift`.
+fn two_boxes(shift: [f64; 3]) -> BodyBuilder {
+    let mut b = cuboid();
+    let solid = b.add_solid().unwrap();
+    let shell = b.add_shell(solid).unwrap();
+    add_polyhedron(&mut b, shell, &shifted(&box_points(), shift), &BOX);
+    b
+}
+
+/// The 1 × 1 × 2 box at (0.5, 1, 1) of [`box_with_void`], moved by `shift`
+/// and scaled by `scale` about its first corner.
+fn small_box(shift: [f64; 3], scale: f64) -> Vec<Point3> {
+    let corner = p(0.5, 1.0, 1.0);
+    let unit = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 2.0],
+        [1.0, 0.0, 2.0],
+        [1.0, 1.0, 2.0],
+        [0.0, 1.0, 2.0],
+    ];
+    let points: Vec<Point3> = unit
+        .iter()
+        .map(|u| corner + Vector3::from_mm(u[0] * scale, u[1] * scale, u[2] * scale))
+        .collect();
+    shifted(&points, shift)
+}
+
+/// The 2 × 3 × 4 box with voids of the given corners, each with the faces
+/// of [`INSIDE_OUT_BOX`].
+fn box_with_voids(voids: &[Vec<Point3>]) -> BodyBuilder {
+    let mut b = cuboid();
+    for points in voids {
+        let shell = b.add_shell(SolidId(0)).unwrap();
+        add_polyhedron(&mut b, shell, points, &INSIDE_OUT_BOX);
+    }
+    b
+}
+
+/// Adds to `shell` a cylinder of `radius` from z = `bottom` to z = `top` on
+/// the vertical axis through (`x`, 0), with a seam, facing out of the region
+/// it bounds or, with `void`, into it.
+fn add_cylinder(
+    b: &mut BodyBuilder,
+    shell: ShellId,
+    x: f64,
+    radius: f64,
+    [bottom, top]: [f64; 2],
+    void: bool,
+) {
+    let axis = |z| frame(p(x, 0.0, z), UnitVector3::Z, UnitVector3::X);
+    let v = b.add_vertex(p(x + radius, 0.0, bottom)).unwrap();
+    let w = b.add_vertex(p(x + radius, 0.0, top)).unwrap();
+    let circle = |f| Curve::Circle(Circle::new(f, mm(radius)).unwrap());
+    let low = b
+        .add_edge(circle(axis(bottom)), range(0.0, TAU), v, v)
+        .unwrap();
+    let high = b
+        .add_edge(circle(axis(top)), range(0.0, TAU), w, w)
+        .unwrap();
+    let line = Line::new(p(x + radius, 0.0, bottom), UnitVector3::Z);
+    let seam = b
+        .add_edge(Curve::Line(line), range(0.0, top - bottom), v, w)
+        .unwrap();
+    let sense = if void { Sense::Opposite } else { Sense::Same };
+    let mut face = |surface, loop_: &[(EdgeId, Sense)]| {
+        let face = b.add_face(shell, surface, sense, origin("part")).unwrap();
+        let mut coedges = loop_.to_vec();
+        if void {
+            coedges.reverse();
+            for (_, s) in &mut coedges {
+                *s = s.then(Sense::Opposite);
+            }
+        }
+        b.add_loop(face, &coedges).unwrap();
+    };
+    face(
+        Surface::Cylinder(Cylinder::new(axis(bottom), mm(radius)).unwrap()),
+        &[
+            (low, Sense::Same),
+            (seam, Sense::Same),
+            (high, Sense::Opposite),
+            (seam, Sense::Opposite),
+        ],
+    );
+    let down = frame(p(x, 0.0, bottom), -UnitVector3::Z, UnitVector3::X);
+    face(Surface::Plane(Plane::new(down)), &[(low, Sense::Opposite)]);
+    face(
+        Surface::Plane(Plane::new(axis(top))),
+        &[(high, Sense::Same)],
+    );
+}
+
+/// A body with the 2 × 3 × 4 box and a second solid, a cylinder of radius
+/// 1 and height 2 standing on z = 1 with its axis at (`x`, 0).
+fn box_and_cylinder(x: f64) -> BodyBuilder {
+    let mut b = cuboid();
+    let solid = b.add_solid().unwrap();
+    let shell = b.add_shell(solid).unwrap();
+    add_cylinder(&mut b, shell, x, 1.0, [1.0, 3.0], false);
+    b
+}
+
+#[test]
+fn disjoint_and_nested_solids_are_valid() {
+    two_boxes([3.0, 0.0, 0.0]).build().unwrap();
+    two_boxes([0.0, 0.0, 4.5]).build().unwrap();
+    box_and_cylinder(-1.5).build().unwrap();
+    // A solid inside the void of another.
+    let mut b = box_with_voids(&[small_box([0.0; 3], 1.0)]);
+    let solid = b.add_solid().unwrap();
+    let shell = b.add_shell(solid).unwrap();
+    let inner = shifted(&small_box([0.0; 3], 0.5), [0.25, 0.25, 0.5]);
+    add_polyhedron(&mut b, shell, &inner, &BOX);
+    b.build().unwrap();
+}
+
+#[test]
+fn crossing_faces_are_rejected() {
+    let error = two_boxes([1.0, 1.0, 1.0]).build().unwrap_err();
+    assert!(
+        matches!(error, TopoError::SelfIntersection { .. }),
+        "{error:?}"
+    );
+    // A void poking out through the top of its shell.
+    let error = box_with_voids(&[small_box([0.0, 0.0, 2.0], 1.0)])
+        .build()
+        .unwrap_err();
+    let TopoError::SelfIntersection { first, second } = error else {
+        panic!("{error:?}");
+    };
+    assert!(first < second);
+    assert_eq!(first, FaceId(1), "the top of the box");
+}
+
+#[test]
+fn touching_shells_are_rejected() {
+    // Two solids face to face.
+    let error = two_boxes([2.0, 0.0, 0.0]).build().unwrap_err();
+    assert!(
+        matches!(error, TopoError::SelfIntersection { .. }),
+        "{error:?}"
+    );
+    // A void touching its shell from inside, over an area and at a corner.
+    for shift in [[-0.5, 0.0, 0.0], [-0.5, -1.0, -1.0]] {
+        let error = box_with_voids(&[small_box(shift, 1.0)])
+            .build()
+            .unwrap_err();
+        assert!(
+            matches!(error, TopoError::SelfIntersection { .. }),
+            "{shift:?}: {error:?}"
+        );
+    }
+    // Two voids touching at a corner.
+    let error = box_with_voids(&[small_box([0.0; 3], 0.5), small_box([0.5, 0.5, 1.0], 0.5)])
+        .build()
+        .unwrap_err();
+    assert!(
+        matches!(error, TopoError::SelfIntersection { .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn solids_may_touch_along_an_edge_or_at_a_vertex() {
+    // What the planar boolean keeps of a union of such operands (ADR 0011).
+    for shift in [[2.0, 3.0, 0.0], [2.0, 3.0, 4.0], [2.0, 1.0, 4.0]] {
+        two_boxes(shift).build().unwrap();
+    }
+}
+
+#[test]
+fn crossing_curved_faces_are_rejected() {
+    let error = box_and_cylinder(0.5).build().unwrap_err();
+    assert!(
+        matches!(error, TopoError::SelfIntersection { .. }),
+        "{error:?}"
+    );
+    // The cylinder sticks out of the box through its side x = 0.
+    let error = box_and_cylinder(-0.5).build().unwrap_err();
+    assert!(
+        matches!(error, TopoError::SelfIntersection { .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_shaft_in_a_close_bore_is_valid() {
+    // The bore's facets at the boolean proxy's deviation would cut into the
+    // shaft: the check confirms at the finest deviation before reporting.
+    let mut b = BodyBuilder::new();
+    let solid = b.add_solid().unwrap();
+    let outer = b.add_shell(solid).unwrap();
+    let block: Vec<Point3> = shifted(&box_points(), [-1.0, -1.5, 0.0])
+        .iter()
+        .map(|q| Point3::from_mm_dvec3(q.to_mm_dvec3() * 2.0))
+        .collect();
+    add_polyhedron(&mut b, outer, &block, &BOX);
+    let bore = b.add_shell(solid).unwrap();
+    add_cylinder(&mut b, bore, 0.0, 1.5, [1.0, 7.0], true);
+    let shaft_solid = b.add_solid().unwrap();
+    let shaft = b.add_shell(shaft_solid).unwrap();
+    add_cylinder(&mut b, shaft, 0.0, 1.495, [2.0, 6.0], false);
+    b.build().unwrap();
+    // A shaft wider than the bore crosses it.
+    let mut b = BodyBuilder::new();
+    let solid = b.add_solid().unwrap();
+    let outer = b.add_shell(solid).unwrap();
+    add_polyhedron(&mut b, outer, &block, &BOX);
+    let bore = b.add_shell(solid).unwrap();
+    add_cylinder(&mut b, bore, 0.0, 1.5, [1.0, 7.0], true);
+    let shaft_solid = b.add_solid().unwrap();
+    let shaft = b.add_shell(shaft_solid).unwrap();
+    add_cylinder(&mut b, shaft, 0.0, 1.505, [2.0, 6.0], false);
+    let error = b.build().unwrap_err();
+    assert!(
+        matches!(error, TopoError::SelfIntersection { .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_void_outside_its_shell_is_rejected() {
+    let error = box_with_voids(&[small_box([10.0, 0.0, 0.0], 1.0)])
+        .build()
+        .unwrap_err();
+    assert_eq!(
+        error,
+        TopoError::VoidOutsideShell {
+            void: ShellId(1),
+            outer: ShellId(0),
+        }
+    );
+}
+
+#[test]
+fn nested_voids_are_rejected() {
+    let inner = shifted(&small_box([0.0; 3], 0.5), [0.25, 0.25, 0.5]);
+    let error = box_with_voids(&[small_box([0.0; 3], 1.0), inner])
+        .build()
+        .unwrap_err();
+    assert_eq!(
+        error,
+        TopoError::NestedVoids {
+            void: ShellId(2),
+            within: ShellId(1),
+        }
+    );
+}
+
+#[test]
+fn a_solid_inside_another_is_rejected() {
+    // A box clear of the outer solid, and a tetrahedron touching it at a
+    // corner from inside.
+    let tetrahedron = [
+        p(0.0, 0.0, 0.0),
+        p(1.0, 0.2, 0.2),
+        p(0.2, 1.0, 0.2),
+        p(0.2, 0.2, 1.0),
+    ];
+    let small = small_box([0.0; 3], 1.0);
+    for (points, faces) in [(&small[..], &BOX[..]), (&tetrahedron[..], &TETRAHEDRON[..])] {
+        let mut b = cuboid();
+        let solid = b.add_solid().unwrap();
+        let shell = b.add_shell(solid).unwrap();
+        add_polyhedron(&mut b, shell, points, faces);
+        assert_eq!(
+            b.build().unwrap_err(),
+            TopoError::SolidInsideSolid {
+                solid: SolidId(1),
+                other: SolidId(0),
+            },
+            "{points:?}"
+        );
+    }
+}
+
+#[test]
+fn a_hole_outside_its_face_is_rejected() {
+    let error = plate_with_hole_at(10.0).build().unwrap_err();
+    assert_eq!(
+        error,
+        TopoError::HoleOutsideFace {
+            face: FaceId(0),
+            loop_id: LoopId(1),
+        }
+    );
+}
+
+#[test]
+fn crossing_loops_are_rejected() {
+    // The hole straddles the side x = 4 of the plate.
+    let error = plate_with_hole_at(2.0).build().unwrap_err();
+    assert_eq!(
+        error,
+        TopoError::CrossingLoops {
+            face: FaceId(0),
+            first: LoopId(0),
+            second: LoopId(1),
+        }
+    );
 }

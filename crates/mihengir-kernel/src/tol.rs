@@ -339,6 +339,15 @@ impl ChordDeviation {
     /// below the proxy deviation.
     pub const EXPORT: Self = Self(Length::from_mm(0.005));
 
+    /// The finest deviation allowed: [`MIN_CHORD_DEVIATION`].
+    ///
+    /// Bounds: equal to the floor [`ChordDeviation::new`] accepts.
+    /// Why: the self-intersection check (ADR 0013) confirms an intersection
+    /// of facets on curved faces at this deviation before reporting it, so
+    /// that only faces closer than it are taken for intersecting.
+    /// Used: `topo::intersection`.
+    pub const FINEST: Self = Self(MIN_CHORD_DEVIATION);
+
     /// A chord deviation of `deviation`.
     ///
     /// # Errors

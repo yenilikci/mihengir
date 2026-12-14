@@ -3,7 +3,9 @@
 
 use core::f64::consts::TAU;
 
-use mihengir_bench_robustness::plate::{HOLE_RADIUS, THICKNESS, plate, tessellated_plate};
+use mihengir_bench_robustness::plate::{
+    HOLE_RADIUS, THICKNESS, holed_plate, plate, tessellated_plate,
+};
 use mihengir_kernel::boolean::{BooleanOp, mesh_boolean};
 use mihengir_kernel::math::Area;
 use mihengir_kernel::tol::{self, ChordDeviation};
@@ -49,4 +51,12 @@ fn tessellated_plate_with_400_holes_is_close() {
     tags.sort_unstable();
     tags.dedup();
     assert_eq!(tags.len(), 6 + 400);
+}
+
+#[test]
+fn the_exact_plate_with_400_holes_is_valid() {
+    // `holed_plate` builds the body, which runs `Body::check`.
+    let body = holed_plate(20).unwrap();
+    assert_eq!(body.faces().count(), 6 + 400);
+    assert_eq!(body.check(), Ok(()));
 }

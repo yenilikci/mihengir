@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f8dc2fa8b8c41e09fce6e71df78772fcb6dccf6a2dbbe83a079787e1711f699b # shrinks to (pa, sa, pb, sb) = (DVec3(5.75, 2.75, 0.0), DVec3(3.75, 5.25, 3.25), DVec3(1.0, 0.0, 3.25), DVec3(4.75, 8.5, 9.0))
