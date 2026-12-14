@@ -25,8 +25,10 @@
 //! degree at most three in the angle *u*, and seven Gauss points per π/4
 //! integrate them to about 1e-14 of their size. The singular points of every
 //! surface lie on lines of constant *v*, where d*v* = 0, so a loop that
-//! jumps along such a line adds nothing to ∮ *G* d*v*; a cone's inner
-//! integral starts at its apex, where *H* vanishes, for the same reason.
+//! jumps along such a line adds nothing to ∮ *G* d*v*. On a face whose loop
+//! runs through a cone's apex, the inner integrals start at the apex, where
+//! *H* vanishes, for the same reason. Every other face starts them on its
+//! first loop, as close to the face as the integrals can start.
 //!
 //! The loop integral runs along the edges, each point projected onto the
 //! face's surface, by adaptive Gauss–Kronrod quadrature: the difference
@@ -197,8 +199,19 @@ pub(super) fn integrate(
         if face.loops().is_empty() {
             whole_face(&plan, plans.len(), &mut pieces);
         } else {
+            let mut loops = Vec::with_capacity(face.loops().len());
             for &loop_id in face.loops() {
-                trace(body, &plan, plans.len(), loop_id, &mut pieces)?;
+                loops.push((loop_id, tracks(body, &plan, loop_id)?));
+            }
+            // A loop through a cone's apex closes along it, which adds
+            // nothing only if the inner integrals start there. Every other
+            // face starts them on its first loop: from a distant apex, as on
+            // a nearly cylindrical cone, they grow so large that their sums
+            // around the loops cancel to below rounding and never converge.
+            let through_apex = loops.iter().any(|(_, (_, singular))| *singular);
+            let mut from = plan.start.filter(|_| through_apex);
+            for (loop_id, (tracks, _)) in loops {
+                trace(&plan, plans.len(), loop_id, tracks, &mut from, &mut pieces)?;
             }
         }
         plans.push(plan);
@@ -306,8 +319,8 @@ struct Plan<'a> {
     id: FaceId,
     surface: &'a Surface,
     inner: Inner,
-    /// Where every inner integral of the face starts, if the surface fixes
-    /// it: the apex of a cone.
+    /// The apex of a cone, where the inner integrals of a face with a loop
+    /// through it start.
     start: Option<f64>,
     /// The factors of the signed densities and of the area density.
     signs: [f64; 2],
@@ -449,18 +462,19 @@ fn along(from: f64, to: f64, k: u32) -> f64 {
     from + (to - from) * f64::from(k) / f64::from(PIECES_PER_EDGE)
 }
 
-/// Adds the pieces of the loop integral around `loop_id`.
+/// A coedge as its edge's curve and the parameters it runs from and to.
+type Run<'a> = (&'a Curve, f64, f64);
+
+/// The coedges of the loop `loop_id`, in order, and whether the loop runs
+/// through a singular point.
 ///
-/// Periodic parameters are unwrapped by continuity along the loop. A loop
-/// through one singular point starts there, where *u* is arbitrary, so that
-/// it ends there too and closes along the singular line.
-fn trace<'a>(
+/// A loop through one singular point starts there, where *u* is arbitrary,
+/// so that it ends there too and closes along the singular line.
+fn tracks<'a>(
     body: &'a Body,
     plan: &Plan<'a>,
-    plan_index: usize,
     loop_id: LoopId,
-    pieces: &mut Vec<Piece<'a>>,
-) -> Result<(), PropsError> {
+) -> Result<(Vec<Run<'a>>, bool), PropsError> {
     let surface = plan.surface;
     let missing = TopoError::UnknownFace { face: plan.id };
     let lp = body.boundary(loop_id).ok_or(missing.clone())?;
@@ -485,18 +499,35 @@ fn trace<'a>(
         }
     }
     match starts[..] {
-        [] => {}
-        [index] => tracks.rotate_left(index),
-        _ => {
-            return Err(PropsError::UnsupportedLoop {
-                face: plan.id,
-                loop_id,
-            });
+        [] => Ok((tracks, false)),
+        [index] => {
+            tracks.rotate_left(index);
+            Ok((tracks, true))
         }
+        _ => Err(PropsError::UnsupportedLoop {
+            face: plan.id,
+            loop_id,
+        }),
     }
+}
+
+/// Adds the pieces of the loop integral around `loop_id`, whose coedges
+/// are `tracks`, with inner integrals from `from_inner`, set to the
+/// loop's start if unset.
+///
+/// Periodic parameters are unwrapped by continuity along the loop.
+fn trace<'a>(
+    plan: &Plan<'a>,
+    plan_index: usize,
+    loop_id: LoopId,
+    tracks: Vec<Run<'a>>,
+    from_inner: &mut Option<f64>,
+    pieces: &mut Vec<Piece<'a>>,
+) -> Result<(), PropsError> {
+    let surface = plan.surface;
+    let singular = |at: [f64; 2]| Sample::on(surface, at[0], at[1]).singular;
     let periods = periods(surface);
     let mut previous: Option<[f64; 2]> = None;
-    let mut from_inner = plan.start;
     for (curve, from, to) in tracks {
         for k in 0..PIECES_PER_EDGE {
             let (a, b) = (along(from, to, k), along(from, to, k + 1));
