@@ -58,9 +58,9 @@
 //! exact signed volume, integrated as for
 //! [`props::mass_properties`](crate::props::mass_properties), must be
 //! positive for an outer shell and negative for a void. Loops, faces and
-//! shells must not cross or touch, holes and voids must lie inside what
-//! bounds them, decided with exact predicates on loop traces and on the
-//! body's tessellation (ADR 0013).
+//! shells must not cross, though they may touch, and holes and voids must
+//! lie inside what bounds them, decided on loop traces and on the body's
+//! tessellation (ADR 0013, ADR 0017).
 //!
 //! # Determinism
 //!
@@ -320,9 +320,8 @@ pub enum TopoError {
         /// The shell.
         shell: ShellId,
     },
-    /// Two loops of a face, traced in its parameter plane, that cross or
-    /// touch, or one loop that crosses or touches itself (`first` equal to
-    /// `second`).
+    /// Two loops of a face, traced in its parameter plane, that cross, or
+    /// one loop that crosses itself (`first` equal to `second`).
     #[error("loops {first:?} and {second:?} of face {face:?} cross")]
     CrossingLoops {
         /// The face.
@@ -350,8 +349,8 @@ pub enum TopoError {
         /// The hole around it.
         within: LoopId,
     },
-    /// Two faces that cross or touch away from the edges and vertices they
-    /// share, including faces of two shells that touch.
+    /// Two faces that cross each other deeper than
+    /// [`tol::CONTACT_DEPTH`](crate::tol::CONTACT_DEPTH).
     #[error("faces {first:?} and {second:?} intersect")]
     SelfIntersection {
         /// The face with the lower id.
