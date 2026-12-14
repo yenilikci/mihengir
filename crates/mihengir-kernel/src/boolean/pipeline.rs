@@ -123,6 +123,9 @@ pub struct Attempt {
     pub collapsed_faces: usize,
     /// Shells that enclosed no volume and were dropped.
     pub dropped_shells: usize,
+    /// Vertices copied so that solids touching along an edge or at a vertex
+    /// became separate shells (ADR 0015).
+    pub separated_vertices: usize,
     /// Points the membership test classified.
     pub samples: usize,
     /// Membership sites without an unambiguous point.
@@ -397,22 +400,27 @@ fn accept(
     attempt.collapsed_edges = rebuilt.collapsed_edges;
     attempt.collapsed_faces = rebuilt.collapsed_faces;
     attempt.dropped_shells = rebuilt.dropped_shells;
-    let body = rebuilt.body;
+    attempt.separated_vertices = rebuilt.separated_vertices;
+    let body = rebuilt.body.clone();
     let volume = if body.solids().next().is_none() {
         Bounded {
             value: Volume::ZERO,
             error: Volume::ZERO,
         }
     } else {
-        props::mass_properties(&body)
-            .map_err(|e| Rejection::Unmeasurable { code: e.code() })?
-            .volume
+        props::volume(&body).map_err(|e| Rejection::Unmeasurable { code: e.code() })?
     };
     check_volume(op, va, vb, volume, area).map_err(Rejection::Contract)?;
     let result = PlanarSolid::new(&body, Operand::First).map_err(|_| Rejection::Unmeasurable {
         code: "E_BOOLEAN_NON_PLANAR_FACE",
     })?;
-    let membership = verify(op, &prepared.solids[0], &prepared.solids[1], &result)?;
+    let membership = verify(
+        op,
+        &prepared.solids[0],
+        &prepared.solids[1],
+        &result,
+        &rebuilt.dropped,
+    )?;
     attempt.samples = membership.samples;
     attempt.undecided_sites = membership.undecided;
     Ok(body)

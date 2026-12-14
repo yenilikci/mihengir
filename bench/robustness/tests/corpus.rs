@@ -76,7 +76,7 @@ const PIPELINE_CI_CASES: u64 = 40;
 
 /// The hash of every output of the pipeline's CI subset, identical on every
 /// platform.
-const PIPELINE_CI_HASH: u64 = 0x7B2A_246E_1F72_AFF4;
+const PIPELINE_CI_HASH: u64 = 0xABB2_FD86_A230_02D1;
 
 #[test]
 fn pipeline_ci_subset_is_exact_with_the_pinned_output() {
@@ -118,13 +118,13 @@ fn pipeline_full_corpus(seed: u64) {
 }
 
 #[test]
-#[ignore = "30,000 operations, about 7 min in release; see the module documentation"]
+#[ignore = "30,000 operations, about 17 min in release; see the module documentation"]
 fn pipeline_full_corpus_is_never_wrong_and_fails_only_the_known_operations() {
     pipeline_full_corpus(SEED);
 }
 
 #[test]
-#[ignore = "60,000 operations, about 14 min in release; see the module documentation"]
+#[ignore = "60,000 operations, about 34 min in release; see the module documentation"]
 fn pipeline_more_seeds_are_never_wrong_and_fail_only_the_known_operations() {
     for (seed, _) in MORE_SEEDS {
         pipeline_full_corpus(seed);

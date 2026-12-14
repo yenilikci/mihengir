@@ -94,6 +94,12 @@ pub(super) struct Rebuilt {
     pub collapsed_faces: usize,
     /// Shells that enclosed no volume and were dropped.
     pub dropped_shells: usize,
+    /// Those shells, as polygons: where the result may differ from the
+    /// operation by less than the volume resolution (ADR 0015).
+    pub dropped: Vec<PlanarSolid>,
+    /// Vertices copied so that solids touching along an edge or at a vertex
+    /// become separate shells (ADR 0015).
+    pub separated_vertices: usize,
 }
 
 /// A union–find over `0..n` whose representatives are the smallest members.
@@ -154,6 +160,8 @@ pub(super) fn rebuild(
             collapsed_edges: 0,
             collapsed_faces: 0,
             dropped_shells: 0,
+            dropped: Vec::new(),
+            separated_vertices: 0,
         });
     }
     let triangles = mesh.triangles();
@@ -336,15 +344,18 @@ pub(super) fn rebuild(
     }
     clean_up(&mut faces, &mut counts, &points, prepared);
     on_source_planes(&faces, &points, prepared)?;
-    let pieces = split_faces(&faces, &points, prepared)?;
-    let (shells, dropped_shells) = assemble(&pieces, &points, prepared)?;
+    let mut pieces = split_faces(&faces, &points, prepared)?;
+    let separated_vertices = separate(&mut pieces, &mut points, prepared);
+    let (shells, dropped) = assemble(&pieces, &points, prepared)?;
     let body = build(&shells, &points, prepared)?;
     Ok(Rebuilt {
         body,
         merged_vertices,
         collapsed_edges: counts.collapsed_edges,
         collapsed_faces: counts.collapsed_faces,
-        dropped_shells,
+        dropped_shells: dropped.len(),
+        dropped,
+        separated_vertices,
     })
 }
 
@@ -371,7 +382,13 @@ fn reanchor(prepared: &Prepared, planes: &[usize], proxy: DVec3) -> Result<DVec3
     }
     let [a, b, c] = best.1.map(|p| &prepared.planes[p]);
     let rows = DMat3::from_cols(a.normal, b.normal, c.normal).transpose();
-    let point = rows.inverse() * DVec3::new(a.offset, b.offset, c.offset);
+    // Solved for the step from the proxy vertex, then refined once: the
+    // offsets are large far from the origin, and nearly parallel planes
+    // amplify their rounding into the solution (ADR 0015).
+    let inverse = rows.inverse();
+    let residual = |x: DVec3| DVec3::new(a.offset, b.offset, c.offset) - rows * x;
+    let start = proxy + inverse * residual(proxy);
+    let point = start + inverse * residual(start);
     // The proxy lies within its chord deviation of the exact faces, moved
     // by at most the pre-pass offset: a vertex farther away is not the one
     // the proxy found, as where nearly parallel planes meet.
@@ -487,6 +504,9 @@ fn clean_up(faces: &mut [Region], counts: &mut Counts, points: &[DVec3], prepare
         if drop_straight_vertices(faces, prepared) {
             continue;
         }
+        if split_pinches(faces) {
+            continue;
+        }
         return;
     }
 }
@@ -541,6 +561,29 @@ fn split_at_vertices(faces: &mut [Region], points: &[DVec3]) {
             *cycle = split;
         }
     }
+}
+
+/// Splits the first loop that passes through a vertex twice into the two
+/// loops on either side of it, as where corners closer than the resolution
+/// merged and a face pinched (ADR 0015). Returns whether it split one.
+fn split_pinches(faces: &mut [Region]) -> bool {
+    for face in faces.iter_mut() {
+        for l in 0..face.loops.len() {
+            let cycle = &face.loops[l];
+            let n = cycle.len();
+            let Some((i, j)) =
+                (0..n).find_map(|i| (i + 1..n).find(|&j| cycle[j] == cycle[i]).map(|j| (i, j)))
+            else {
+                continue;
+            };
+            let inner: Vec<usize> = cycle[i..j].to_vec();
+            let outer: Vec<usize> = cycle[j..].iter().chain(&cycle[..i]).copied().collect();
+            face.loops[l] = outer;
+            face.loops.push(inner);
+            return true;
+        }
+    }
+    false
 }
 
 /// An edge of a loop: face, loop and position of its start in the loop.
@@ -714,9 +757,10 @@ fn split_faces(
             let perimeter: f64 = (0..flat.len())
                 .map(|i| flat[i].distance(flat[(i + 1) % flat.len()]))
                 .sum();
-            // Narrower than an eighth of the resolution on average: a loop
-            // that should have collapsed, whose orientation means nothing.
-            if 8.0 * area.abs() <= tol::LINEAR_RESOLUTION.mm() * perimeter {
+            // Narrower on average than the accuracy of re-anchored points: a
+            // loop that should have collapsed, whose orientation means
+            // nothing. A sliver above it is real geometry (ADR 0015).
+            if area.abs() <= tol::CLOSED_FORM_ACCURACY.mm() * perimeter {
                 return Err(Defect::DegenerateLoop { area });
             }
             if area > 0.0 {
@@ -778,7 +822,7 @@ fn assemble(
     pieces: &[Piece],
     points: &[DVec3],
     prepared: &Prepared,
-) -> Result<(Vec<ShellOut>, usize), Defect> {
+) -> Result<(Vec<ShellOut>, Vec<PlanarSolid>), Defect> {
     let mut by_component: BTreeMap<usize, Vec<Piece>> = BTreeMap::new();
     for piece in pieces {
         by_component
@@ -786,13 +830,13 @@ fn assemble(
             .or_default()
             .push(piece.clone());
     }
-    let mut dropped = 0;
+    let mut dropped = Vec::new();
     let mut outer: Vec<(f64, Vec<Piece>)> = Vec::new();
     let mut voids: Vec<(f64, Vec<Piece>)> = Vec::new();
     for (_, shell) in by_component {
         let (volume, area) = shell_measure(&shell, points, prepared);
         if volume.abs() <= tol::volume_resolution(Area::from_mm2(area)).mm3() {
-            dropped += 1;
+            dropped.push(planar_solid(&shell, points, prepared));
         } else if volume > 0.0 {
             outer.push((volume, shell));
         } else {
@@ -836,6 +880,157 @@ fn assemble(
         });
     }
     Ok((shells, dropped))
+}
+
+/// Separates shells that touch along an edge or at a vertex (ADR 0015).
+///
+/// Around an edge that more than two loops run, the faces are sorted by
+/// angle about the edge and each is paired with the neighbour it bounds
+/// material with; around each vertex, the corners linked through those
+/// pairs form fans, and every fan after the first gets its own copy of the
+/// vertex. Pieces are then grouped into components through the pairs.
+/// Returns how many vertices it copied; changes nothing if the loops do
+/// not pair up, which validation then reports.
+fn separate(pieces: &mut [Piece], points: &mut Vec<DVec3>, prepared: &Prepared) -> usize {
+    // Directed edge occurrences: piece, loop, index of the start.
+    let mut occurrences: Vec<(usize, usize, usize)> = Vec::new();
+    let mut index: BTreeMap<(usize, usize, usize), usize> = BTreeMap::new();
+    for (p, piece) in pieces.iter().enumerate() {
+        for (l, cycle) in piece.loops.iter().enumerate() {
+            for i in 0..cycle.len() {
+                index.insert((p, l, i), occurrences.len());
+                occurrences.push((p, l, i));
+            }
+        }
+    }
+    let ends: Vec<(usize, usize)> = occurrences
+        .iter()
+        .map(|&(p, l, i)| {
+            let cycle = &pieces[p].loops[l];
+            (cycle[i], cycle[(i + 1) % cycle.len()])
+        })
+        .collect();
+    let Some(mate) = pair_edges(pieces, points, prepared, &occurrences, &ends) else {
+        return 0;
+    };
+    // The corner after occurrence o joins the corner after the mate of the
+    // occurrence that follows o in its loop.
+    let mut fans = Sets::new(occurrences.len());
+    for (o, &(p, l, i)) in occurrences.iter().enumerate() {
+        let next = index[&(p, l, (i + 1) % pieces[p].loops[l].len())];
+        fans.union(o, mate[next]);
+    }
+    let mut copy: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut first_fan: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut separated = 0;
+    let mut renamed = Vec::with_capacity(occurrences.len());
+    for (o, &(_, vertex)) in ends.iter().enumerate() {
+        let fan = fans.find(o);
+        let first = *first_fan.entry(vertex).or_insert(fan);
+        renamed.push(if fan == first {
+            vertex
+        } else {
+            *copy.entry(fan).or_insert_with(|| {
+                points.push(points[vertex]);
+                separated += 1;
+                points.len() - 1
+            })
+        });
+    }
+    let mut components = Sets::new(pieces.len());
+    for (o, &(p, l, i)) in occurrences.iter().enumerate() {
+        components.union(p, occurrences[mate[o]].0);
+        let n = pieces[p].loops[l].len();
+        pieces[p].loops[l][(i + 1) % n] = renamed[o];
+    }
+    for (p, piece) in pieces.iter_mut().enumerate() {
+        piece.component = components.find(p);
+    }
+    separated
+}
+
+/// The occurrence each directed edge occurrence of the loops pairs with:
+/// the only other one of its edge, or, around an edge that more loops run,
+/// the neighbour by angle it bounds material with. `None` if they do not
+/// pair up.
+fn pair_edges(
+    pieces: &[Piece],
+    points: &[DVec3],
+    prepared: &Prepared,
+    occurrences: &[(usize, usize, usize)],
+    ends: &[(usize, usize)],
+) -> Option<Vec<usize>> {
+    let mut by_edge: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+    for (o, &(u, v)) in ends.iter().enumerate() {
+        by_edge.entry((u.min(v), u.max(v))).or_default().push(o);
+    }
+    let mut mate = vec![usize::MAX; occurrences.len()];
+    for (&(low, high), list) in &by_edge {
+        if list.len() == 2 {
+            mate[list[0]] = list[1];
+            mate[list[1]] = list[0];
+            continue;
+        }
+        let d = (points[high] - points[low]).normalize_or_zero();
+        let b1 = d.any_orthonormal_vector();
+        let b2 = d.cross(b1);
+        let mut around: Vec<(f64, usize, bool)> = list
+            .iter()
+            .map(|&o| {
+                let piece = &pieces[occurrences[o].0];
+                let canonical = &prepared.planes[piece.plane];
+                let n = if piece.positive {
+                    canonical.normal
+                } else {
+                    -canonical.normal
+                };
+                let e = if ends[o].0 == low { d } else { -d };
+                let w = n.cross(e);
+                // Material lies in the wedge from this face to the next one
+                // counter-clockwise about d when the face's normal points
+                // away from that wedge.
+                let material = n.dot(d.cross(w)) < 0.0;
+                (libm::atan2(w.dot(b2), w.dot(b1)), o, material)
+            })
+            .collect();
+        around.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        let k = around.len();
+        // Faces nearly coplanar about the edge may sort in the wrong order
+        // by rounding: around a valid edge, material and empty wedges
+        // alternate. Restore that by swapping the closest neighbours that
+        // break it, so that material lies between them.
+        let alternates = |a: &[(f64, usize, bool)]| (0..k).all(|i| a[i].2 != a[(i + 1) % k].2);
+        let mut swaps = 0;
+        while !alternates(&around) {
+            let closest = (0..k - 1)
+                .filter(|&i| !around[i].2 && around[i + 1].2)
+                .min_by(|&i, &j| {
+                    (around[i + 1].0 - around[i].0).total_cmp(&(around[j + 1].0 - around[j].0))
+                });
+            match closest {
+                Some(i) if swaps < k * k => {
+                    around.swap(i, i + 1);
+                    swaps += 1;
+                }
+                _ => return None,
+            }
+        }
+        for i in 0..k {
+            let (_, o, material) = around[i];
+            let (_, next, _) = around[(i + 1) % k];
+            if material {
+                if mate[o] != usize::MAX
+                    || mate[next] != usize::MAX
+                    || ends[o] != (ends[next].1, ends[next].0)
+                {
+                    return None;
+                }
+                mate[o] = next;
+                mate[next] = o;
+            }
+        }
+    }
+    (!mate.contains(&usize::MAX)).then_some(mate)
 }
 
 /// The signed volume and the area of a shell of pieces.
