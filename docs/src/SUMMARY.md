@@ -29,3 +29,4 @@
   - [0005 Publish only from a public repository](adr/0005-publish-only-from-a-public-repository.md)
   - [0006 B-rep topology representation](adr/0006-b-rep-topology-representation.md)
   - [0007 Tessellation method and proxy triangle size](adr/0007-tessellation-method-and-proxy-size.md)
+  - [0008 Mass properties and shell orientation](adr/0008-mass-properties-and-shell-orientation.md)

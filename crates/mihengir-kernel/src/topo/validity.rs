@@ -5,7 +5,8 @@ use glam::DVec3;
 use super::outline::{Outline, Sample, outline, periods, signed_area};
 use super::{Body, CoedgeId, Edge, Face, Loop, TopoError, VertexId};
 use crate::geom::{ParametricCurve, ParametricSurface, Sense, Surface};
-use crate::math::Length;
+use crate::math::{Length, Volume};
+use crate::props::{self, PropsError};
 use crate::tol;
 
 /// How many points the check samples along each edge: to test that the
@@ -59,24 +60,32 @@ impl Body {
     ///     counter-clockwise around the face normal if it is the outer loop,
     ///     clockwise if it is a hole ([`TopoError::LoopWindsAroundSurface`],
     ///     [`TopoError::MisorientedLoop`]).
+    /// 11. Each shell's exact signed volume lies beyond
+    ///     [`tol::volume_resolution`] of its area: above it for the outer
+    ///     shell of a solid, which faces outward, below its negative for a
+    ///     void, which faces inward ([`TopoError::MisorientedShell`]). The
+    ///     volume is integrated over the faces as for
+    ///     [`props::mass_properties`](crate::props::mass_properties), refined
+    ///     until its error bound is within the same resolution.
     ///
     /// Steps 1 to 6 make each shell a closed, oriented 2-manifold; steps 7
-    /// to 10 compare the topology with the geometry within
+    /// to 11 compare the topology with the geometry within
     /// [`tol::LINEAR_RESOLUTION`]. Within a step, entities are checked in
     /// id order.
     ///
-    /// Not checked here (ADR 0007): self-intersection, which a tessellation
-    /// can only approximate; that holes lie inside their outer loop; that
-    /// each shell as a whole faces outward, and voids inward, which needs
-    /// its exact signed volume; and the
-    /// orientation of a loop that passes through two or more singular points
-    /// of its surface, such as both poles of a sphere, whose parameter-plane
-    /// trace does not tell its two sides apart.
+    /// Not checked here: self-intersection, which a tessellation can only
+    /// approximate (ADR 0007); that holes lie inside their outer loop, and
+    /// voids inside their outer shell; and the orientation of a loop that
+    /// passes through two or more singular points of its surface, such as
+    /// both poles of a sphere, whose parameter-plane trace does not tell its
+    /// two sides apart. For the same reason step 11 skips a shell with such
+    /// a loop.
     ///
     /// # Errors
     ///
-    /// The first defect found, as listed above, or
-    /// [`TopoError::Geometry`] if a projection fails.
+    /// The first defect found, as listed above, [`TopoError::Geometry`] if
+    /// a projection fails, or [`TopoError::UnmeasurableShell`] if a shell's
+    /// volume cannot be integrated.
     pub fn check(&self) -> Result<(), TopoError> {
         self.check_containers()?;
         let uses = self.check_references()?;
@@ -92,7 +101,8 @@ impl Body {
         self.check_extent()?;
         self.check_edge_ends()?;
         self.check_edges_on_faces(&adjacency)?;
-        self.check_loop_orientation()
+        self.check_loop_orientation()?;
+        self.check_shell_orientation()
     }
 
     fn surface_of(&self, face: &Face) -> Result<&Surface, TopoError> {
@@ -335,6 +345,35 @@ impl Body {
                         loop_id,
                         signed_area,
                     });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks step 11.
+    fn check_shell_orientation(&self) -> Result<(), TopoError> {
+        for (_, solid) in self.solids() {
+            for (index, &shell) in solid.shells.iter().enumerate() {
+                let measured =
+                    props::shell_volume(self, &self.shells[shell.index()]).map_err(|error| {
+                        match error {
+                            PropsError::Topology(error) => error,
+                            PropsError::Geometry(error) => TopoError::Geometry(error),
+                            _ => TopoError::UnmeasurableShell { shell },
+                        }
+                    })?;
+                let Some((volume, area)) = measured else {
+                    continue;
+                };
+                let resolution = tol::volume_resolution(area);
+                let oriented = if index == 0 {
+                    volume > resolution
+                } else {
+                    volume < Volume::ZERO - resolution
+                };
+                if !oriented {
+                    return Err(TopoError::MisorientedShell { shell, volume });
                 }
             }
         }

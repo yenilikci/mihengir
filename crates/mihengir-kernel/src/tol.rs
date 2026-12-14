@@ -158,6 +158,25 @@ pub const SURFACE_COINCIDENCE_ANGLE: Angle = ANGULAR_RESOLUTION;
 /// **Used** by the closed-form and property tests of [`geom`](crate::geom).
 pub const CLOSED_FORM_ACCURACY: Length = Length::from_mm(LINEAR_RESOLUTION.mm() / 1000.0);
 
+/// Relative accuracy to which mass properties are integrated: 1e-9.
+///
+/// **Bounds** the error bound of each mass property, relative to its own
+/// scale: the volume and the area relative to themselves, the centre of mass
+/// relative to the radius of gyration √(tr *I* / *V*) (but never below
+/// [`CLOSED_FORM_ACCURACY`]), and each entry of an inertia tensor relative
+/// to the tensor's trace. Refinement stops once every bound is within this
+/// fraction of its scale.
+///
+/// **Why** 1e-9: the plan accepts milestone M1 when primitive facts match
+/// closed forms to 1e-9 (section 9). The rounding error of the `f64` sums
+/// stays near 1e-15 relative, a million times smaller, so the target is
+/// reached in a few refinements and is never lost in rounding.
+///
+/// **Used** by [`props::mass_properties`](crate::props::mass_properties)
+/// and by its property tests, which compare the primitives with their
+/// closed forms.
+pub const MASS_PROPERTIES_ACCURACY: f64 = 1e-9;
+
 /// Smallest accepted [`ChordDeviation`]: 1e-4 mm.
 ///
 /// **Bounds** how fine a tessellation may be requested.
@@ -217,7 +236,9 @@ pub fn parameter_resolution(speed: Length) -> Result<f64, ToleranceError> {
 /// keeps volume decisions consistent with coincidence decisions.
 ///
 /// **Used** by the boolean torture corpus to compare the volume of a result
-/// with its reference, where `area` is the summed area of both operands.
+/// with its reference, where `area` is the summed area of both operands, and
+/// by [`Body::check`](crate::topo::Body::check), which requires each shell's
+/// signed volume to lie beyond it, `area` being the shell's own.
 #[must_use]
 pub fn volume_resolution(area: Area) -> Volume {
     LINEAR_RESOLUTION * area
@@ -335,6 +356,7 @@ const _: () = {
     assert!(ChordDeviation::EXPORT.0.mm() <= ChordDeviation::BOOLEAN_PROXY.0.mm());
     assert!(ChordDeviation::BOOLEAN_PROXY.0.mm() <= ChordDeviation::PREVIEW.0.mm());
     assert!(ANGULAR_RESOLUTION.radians() < MIN_SPANNING_ANGLE.radians());
+    assert!(1e4 * f64::EPSILON < MASS_PROPERTIES_ACCURACY);
 };
 
 #[cfg(test)]

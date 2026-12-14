@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4857bcfbd933e6e0a1167d93942bd1ebd2f3e6d1d01b5c2bc443acb4b1a8f908 # shrinks to primitive = Cone { bottom: 0.0, top: 34.383806596650366, height: 1.0 }, motion = RigidTransform { forward: DAffine3 { matrix3: DMat3 { x_axis: DVec3(1.0, 0.0, 0.0), y_axis: DVec3(0.0, 1.0, 0.0), z_axis: DVec3(0.0, 0.0, 1.0) }, translation: DVec3(0.0, 0.0, 0.0) }, inverse: DAffine3 { matrix3: DMat3 { x_axis: DVec3(1.0, 0.0, 0.0), y_axis: DVec3(0.0, 1.0, 0.0), z_axis: DVec3(0.0, 0.0, 1.0) }, translation: DVec3(0.0, -0.0, 0.0) } }

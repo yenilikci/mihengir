@@ -7,7 +7,9 @@ use super::*;
 use crate::geom::{
     Circle, Cone, Curve, Cylinder, Line, Plane, Sense, Sphere, Surface, SurfaceRegistry, Torus,
 };
-use crate::math::{Angle, Frame, Length, Point3, RigidTransform, UnitVector3, Vector3};
+use crate::math::{
+    Angle, Area, Frame, Length, Point3, RigidTransform, UnitVector3, Vector3, Volume,
+};
 use crate::tol;
 
 fn mm(value: f64) -> Length {
@@ -44,6 +46,13 @@ fn polyhedron(points: &[Point3], faces: &[&[&[usize]]]) -> BodyBuilder {
     let mut b = BodyBuilder::new();
     let solid = b.add_solid().unwrap();
     let shell = b.add_shell(solid).unwrap();
+    add_polyhedron(&mut b, shell, points, faces);
+    b
+}
+
+/// Adds the faces of a [`polyhedron`] to `shell`, with vertices and edges
+/// of their own.
+fn add_polyhedron(b: &mut BodyBuilder, shell: ShellId, points: &[Point3], faces: &[&[&[usize]]]) {
     let vertices: Vec<VertexId> = points.iter().map(|&q| b.add_vertex(q).unwrap()).collect();
     let mut edges: Vec<((usize, usize), EdgeId)> = Vec::new();
     for (i, loops) in faces.iter().enumerate() {
@@ -101,7 +110,6 @@ fn polyhedron(points: &[Point3], faces: &[&[&[usize]]]) -> BodyBuilder {
             b.add_loop(face, &coedges).unwrap();
         }
     }
-    b
 }
 
 fn tetrahedron_points() -> Vec<Point3> {
@@ -144,6 +152,35 @@ const BOX: [&[&[usize]]; 6] = [
 
 fn cuboid() -> BodyBuilder {
     polyhedron(&box_points(), &BOX)
+}
+
+/// [`BOX`] with every loop reversed: the faces of a void.
+const INSIDE_OUT_BOX: [&[&[usize]]; 6] = [
+    &[&[1, 2, 3, 0]],
+    &[&[7, 6, 5, 4]],
+    &[&[4, 5, 1, 0]],
+    &[&[5, 6, 2, 1]],
+    &[&[6, 7, 3, 2]],
+    &[&[7, 4, 0, 3]],
+];
+
+/// The 2 × 3 × 4 box with a second shell in its solid: a 1 × 1 × 2 box
+/// inside it with the given faces, [`INSIDE_OUT_BOX`] for a void.
+fn box_with_void(void: &[&[&[usize]]]) -> BodyBuilder {
+    let mut b = cuboid();
+    let shell = b.add_shell(SolidId(0)).unwrap();
+    let points = [
+        p(0.5, 1.0, 1.0),
+        p(1.5, 1.0, 1.0),
+        p(1.5, 2.0, 1.0),
+        p(0.5, 2.0, 1.0),
+        p(0.5, 1.0, 3.0),
+        p(1.5, 1.0, 3.0),
+        p(1.5, 2.0, 3.0),
+        p(0.5, 2.0, 3.0),
+    ];
+    add_polyhedron(&mut b, shell, &points, void);
+    b
 }
 
 /// A 4 × 4 × 1 plate with a 2 × 2 square hole through it.
@@ -419,6 +456,31 @@ fn an_empty_body_is_valid() {
 }
 
 #[test]
+fn hand_built_bodies_have_exact_mass_properties() {
+    // Volume and centre of mass of a plate with a hole, a cylinder cut by a
+    // seam, and a hemisphere whose loop runs through the pole.
+    let cases = [
+        (plate_with_hole(), 12.0, p(2.0, 2.0, 0.5)),
+        (cylinder(true).builder, PI * 4.0 * 5.0, p(0.0, 0.0, 2.5)),
+        (hemisphere().0, 2.0 / 3.0 * PI * 8.0, p(0.0, 0.0, 0.75)),
+    ];
+    for (b, volume, centre) in cases {
+        let props = crate::props::mass_properties(&b.build().unwrap()).unwrap();
+        let accuracy = tol::MASS_PROPERTIES_ACCURACY;
+        assert!(
+            (props.volume.value.mm3() - volume).abs() <= accuracy * volume,
+            "{:?}",
+            props.volume
+        );
+        assert!(
+            props.centre_of_mass.value.distance(centre).mm() <= accuracy,
+            "{:?}",
+            props.centre_of_mass
+        );
+    }
+}
+
+#[test]
 fn faces_keep_their_origin() {
     let body = cylinder(true).builder.build().unwrap();
     let roles: Vec<String> = body
@@ -648,6 +710,87 @@ fn a_flipped_curved_face_is_rejected() {
     assert!(
         matches!(error, TopoError::MisorientedLoop { face, .. } if face == dome),
         "{error:?}"
+    );
+}
+
+#[test]
+fn an_inside_out_shell_is_rejected() {
+    // Every loop reversed: each face's plane, taken from its first three
+    // points, now faces into the solid, and every loop still runs
+    // counter-clockwise around it. Only the volume tells.
+    let faces: Vec<Vec<usize>> = TETRAHEDRON
+        .iter()
+        .map(|loops| loops[0].iter().rev().copied().collect())
+        .collect();
+    let loops: Vec<[&[usize]; 1]> = faces.iter().map(|f| [f.as_slice()]).collect();
+    let faces: Vec<&[&[usize]]> = loops.iter().map(<[&[usize]; 1]>::as_slice).collect();
+    let error = polyhedron(&tetrahedron_points(), &faces)
+        .build()
+        .unwrap_err();
+    let TopoError::MisorientedShell { shell, volume } = error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(shell, ShellId(0));
+    assert!(
+        (volume.mm3() + 1.0 / 6.0).abs() <= tol::volume_resolution(Area::from_mm2(1.0)).mm3(),
+        "{volume}"
+    );
+}
+
+/// Turns `b` inside out: every face's sense flipped and every loop
+/// reversed, so that each loop still runs counter-clockwise around its
+/// face's normal and only the volume of the shell tells.
+fn turn_inside_out(b: &mut BodyBuilder) {
+    for face in &mut b.body.faces {
+        face.sense = face.sense.then(Sense::Opposite);
+    }
+    for boundary in &mut b.body.loops {
+        boundary.coedges.reverse();
+    }
+    for coedge in &mut b.body.coedges {
+        coedge.sense = coedge.sense.then(Sense::Opposite);
+    }
+}
+
+#[test]
+fn an_inside_out_curved_shell_is_rejected() {
+    let sphere = Sphere::new(Frame::WORLD, mm(3.0)).unwrap();
+    for (case, mut b) in [
+        cylinder(true).builder,
+        pointed_cone().0,
+        hemisphere().0,
+        closed_surface(Surface::Sphere(sphere)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        turn_inside_out(&mut b);
+        let error = b.build().unwrap_err();
+        assert!(
+            matches!(error, TopoError::MisorientedShell { shell: ShellId(0), volume } if volume < Volume::ZERO),
+            "case {case}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_void_faces_into_the_solid() {
+    let body = box_with_void(&INSIDE_OUT_BOX).build().unwrap();
+    let props = crate::props::mass_properties(&body).unwrap();
+    // The void counts negatively: 24 − 2 mm³.
+    assert!(
+        (props.volume.value.mm3() - 22.0).abs() <= tol::CLOSED_FORM_ACCURACY.mm(),
+        "{:?}",
+        props.volume
+    );
+    let error = box_with_void(&BOX).build().unwrap_err();
+    let TopoError::MisorientedShell { shell, volume } = error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(shell, ShellId(1));
+    assert!(
+        (volume.mm3() - 2.0).abs() <= tol::volume_resolution(Area::from_mm2(10.0)).mm3(),
+        "{volume}"
     );
 }
 
@@ -913,6 +1056,17 @@ fn errors_have_stable_codes() {
                 signed_area: 1.0,
             },
             "E_MISORIENTED_LOOP",
+        ),
+        (
+            TopoError::MisorientedShell {
+                shell: ShellId(0),
+                volume: Volume::ZERO,
+            },
+            "E_MISORIENTED_SHELL",
+        ),
+        (
+            TopoError::UnmeasurableShell { shell: ShellId(0) },
+            "E_UNMEASURABLE_SHELL",
         ),
     ];
     for (error, code) in cases {
