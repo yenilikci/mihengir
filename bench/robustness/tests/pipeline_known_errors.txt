@@ -924,6 +924,8 @@
 2 9307 Intersection
 2 9307 Difference
 2 9375 Union
+2 9383 Union
+2 9383 Difference
 2 9415 Union
 2 9431 Union
 2 9431 Intersection
