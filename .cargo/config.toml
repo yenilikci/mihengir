@@ -1,2 +1,8 @@
 [alias]
 xtask = "run --quiet --package xtask --"
+
+# Property tests draw their cases from a fixed seed, so every run, local or
+# CI, on every platform, checks the same cases and a red build always means
+# a code change. Explore new cases with `PROPTEST_RNG_SEED=<n> cargo nextest run`.
+[env]
+PROPTEST_RNG_SEED = "1662"
