@@ -523,6 +523,41 @@ impl Output {
                 }
                 parameters
             }
+            Curve::Intersection(curve) => {
+                // Sample every point of the curve, and split each segment
+                // for the chord deviation, taking the radius of curvature
+                // from the segment's sagitta, and for the size bound.
+                // A closed curve's range may run past its domain's end:
+                // its points recur every period.
+                let mut breaks = vec![start];
+                let mut corner = start.floor() + 1.0;
+                while corner < end {
+                    breaks.push(corner);
+                    corner += 1.0;
+                }
+                breaks.push(end);
+                let mut parameters = vec![start];
+                for pair in breaks.windows(2) {
+                    let (a, b) = (curve.point(pair[0]), curve.point(pair[1]));
+                    let length = a.distance(b).mm();
+                    let middle = (a.to_mm_dvec3() + b.to_mm_dvec3()) / 2.0;
+                    let sagitta = curve
+                        .point(f64::midpoint(pair[0], pair[1]))
+                        .to_mm_dvec3()
+                        .distance(middle);
+                    let span = pair[1] - pair[0];
+                    let steps = if sagitta > 0.0 {
+                        let radius = length * length / (8.0 * sagitta);
+                        self.arc_steps(radius, length / span, span, false)?
+                            .max(self.line_steps(length)?)
+                    } else {
+                        self.line_steps(length)?
+                    };
+                    let piece = uniform(pair[0], pair[1], steps);
+                    parameters.extend_from_slice(&piece[1..]);
+                }
+                parameters
+            }
         };
         let first = edge.start().get();
         let last = edge.end().get();

@@ -2,6 +2,7 @@
 
 use glam::DVec3;
 
+use super::intersection::IntersectionCurve;
 use super::{
     CurveProjection, Domain, GeomError, ParametricCurve, checked_radius, direction_of,
     point_from_local, to_local, vector_from_local,
@@ -472,8 +473,7 @@ impl ParametricCurve for Polyline {
 
 /// Any curve of the kernel.
 ///
-/// The plan's procedural intersection curve and NURBS curves are not here
-/// yet; the boolean reconstruction and the post-0.1 work add them.
+/// NURBS curves are not here yet; the post-0.1 work adds them.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Curve {
@@ -485,6 +485,8 @@ pub enum Curve {
     Ellipse(Ellipse),
     /// A chain of straight segments.
     Polyline(Polyline),
+    /// Where two surfaces meet, refined by Newton iteration.
+    Intersection(IntersectionCurve),
 }
 
 /// Applies `$body` to the curve inside every variant of `$curve`.
@@ -495,6 +497,7 @@ macro_rules! each_curve {
             Curve::Circle($inner) => $body,
             Curve::Ellipse($inner) => $body,
             Curve::Polyline($inner) => $body,
+            Curve::Intersection($inner) => $body,
         }
     };
 }
@@ -526,6 +529,7 @@ impl ParametricCurve for Curve {
             Self::Circle(c) => Self::Circle(c.transformed(transform)),
             Self::Ellipse(c) => Self::Ellipse(c.transformed(transform)),
             Self::Polyline(c) => Self::Polyline(c.transformed(transform)),
+            Self::Intersection(c) => Self::Intersection(c.transformed(transform)),
         }
     }
 }
