@@ -45,11 +45,14 @@ pub const MAX_MODEL_EXTENT: Length = Length::from_mm(1e5);
 ///
 /// **Used** by [`UnitVector3::new`](crate::math::UnitVector3::new) to reject
 /// zero vectors, and as the base of [`SURFACE_COINCIDENCE`],
-/// [`NEWTON_CONVERGENCE`], [`MIN_CHORD_DEVIATION`] and
-/// [`parameter_resolution`]. The boolean engine's plane lookup and the
-/// torture corpus decide with it whether a triangle lies on a face plane.
-/// Validity checks (vertices and edges on their surfaces) will compare
-/// against it.
+/// [`NEWTON_CONVERGENCE`], [`MIN_CHORD_DEVIATION`],
+/// [`CLOSED_FORM_ACCURACY`] and [`parameter_resolution`]. The boolean
+/// engine's plane lookup and the torture corpus decide with it whether a
+/// triangle lies on a face plane. In [`geom`](crate::geom) it is the
+/// smallest radius of a curve or surface and of a polyline segment, it
+/// decides whether a point sits at the apex of a cone or on the axis of a
+/// revolution, and whether two curves coincide. Validity checks (vertices
+/// and edges on their surfaces) will compare against it.
 pub const LINEAR_RESOLUTION: Length = Length::from_mm(1e-6);
 
 /// Angle below which two directions are parallel: 1e-11 rad.
@@ -62,9 +65,10 @@ pub const LINEAR_RESOLUTION: Length = Length::from_mm(1e-6);
 /// of each other across the whole model extent, so a parallelism decision
 /// never contradicts a coincidence decision.
 ///
-/// **Used** as the base of [`SURFACE_COINCIDENCE_ANGLE`]; parallelism tests in
-/// the analytic intersection classification (milestone M1) will compare
-/// against it.
+/// **Used** as the base of [`SURFACE_COINCIDENCE_ANGLE`], to decide whether
+/// two curves coincide and whether the generatrix line of a revolution lies
+/// on its axis; parallelism tests in the analytic intersection
+/// classification (milestone M1) will compare against it.
 pub const ANGULAR_RESOLUTION: Angle =
     Angle::from_radians(LINEAR_RESOLUTION.mm() / MAX_MODEL_EXTENT.mm());
 
@@ -81,7 +85,11 @@ pub const ANGULAR_RESOLUTION: Angle =
 /// [`ANGULAR_RESOLUTION`]. Closer to parallel, the result would be less
 /// accurate than the kernel promises, so construction fails instead.
 ///
-/// **Used** by [`Frame::new`](crate::math::Frame::new).
+/// **Used** by [`Frame::new`](crate::math::Frame::new), and in
+/// [`geom`](crate::geom) to bound the half angle of a cone away from 0 and
+/// π/2, to keep an extrusion direction away from the tangents of its
+/// generatrix, and to decide where the derivatives of a revolution span no
+/// tangent plane.
 pub const MIN_SPANNING_ANGLE: Angle = Angle::from_radians(1e-4);
 
 /// Residual at which Newton iteration on a geometric problem has converged:
@@ -112,7 +120,8 @@ pub const NEWTON_CONVERGENCE: Length = Length::from_mm(LINEAR_RESOLUTION.mm() / 
 /// the resolution; a tighter value would leave pairs of surfaces that every
 /// validity check treats as coincident but the registry treats as distinct.
 ///
-/// **Used** by the surface registry (milestone M1).
+/// **Used** by [`Surface::coincidence`](crate::geom::Surface::coincidence),
+/// hence by the [`SurfaceRegistry`](crate::geom::SurfaceRegistry).
 pub const SURFACE_COINCIDENCE: Length = LINEAR_RESOLUTION;
 
 /// Angle within which two surfaces are interned as one: equal to
@@ -126,8 +135,25 @@ pub const SURFACE_COINCIDENCE: Length = LINEAR_RESOLUTION;
 /// [`SURFACE_COINCIDENCE`]: within it, the two surfaces stay within the
 /// linear resolution of each other across the model extent.
 ///
-/// **Used** by the surface registry (milestone M1).
+/// **Used** by [`Surface::coincidence`](crate::geom::Surface::coincidence),
+/// hence by the [`SurfaceRegistry`](crate::geom::SurfaceRegistry).
 pub const SURFACE_COINCIDENCE_ANGLE: Angle = ANGULAR_RESOLUTION;
+
+/// Largest error of a point the kernel computes in closed form: 1e-9 mm.
+///
+/// **Bounds** how far a point evaluated on an analytic curve or surface, or
+/// found by a closed-form projection onto one, may lie from the exact point,
+/// for coordinates within [`MAX_MODEL_EXTENT`].
+///
+/// **Why** [`LINEAR_RESOLUTION`] / 1000: the plan accepts milestone M1 when
+/// primitive facts match closed forms to 1e-9 (section 9). At the model
+/// extent the spacing of `f64` values is about 1.46e-11 mm, so the bound
+/// leaves about 68 units in the last place for the dozen or so rounded
+/// operations of an evaluation or a projection; a formula that misses it is
+/// wrong, not imprecise.
+///
+/// **Used** by the closed-form and property tests of [`geom`](crate::geom).
+pub const CLOSED_FORM_ACCURACY: Length = Length::from_mm(LINEAR_RESOLUTION.mm() / 1000.0);
 
 /// Smallest accepted [`ChordDeviation`]: 1e-4 mm.
 ///
@@ -158,7 +184,8 @@ pub const MIN_CHORD_DEVIATION: Length = Length::from_mm(100.0 * LINEAR_RESOLUTIO
 /// the linear resolution through the speed keeps parameter-space and
 /// model-space decisions consistent.
 ///
-/// **Used** by tessellation in parameter space (milestone M1).
+/// **Used** by tessellation in parameter space (milestone M1), and by the
+/// property tests of [`geom`](crate::geom) to compare recovered parameters.
 ///
 /// # Errors
 ///
@@ -273,6 +300,7 @@ impl ToleranceError {
 
 // The relations the documentation above relies on, checked at compile time.
 const _: () = {
+    assert!(CLOSED_FORM_ACCURACY.mm() < NEWTON_CONVERGENCE.mm());
     assert!(NEWTON_CONVERGENCE.mm() < LINEAR_RESOLUTION.mm());
     assert!(LINEAR_RESOLUTION.mm() < MIN_CHORD_DEVIATION.mm());
     assert!(MIN_CHORD_DEVIATION.mm() <= ChordDeviation::EXPORT.0.mm());
