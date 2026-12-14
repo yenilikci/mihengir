@@ -46,6 +46,7 @@ What becomes easier or harder, and what follow-up work this creates.
 | [0011](0011-planar-boolean-pipeline.md) | Planar boolean pipeline | accepted |
 | [0012](0012-cone-inner-integrals-start-on-the-face.md) | Cone inner integrals start on the face | accepted |
 | [0013](0013-self-intersection-and-containment-checks.md) | Self-intersection and containment checks | accepted |
+| [0014](0014-curved-boolean-pipeline.md) | Curved boolean pipeline | accepted |
 | [0017](0017-touching-faces-are-not-intersections.md) | Touching faces are not intersections | accepted |
 | [0018](0018-start-releases-when-the-maintainer-enables-them.md) | Start releases when the maintainer enables them | accepted |
 | [0019](0019-disclose-ai-assistance-in-one-line.md) | Disclose AI assistance in one line | accepted |
