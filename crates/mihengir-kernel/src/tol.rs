@@ -230,6 +230,25 @@ pub const PROXY_OFFSET: Length = Length::from_mm(100.0 * LINEAR_RESOLUTION.mm())
 /// **Used** by [`boolean::boolean`](crate::boolean::boolean).
 pub const MEMBERSHIP_TOLERANCE: Length = LINEAR_RESOLUTION;
 
+/// Depth to which faces of a body may reach into one another and still
+/// only touch: equal to [`LINEAR_RESOLUTION`].
+///
+/// **Bounds** the self-intersection and containment steps of
+/// [`Body::check`](crate::topo::Body::check) (ADR 0017): two facets that the
+/// exact predicates find crossing intersect only if each reaches farther
+/// than this past the other's plane on both sides and the two, each shrunk
+/// by this, still cross; a vertex closer than this to a shell does not
+/// classify against it.
+///
+/// **Why** equal to the linear resolution: faces that touch, as operands
+/// that touch leave them in a boolean result, meet only to the rounding of
+/// their vertices, a few units in the last place, which exact predicates on
+/// those vertices read as a crossing or as one side. A crossing deeper than
+/// the resolution is real whatever the geometry does within its tolerance.
+///
+/// **Used** by `topo::intersection`.
+pub const CONTACT_DEPTH: Length = LINEAR_RESOLUTION;
+
 /// Smallest conditioning of three planes for their intersection to be a
 /// vertex: equal to [`ANGULAR_RESOLUTION`] in radians, 1e-11.
 ///

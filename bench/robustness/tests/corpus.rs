@@ -78,6 +78,19 @@ const PIPELINE_CI_CASES: u64 = 40;
 /// platform.
 const PIPELINE_CI_HASH: u64 = 0x7B2A_246E_1F72_AFF4;
 
+/// Unions of the full corpus whose operands touch only to rounding, which
+/// the self-intersection check once took for crossing (ADR 0017): two
+/// coplanar cases and one moved by a near offset.
+#[test]
+fn unions_of_operands_touching_to_rounding_pass() {
+    for index in [173, 277, 747] {
+        let case = mihengir_bench_robustness::corpus::case(SEED, index);
+        let op = mihengir_kernel::boolean::BooleanOp::Union;
+        let result = pipeline::run_one(&case, op).unwrap_or_else(|e| panic!("case {index}: {e}"));
+        pipeline::judge(&case, op, result.body()).unwrap_or_else(|e| panic!("case {index}: {e}"));
+    }
+}
+
 #[test]
 fn pipeline_ci_subset_is_exact_with_the_pinned_output() {
     let summary = pipeline::run(SEED, 0..PIPELINE_CI_CASES);

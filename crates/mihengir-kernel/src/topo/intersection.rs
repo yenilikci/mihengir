@@ -1,7 +1,9 @@
 //! The self-intersection and containment steps of the validity check (ADR
 //! 0013): loops of a face in its parameter plane, and faces and shells on the
-//! body's tessellation. Every decision is an exact predicate ([`orient2d`],
-//! [`orient3d`]) on the points it is given.
+//! body's tessellation. Exact predicates ([`orient2d`], [`orient3d`]) on the
+//! points it is given find where facets meet; facets that only touch meet
+//! there to the rounding of their vertices, so a crossing counts only if it
+//! is deeper than [`tol::CONTACT_DEPTH`] (ADR 0017).
 
 use glam::{DVec2, DVec3};
 
@@ -9,7 +11,7 @@ use super::{Body, FaceId, LoopId, ShellId, SolidId, TopoError};
 use crate::geom::{Curve, Surface};
 use crate::math::{Point3, Sign, orient2d, orient3d};
 use crate::mesh::{TessellationError, TessellationSettings, tessellate};
-use crate::tol::ChordDeviation;
+use crate::tol::{self, ChordDeviation};
 
 /// Ray directions for classifying a point against a shell, tried in order
 /// until one passes clear of every edge and vertex. Not tolerances: any
@@ -29,9 +31,14 @@ const LEAF_SIZE: usize = 4;
 // Step 12: the loops of a face in its parameter plane.
 
 /// Checks that the loops of `face`, traced in its parameter plane as
-/// `polygons` (outer first, in the order of `loop_ids`), neither cross nor
-/// touch one another or themselves, that every hole lies inside the outer
-/// loop and that no hole lies inside another.
+/// `polygons` (outer first, in the order of `loop_ids`), do not cross one
+/// another or themselves, that every hole lies inside the outer loop and
+/// that no hole lies inside another. Loops may touch (ADR 0017).
+///
+/// `scale` is, for each parameter, the most millimetres the surface moves
+/// per unit of it along the loops: distances in the parameter plane scaled
+/// by it are at least the distances on the surface, so that
+/// [`tol::CONTACT_DEPTH`] applies there.
 ///
 /// Holes on a periodic surface are first shifted by whole periods so that
 /// their first point lies within one period of the outer loop's lowest
@@ -41,6 +48,7 @@ pub(super) fn check_face_loops(
     loop_ids: &[LoopId],
     polygons: &[Vec<[f64; 2]>],
     periods: [Option<f64>; 2],
+    scale: [f64; 2],
 ) -> Result<(), TopoError> {
     let mut loops: Vec<Vec<DVec2>> = polygons.iter().map(|p| without_repeats(p)).collect();
     let Some(outer) = loops.first() else {
@@ -61,27 +69,48 @@ pub(super) fn check_face_loops(
             *q -= shift;
         }
     }
-    if let Some((first, second)) = crossing(&loops) {
+    let scale = DVec2::from(scale);
+    let scaled: Vec<Vec<DVec2>> = loops
+        .iter()
+        .map(|polygon| polygon.iter().map(|&q| q * scale).collect())
+        .collect();
+    if let Some((first, second)) = crossing(&loops, &scaled) {
         return Err(TopoError::CrossingLoops {
             face,
             first: loop_ids[first],
             second: loop_ids[second],
         });
     }
-    for (k, hole) in loops.iter().enumerate().skip(1) {
-        let Some(&probe) = hole.first() else { continue };
-        if !inside_polygon(&loops[0], probe) {
+    let bounds: Vec<(DVec2, DVec2)> = scaled
+        .iter()
+        .map(|polygon| {
+            polygon.iter().fold(
+                (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)),
+                |(lo, hi), &q| (lo.min(q), hi.max(q)),
+            )
+        })
+        .collect();
+    let inside = |k: usize, other: usize| {
+        let depth = tol::CONTACT_DEPTH.mm();
+        let ((lo, hi), (other_lo, other_hi)) = (bounds[k], bounds[other]);
+        if (lo - other_hi).max_element() > depth || (other_lo - hi).max_element() > depth {
+            return false;
+        }
+        loops[k]
+            .iter()
+            .zip(&scaled[k])
+            .find(|&(_, &q)| !near_polygon(&scaled[other], q))
+            .is_some_and(|(&probe, _)| inside_polygon(&loops[other], probe))
+    };
+    for k in 1..loops.len() {
+        if !inside(k, 0) {
             return Err(TopoError::HoleOutsideFace {
                 face,
                 loop_id: loop_ids[k],
             });
         }
-        let within = loops
-            .iter()
-            .enumerate()
-            .skip(1)
-            .find(|&(g, other)| g != k && inside_polygon(other, probe));
-        if let Some((g, _)) = within {
+        let within = (1..loops.len()).find(|&g| g != k && inside(k, g));
+        if let Some(g) = within {
             return Err(TopoError::NestedHoles {
                 face,
                 hole: loop_ids[k],
@@ -107,10 +136,11 @@ fn without_repeats(polygon: &[[f64; 2]]) -> Vec<DVec2> {
     out
 }
 
-/// The first two loops found to cross or touch, as indices with the lower
-/// first, or one index twice for a loop that crosses itself. Segments are
-/// swept along the first parameter.
-fn crossing(loops: &[Vec<DVec2>]) -> Option<(usize, usize)> {
+/// The first two loops found to cross, as indices with the lower first, or
+/// one index twice for a loop that crosses itself; `scaled` holds the same
+/// loops with the parameters scaled to millimetres. Segments are swept
+/// along the first parameter.
+fn crossing(loops: &[Vec<DVec2>], scaled: &[Vec<DVec2>]) -> Option<(usize, usize)> {
     struct Segment {
         loop_index: usize,
         index: usize,
@@ -143,7 +173,15 @@ fn crossing(loops: &[Vec<DVec2>]) -> Option<(usize, usize)> {
         for t in &active {
             let neighbours = s.loop_index == t.loop_index
                 && ((s.index + 1) % s.len == t.index || (t.index + 1) % t.len == s.index);
-            if !neighbours && segments_meet(s.a, s.b, t.a, t.b) {
+            if !neighbours
+                && segments_meet(s.a, s.b, t.a, t.b)
+                && passes_through(
+                    loops,
+                    scaled,
+                    (s.loop_index, s.index),
+                    (t.loop_index, t.index),
+                )
+            {
                 let pair = (s.loop_index, t.loop_index);
                 return Some((pair.0.min(pair.1), pair.0.max(pair.1)));
             }
@@ -151,6 +189,105 @@ fn crossing(loops: &[Vec<DVec2>]) -> Option<(usize, usize)> {
         active.push(s);
     }
     None
+}
+
+/// Whether loop `a` passes through loop `b` where its segment `s` meets
+/// segment `t` of `b`, all given as (loop, segment) indices into `loops` and,
+/// scaled to millimetres, into `scaled`.
+///
+/// Two runs of vertices grow from the two segments, each end while it lies
+/// within [`tol::CONTACT_DEPTH`] of the other run: that is the contact,
+/// however the loops are sampled there. Loop `a` passes through if the two
+/// vertices it leaves the contact by lie on opposite sides of run `b`. Loops
+/// that touch, at a point or along a stretch, leave on the side they came
+/// from, as does a loop folded onto itself, whose runs join.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "loops a and b, segments s and t, as in the documentation"
+)]
+fn passes_through(
+    loops: &[Vec<DVec2>],
+    scaled: &[Vec<DVec2>],
+    (a, s): (usize, usize),
+    (b, t): (usize, usize),
+) -> bool {
+    let depth = tol::CONTACT_DEPTH.mm();
+    let (na, nb) = (scaled[a].len(), scaled[b].len());
+    // A run is its first and last vertex, walking forwards along the loop.
+    let segments = |l: usize, (first, last): (usize, usize)| {
+        let n = scaled[l].len();
+        (0..(last + n - first) % n).map(move |k| (first + k) % n)
+    };
+    let near = |l: usize, run: (usize, usize), q: DVec2| {
+        segments(l, run).any(|i| {
+            let polygon = &scaled[l];
+            distance_to_segment(polygon[i], polygon[(i + 1) % polygon.len()], q) <= depth
+        })
+    };
+    let (mut run_a, mut run_b) = ((s, (s + 1) % na), (t, (t + 1) % nb));
+    for _ in 0..na + nb {
+        let mut grew = false;
+        if near(b, run_b, scaled[a][run_a.0]) {
+            run_a.0 = (run_a.0 + na - 1) % na;
+            grew = true;
+        }
+        if near(b, run_b, scaled[a][run_a.1]) {
+            run_a.1 = (run_a.1 + 1) % na;
+            grew = true;
+        }
+        if near(a, run_a, scaled[b][run_b.0]) {
+            run_b.0 = (run_b.0 + nb - 1) % nb;
+            grew = true;
+        }
+        if near(a, run_a, scaled[b][run_b.1]) {
+            run_b.1 = (run_b.1 + 1) % nb;
+            grew = true;
+        }
+        if !grew {
+            let side = |q: usize| {
+                let nearest = segments(b, run_b).min_by(|&i, &j| {
+                    let d = |k: usize| {
+                        distance_to_segment(scaled[b][k], scaled[b][(k + 1) % nb], scaled[a][q])
+                    };
+                    d(i).total_cmp(&d(j))
+                });
+                nearest.map(|i| orient2d(loops[b][i], loops[b][(i + 1) % nb], loops[a][q]))
+            };
+            return match (side(run_a.0), side(run_a.1)) {
+                (Some(x), Some(y)) => x != Sign::Zero && y != Sign::Zero && x != y,
+                _ => false,
+            };
+        }
+        let within = |k: usize, (first, last): (usize, usize), n: usize| {
+            (k + n - first) % n <= (last + n - first) % n
+        };
+        let spans_all = |(first, last): (usize, usize), n: usize| (last + n - first) % n + 1 >= n;
+        let joined = a == b && (within(run_b.0, run_a, na) || within(run_a.0, run_b, na));
+        if spans_all(run_a, na) || spans_all(run_b, nb) || joined {
+            return false;
+        }
+    }
+    false
+}
+
+/// The distance from `q` to the closed segment `ab`.
+fn distance_to_segment(a: DVec2, b: DVec2, q: DVec2) -> f64 {
+    let along = ((q - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+    let foot = if along.is_nan() {
+        a
+    } else {
+        a + (b - a) * along
+    };
+    foot.distance(q)
+}
+
+/// Whether `q` lies within [`tol::CONTACT_DEPTH`] of `polygon`, both scaled
+/// to millimetres.
+fn near_polygon(polygon: &[DVec2], q: DVec2) -> bool {
+    (0..polygon.len()).any(|i| {
+        let (a, b) = (polygon[i], polygon[(i + 1) % polygon.len()]);
+        distance_to_segment(a, b, q) <= tol::CONTACT_DEPTH.mm()
+    })
 }
 
 /// Whether `q` lies inside `polygon`, by the parity of the edges a ray from
@@ -232,6 +369,11 @@ impl Aabb {
         self.lo.cmple(other.hi).all() && other.lo.cmple(self.hi).all()
     }
 
+    /// Whether `p` lies within `margin` of the closed box.
+    fn near(self, p: DVec3, margin: f64) -> bool {
+        (self.lo - margin).cmple(p).all() && p.cmple(self.hi + margin).all()
+    }
+
     /// Whether `p` lies strictly inside the box.
     fn surrounds(self, p: DVec3) -> bool {
         self.lo.cmplt(p).all() && p.cmplt(self.hi).all()
@@ -239,14 +381,18 @@ impl Aabb {
 }
 
 /// The tessellation of a body as the self-intersection and containment
-/// steps see it: triangles that are not degenerate, each with its face and
-/// the solid of that face.
+/// steps see it: triangles that are not degenerate, each with its face, the
+/// solid of that face and whether the face is curved.
 pub(super) struct Proxy {
     points: Vec<Point3>,
     triangles: Vec<[u32; 3]>,
     faces: Vec<FaceId>,
     solids: Vec<SolidId>,
+    curved: Vec<bool>,
     boxes: Vec<Aabb>,
+    /// The chord deviation of the tessellation, in millimetres: how far a
+    /// facet of a curved face may lie from it.
+    chord: f64,
 }
 
 impl Proxy {
@@ -256,10 +402,11 @@ impl Proxy {
     /// whose faces are all planes and whose edges are all lines is its own
     /// tessellation, so an intersection found there is reported. Otherwise
     /// the facets only approach the faces, and an intersection is reported
-    /// only if the tessellation at [`ChordDeviation::FINEST`] still has one.
+    /// only if the tessellation at [`ChordDeviation::FINEST`] still has one
+    /// deeper than the facets' own error there.
     pub(super) fn checked(body: &Body) -> Result<Self, TopoError> {
         let coarse = Self::new(body, ChordDeviation::PREVIEW)?;
-        let Some(found) = coarse.first_intersection() else {
+        let Some(found) = coarse.first_intersection(false) else {
             return Ok(coarse);
         };
         let polyhedral = body
@@ -270,7 +417,7 @@ impl Proxy {
             (coarse, Some(found))
         } else {
             let fine = Self::new(body, ChordDeviation::FINEST)?;
-            let found = fine.first_intersection();
+            let found = fine.first_intersection(true);
             (fine, found)
         };
         match found {
@@ -293,7 +440,9 @@ impl Proxy {
             triangles: Vec::new(),
             faces: Vec::new(),
             solids: Vec::new(),
+            curved: Vec::new(),
             boxes: Vec::new(),
+            chord: chord.length().mm(),
         };
         for (&triangle, tag) in mesh.triangles().iter().zip(mesh.tags()) {
             let corners = proxy.corners(triangle);
@@ -307,6 +456,10 @@ impl Proxy {
             proxy.triangles.push(triangle);
             proxy.faces.push(face);
             proxy.solids.push(body.shells[shell.index()].solid);
+            let surface = body.surfaces.get(body.faces[face.index()].surface);
+            proxy
+                .curved
+                .push(!matches!(surface, Some(Surface::Plane(_))));
             proxy
                 .boxes
                 .push(Aabb::of(&corners.map(Point3::to_mm_dvec3)));
@@ -314,18 +467,51 @@ impl Proxy {
         Ok(proxy)
     }
 
+    /// The triangles at each point of the tessellation.
+    fn incident(&self) -> Vec<Vec<usize>> {
+        let mut incident = vec![Vec::new(); self.points.len()];
+        for (t, triangle) in self.triangles.iter().enumerate() {
+            for &corner in triangle {
+                incident[corner as usize].push(t);
+            }
+        }
+        incident
+    }
+
+    /// The corners of triangle `t` and of the triangles of its face that
+    /// share a corner with it.
+    fn fan(&self, incident: &[Vec<usize>], t: usize) -> Vec<DVec3> {
+        let mut corners: Vec<u32> = self.triangles[t]
+            .iter()
+            .flat_map(|&corner| &incident[corner as usize])
+            .filter(|&&u| self.faces[u] == self.faces[t])
+            .flat_map(|&u| self.triangles[u])
+            .collect();
+        corners.sort_unstable();
+        corners.dedup();
+        corners
+            .into_iter()
+            .map(|corner| self.points[corner as usize].to_mm_dvec3())
+            .collect()
+    }
+
     fn corners(&self, triangle: [u32; 3]) -> [Point3; 3] {
         triangle.map(|i| self.points[i as usize])
     }
 
     /// The faces of the offending pair of triangles of different faces
-    /// whose face ids come first, the lower id first. Triangles of one solid
-    /// offend if they meet beyond the vertices they share; triangles of two
-    /// solids only if their interiors meet, so that solids may touch at
-    /// points and along lines (ADR 0011 keeps operands that touch so apart).
-    fn first_intersection(&self) -> Option<(FaceId, FaceId)> {
+    /// whose face ids come first, the lower id first. The exact predicates
+    /// find the candidates: triangles of one solid that meet beyond the
+    /// vertices they share, and triangles of two solids whose interiors meet.
+    /// A candidate offends only if the two [`penetrate`]: faces may touch,
+    /// as operands that touch leave them in a boolean result (ADR 0011), and
+    /// touching faces meet only to the rounding of their vertices (ADR 0017).
+    /// With `allow_chord`, a facet of a curved face may also reach in by the
+    /// chord deviation, by which it may stand off the face.
+    fn first_intersection(&self, allow_chord: bool) -> Option<(FaceId, FaceId)> {
         let bvh = Bvh::new(&self.boxes);
         let mut first: Option<(FaceId, FaceId)> = None;
+        let mut incident: Option<Vec<Vec<usize>>> = None;
         bvh.pairs(&self.boxes, |i, j| {
             let (f, g) = (self.faces[i], self.faces[j]);
             if f == g {
@@ -335,13 +521,23 @@ impl Proxy {
             if first.is_some_and(|known| known <= pair) {
                 return;
             }
-            let offends = if self.solids[i] == self.solids[j] {
+            let (s, t) = (
+                self.corners(self.triangles[i]),
+                self.corners(self.triangles[j]),
+            );
+            let meet = if self.solids[i] == self.solids[j] {
                 self.triangles_meet(i, j)
             } else {
-                interiors_meet(
-                    self.corners(self.triangles[i]),
-                    self.corners(self.triangles[j]),
-                )
+                interiors_meet(s, t)
+            };
+            let offends = meet && {
+                let incident = incident.get_or_insert_with(|| self.incident());
+                let mut depth = tol::CONTACT_DEPTH.mm();
+                if allow_chord {
+                    depth +=
+                        self.chord * f64::from(u8::from(self.curved[i]) + u8::from(self.curved[j]));
+                }
+                penetrate(s, t, &self.fan(incident, i), &self.fan(incident, j), depth)
             };
             if offends {
                 first = Some(pair);
@@ -391,7 +587,7 @@ impl Proxy {
     }
 
     /// Checks step 14 on the tessellation step 13 decided on, whose shells
-    /// therefore neither cross nor touch.
+    /// therefore cross nowhere deeper than [`tol::CONTACT_DEPTH`].
     pub(super) fn check_containment(&self, body: &Body) -> Result<(), TopoError> {
         let mut of_shell: Vec<Vec<usize>> = vec![Vec::new(); body.shells.len()];
         for (t, face) in self.faces.iter().enumerate() {
@@ -438,7 +634,9 @@ impl Proxy {
     }
 
     /// Whether `shell` lies inside `other`, decided by the parity of the
-    /// triangles of `other` that a ray from a vertex of `shell` crosses.
+    /// triangles of `other` that a ray from a vertex of `shell` crosses. A
+    /// vertex within [`tol::CONTACT_DEPTH`] of `other` does not decide: the
+    /// shells may touch there.
     fn inside(
         &self,
         shells: &[ShellTriangles],
@@ -452,15 +650,18 @@ impl Proxy {
         for &t in &shells[shell.index()].triangles {
             for &vertex in &self.triangles[t] {
                 let p = self.points[vertex as usize];
+                if !bounds.near(p.to_mm_dvec3(), tol::CONTACT_DEPTH.mm()) {
+                    return Ok(false);
+                }
+                if self.touches(target, p) {
+                    continue;
+                }
                 if !bounds.surrounds(p.to_mm_dvec3()) {
                     return Ok(false);
                 }
                 for direction in RAY_DIRECTIONS {
-                    match self.parity(target, bounds, p, DVec3::from(direction)) {
-                        Ray::Crosses(odd) => return Ok(odd),
-                        Ray::Grazes => {}
-                        // Solids may touch: try the next vertex.
-                        Ray::Starts => break,
+                    if let Some(odd) = self.parity(target, bounds, p, DVec3::from(direction)) {
+                        return Ok(odd);
                     }
                 }
             }
@@ -468,13 +669,36 @@ impl Proxy {
         Err(TopoError::UndecidedContainment { shell, other })
     }
 
+    /// Whether `p` lies within [`tol::CONTACT_DEPTH`] of a triangle of
+    /// `target`, or of a facet of a curved face of it within that and the
+    /// chord deviation, by which the facet may stand off its face.
+    fn touches(&self, target: &ShellTriangles, p: Point3) -> bool {
+        let p = p.to_mm_dvec3();
+        target.triangles.iter().any(|&t| {
+            let mut depth = tol::CONTACT_DEPTH.mm();
+            if self.curved[t] {
+                depth += self.chord;
+            }
+            self.boxes[t].near(p, depth)
+                && distance_to_triangle(self.corners(self.triangles[t]).map(Point3::to_mm_dvec3), p)
+                    <= depth
+        })
+    }
+
     /// Whether the segment from `p` along `direction` out of `bounds`
-    /// crosses an odd number of the triangles of `target`.
+    /// crosses an odd number of the triangles of `target`, or `None` if it
+    /// passes through an edge or a vertex of one. `p` lies on none of them.
     #[expect(
         clippy::many_single_char_names,
         reason = "p, q and a to c are the segment ends and triangle corners"
     )]
-    fn parity(&self, target: &ShellTriangles, bounds: Aabb, p: Point3, direction: DVec3) -> Ray {
+    fn parity(
+        &self,
+        target: &ShellTriangles,
+        bounds: Aabb,
+        p: Point3,
+        direction: DVec3,
+    ) -> Option<bool> {
         // At least twice the box's diagonal from a point inside it: outside.
         let reach = 2.0 * (bounds.hi - bounds.lo).length();
         let q = Point3::from_mm_dvec3(p.to_mm_dvec3() + direction * reach);
@@ -487,9 +711,6 @@ impl Proxy {
             let corners = self.corners(self.triangles[t]);
             let [a, b, c] = corners;
             let (op, oq) = (orient3d(a, b, c, p), orient3d(a, b, c, q));
-            if op == Sign::Zero && in_plane_triangle(corners, p) {
-                return Ray::Starts;
-            }
             // `q` lies outside the box, so a segment that touches the plane
             // only at an end misses the triangle.
             if op == Sign::Zero || oq == Sign::Zero || op == oq {
@@ -504,22 +725,12 @@ impl Proxy {
                 continue;
             }
             if sides.contains(&Sign::Zero) {
-                return Ray::Grazes;
+                return None;
             }
             odd = !odd;
         }
-        Ray::Crosses(odd)
+        Some(odd)
     }
-}
-
-/// What a ray from a point tells about the point's side of a shell.
-enum Ray {
-    /// It crosses the shell's triangles an odd number of times, or not.
-    Crosses(bool),
-    /// It passes through an edge or a vertex of a triangle.
-    Grazes,
-    /// It starts on a triangle.
-    Starts,
 }
 
 /// The triangles of one shell in a [`Proxy`] and their bounds.
@@ -595,15 +806,6 @@ fn segment_meets_triangle(p: Point3, q: Point3, t: [Point3; 3]) -> bool {
         orient3d(p, q, c, a),
     ];
     !(sides.contains(&Sign::Positive) && sides.contains(&Sign::Negative))
-}
-
-/// Whether `x`, which lies in the plane of triangle `t`, lies in the closed
-/// triangle.
-fn in_plane_triangle(t: [Point3; 3], x: Point3) -> bool {
-    let Some(axis) = projection(&t) else {
-        return false;
-    };
-    triangle_contains(t.map(|q| drop_axis(q, axis)), drop_axis(x, axis))
 }
 
 /// Whether the open interiors of triangles `s` and `t` share a point.
@@ -704,6 +906,76 @@ fn within_angle(t: [Point3; 3], x: Point3) -> bool {
     let s = orient2d(d(v), d(a), d(b));
     let ok = |side: Sign| side == s || side == Sign::Zero;
     ok(orient2d(d(v), d(a), d(x))) && ok(orient2d(d(v), d(x), d(b)))
+}
+
+/// Whether triangles `s` and `t`, which the exact predicates find meeting,
+/// cross deeper than `depth`, at least [`tol::CONTACT_DEPTH`], given `fan_s`
+/// and `fan_t`, the corners of each and of its neighbours in its face. Each
+/// fan must reach farther than `depth` past the other triangle's plane on
+/// both sides, and the segments in which each triangle meets the other's
+/// plane must overlap by more than it. Facets that touch at a point, along a line or over an
+/// area meet only to the rounding of their corners and fail one test or the
+/// other; the fans let a crossing along an edge between two facets of a face
+/// count. In floating point, as it only confirms what the exact predicates
+/// found.
+fn penetrate(s: [Point3; 3], t: [Point3; 3], fan_s: &[DVec3], fan_t: &[DVec3], depth: f64) -> bool {
+    let (s, t) = (s.map(Point3::to_mm_dvec3), t.map(Point3::to_mm_dvec3));
+    let normal = |x: [DVec3; 3]| (x[1] - x[0]).cross(x[2] - x[0]).normalize_or_zero();
+    let (ns, nt) = (normal(s), normal(t));
+    let reaches = |n: DVec3, origin: DVec3, fan: &[DVec3]| {
+        fan.iter().any(|&q| (q - origin).dot(n) > depth)
+            && fan.iter().any(|&q| (q - origin).dot(n) < -depth)
+    };
+    if !reaches(nt, t[0], fan_s) || !reaches(ns, s[0], fan_t) {
+        return false;
+    }
+    let along = ns.cross(nt).normalize_or_zero();
+    match (span(s, nt, t[0], along), span(t, ns, s[0], along)) {
+        (Some((a0, a1)), Some((b0, b1))) => a1.min(b1) - a0.max(b0) > depth,
+        _ => false,
+    }
+}
+
+/// The extent along `along` of the part of triangle `t` in the plane
+/// through `origin` with normal `normal`, or `None` if `t` misses it.
+fn span(t: [DVec3; 3], normal: DVec3, origin: DVec3, along: DVec3) -> Option<(f64, f64)> {
+    let d = t.map(|q| (q - origin).dot(normal));
+    let mut extent: Option<(f64, f64)> = None;
+    let mut add = |q: DVec3| {
+        let u = q.dot(along);
+        extent = Some(extent.map_or((u, u), |(lo, hi)| (lo.min(u), hi.max(u))));
+    };
+    for k in 0..3 {
+        let (a, b) = (k, (k + 1) % 3);
+        if d[a] == 0.0 {
+            add(t[a]);
+        }
+        if (d[a] < 0.0 && d[b] > 0.0) || (d[a] > 0.0 && d[b] < 0.0) {
+            add(t[a] + (t[b] - t[a]) * (d[a] / (d[a] - d[b])));
+        }
+    }
+    extent
+}
+
+/// The distance from `p` to the closed triangle `t`, which is not
+/// degenerate.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "t, p and n are the triangle, the point and the normal"
+)]
+fn distance_to_triangle(t: [DVec3; 3], p: DVec3) -> f64 {
+    let n = (t[1] - t[0]).cross(t[2] - t[0]);
+    let over = (0..3).all(|k| (t[(k + 1) % 3] - t[k]).cross(p - t[k]).dot(n) >= 0.0);
+    if over {
+        return ((p - t[0]).dot(n) / n.length()).abs();
+    }
+    (0..3)
+        .map(|k| {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            let along = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+            (a + (b - a) * along - p).length()
+        })
+        .fold(f64::INFINITY, f64::min)
 }
 
 /// A bounding volume hierarchy over boxes, split at the median along the
@@ -813,6 +1085,68 @@ mod tests {
 
     fn p(x: f64, y: f64, z: f64) -> Point3 {
         Point3::from_mm(x, y, z)
+    }
+
+    /// The closed polygon through `corners`, each side traced at 16 points
+    /// as the validity check traces edges.
+    fn traced(corners: &[[f64; 2]]) -> Vec<[f64; 2]> {
+        let n = corners.len();
+        (0..n)
+            .flat_map(|k| {
+                let (a, b) = (corners[k], corners[(k + 1) % n]);
+                (0..16).map(move |i| {
+                    let f = f64::from(i) / 16.0;
+                    [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]
+                })
+            })
+            .collect()
+    }
+
+    /// Step 12 on the 4 × 4 square and holes with the given corners.
+    fn layout(holes: &[&[[f64; 2]]]) -> Result<(), TopoError> {
+        let mut polygons = vec![traced(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]])];
+        polygons.extend(holes.iter().map(|corners| traced(corners)));
+        let ids: Vec<LoopId> = (0..polygons.len())
+            .map(|k| LoopId(u32::try_from(k).unwrap()))
+            .collect();
+        check_face_loops(FaceId(0), &ids, &polygons, [None; 2], [1.0; 2])
+    }
+
+    #[test]
+    fn loops_may_touch() {
+        // Along a stretch of the outer loop, with a corner on it, and two
+        // holes tip to tip.
+        layout(&[&[[2.0, 1.0], [2.0, 3.0], [4.0, 3.0], [4.0, 1.0]]]).unwrap();
+        layout(&[&[[2.0, 1.0], [2.0, 3.0], [4.0, 2.0]]]).unwrap();
+        layout(&[
+            &[[1.0, 1.0], [1.0, 3.0], [2.0, 2.0]],
+            &[[3.0, 1.0], [2.0, 2.0], [3.0, 3.0]],
+        ])
+        .unwrap();
+        // A corner past the outer loop by rounding only.
+        let past = 4.0 + 1e3 * f64::EPSILON;
+        layout(&[&[[2.0, 1.0], [2.0, 3.0], [past, 2.0]]]).unwrap();
+    }
+
+    #[test]
+    fn loops_that_cross_are_rejected() {
+        // Through the outer loop at trace points, by a corner past it, and
+        // two holes crossing.
+        let crossing = |first, second| TopoError::CrossingLoops {
+            face: FaceId(0),
+            first: LoopId(first),
+            second: LoopId(second),
+        };
+        let wide = layout(&[&[[3.0, 1.0], [3.0, 3.0], [5.0, 3.0], [5.0, 1.0]]]);
+        assert_eq!(wide, Err(crossing(0, 1)));
+        let past = 4.0 + 2.0 * tol::CONTACT_DEPTH.mm();
+        let poking = layout(&[&[[2.0, 1.0], [2.0, 3.0], [past, 2.0]]]);
+        assert_eq!(poking, Err(crossing(0, 1)));
+        let holes = layout(&[
+            &[[1.0, 1.0], [1.0, 3.0], [3.0, 2.0]],
+            &[[3.0, 1.0], [1.5, 2.0], [3.0, 3.0]],
+        ]);
+        assert_eq!(holes, Err(crossing(1, 2)));
     }
 
     const FLOOR: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]];

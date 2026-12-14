@@ -1286,39 +1286,97 @@ fn crossing_faces_are_rejected() {
 }
 
 #[test]
-fn touching_shells_are_rejected() {
-    // Two solids face to face.
-    let error = two_boxes([2.0, 0.0, 0.0]).build().unwrap_err();
-    assert!(
-        matches!(error, TopoError::SelfIntersection { .. }),
-        "{error:?}"
-    );
+fn touching_shells_are_valid() {
+    // Two solids face to face, along an edge and at a vertex: what the
+    // planar boolean keeps of a union of such operands (ADR 0011).
+    for shift in [
+        [2.0, 0.0, 0.0],
+        [2.0, 3.0, 0.0],
+        [2.0, 3.0, 4.0],
+        [2.0, 1.0, 4.0],
+    ] {
+        two_boxes(shift).build().unwrap();
+    }
     // A void touching its shell from inside, over an area and at a corner.
     for shift in [[-0.5, 0.0, 0.0], [-0.5, -1.0, -1.0]] {
-        let error = box_with_voids(&[small_box(shift, 1.0)])
-            .build()
-            .unwrap_err();
-        assert!(
-            matches!(error, TopoError::SelfIntersection { .. }),
-            "{shift:?}: {error:?}"
-        );
+        box_with_voids(&[small_box(shift, 1.0)]).build().unwrap();
     }
     // Two voids touching at a corner.
-    let error = box_with_voids(&[small_box([0.0; 3], 0.5), small_box([0.5, 0.5, 1.0], 0.5)])
+    box_with_voids(&[small_box([0.0; 3], 0.5), small_box([0.5, 0.5, 1.0], 0.5)])
+        .build()
+        .unwrap();
+}
+
+/// `points` turned by 0.7 rad about (1, 2, 3) through the origin, so that
+/// faces that met exactly meet only to rounding.
+fn turned(points: &[Point3]) -> Vec<Point3> {
+    let axis = UnitVector3::new(Vector3::from_mm(1.0, 2.0, 3.0)).unwrap();
+    let turn = RigidTransform::rotation(axis, Angle::from_radians(0.7));
+    points.iter().map(|&q| turn.transform_point(q)).collect()
+}
+
+/// The 2 × 3 × 4 box and shells with the given corners and faces, all
+/// [`turned`]: each a second solid, or with `void` a void of the box.
+fn turned_box_with(shells: &[(Vec<Point3>, bool)]) -> BodyBuilder {
+    let mut b = polyhedron(&turned(&box_points()), &BOX);
+    for (points, void) in shells {
+        let shell = if *void {
+            b.add_shell(SolidId(0)).unwrap()
+        } else {
+            let solid = b.add_solid().unwrap();
+            b.add_shell(solid).unwrap()
+        };
+        let faces = if *void { &INSIDE_OUT_BOX } else { &BOX };
+        add_polyhedron(&mut b, shell, &turned(points), faces);
+    }
+    b
+}
+
+#[test]
+fn shells_touching_to_rounding_are_valid() {
+    // Turned, the touching faces are coplanar and the touching vertices lie
+    // on the other faces only to rounding, a few units in the last place in
+    // or out, as in boolean results whose operands touch.
+    for shift in [
+        [2.0, 0.0, 0.0],
+        [2.0, 3.0, 0.0],
+        [2.0, 3.0, 4.0],
+        [2.0, 1.0, 4.0],
+    ] {
+        turned_box_with(&[(shifted(&box_points(), shift), false)])
+            .build()
+            .unwrap();
+    }
+    // A smaller box against a face, and a void against the shell.
+    turned_box_with(&[(small_box([1.5, 0.0, 0.0], 1.0), false)])
+        .build()
+        .unwrap();
+    for shift in [[-0.5, 0.0, 0.0], [-0.5, -1.0, -1.0]] {
+        turned_box_with(&[(small_box(shift, 1.0), true)])
+            .build()
+            .unwrap();
+    }
+}
+
+#[test]
+fn only_crossings_deeper_than_the_contact_depth_are_reported() {
+    let depth = tol::CONTACT_DEPTH.mm();
+    two_boxes([2.0 - depth / 2.0, 0.5, 0.5]).build().unwrap();
+    let error = two_boxes([2.0 - 2.0 * depth, 0.5, 0.5])
         .build()
         .unwrap_err();
     assert!(
         matches!(error, TopoError::SelfIntersection { .. }),
         "{error:?}"
     );
-}
-
-#[test]
-fn solids_may_touch_along_an_edge_or_at_a_vertex() {
-    // What the planar boolean keeps of a union of such operands (ADR 0011).
-    for shift in [[2.0, 3.0, 0.0], [2.0, 3.0, 4.0], [2.0, 1.0, 4.0]] {
-        two_boxes(shift).build().unwrap();
-    }
+    // Turned, a real crossing is still reported.
+    let error = turned_box_with(&[(shifted(&box_points(), [1.0, 1.0, 1.0]), false)])
+        .build()
+        .unwrap_err();
+    assert!(
+        matches!(error, TopoError::SelfIntersection { .. }),
+        "{error:?}"
+    );
 }
 
 #[test]

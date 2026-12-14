@@ -73,17 +73,17 @@ impl Body {
     ///     [`props::mass_properties`](crate::props::mass_properties), refined
     ///     until its error bound is within the same resolution.
     ///
-    /// 12. The loops of each face, traced in its parameter plane, neither
-    ///     cross nor touch one another or themselves; every hole lies inside
-    ///     the outer loop and outside the other holes
+    /// 12. The loops of each face, traced in its parameter plane, do not
+    ///     cross one another or themselves, though they may touch; every
+    ///     hole lies inside the outer loop and outside the other holes
     ///     ([`TopoError::CrossingLoops`], [`TopoError::HoleOutsideFace`],
     ///     [`TopoError::NestedHoles`]).
-    /// 13. Faces meet only along the edges and at the vertices they share,
-    ///     and shells of one solid do not touch; solids may touch at points
-    ///     and along lines, but not over an area or across each other
-    ///     ([`TopoError::SelfIntersection`]). Decided with exact predicates
-    ///     on the body's tessellation; an intersection involving a curved
-    ///     face or edge is confirmed at [`tol::ChordDeviation::FINEST`].
+    /// 13. No two faces cross deeper than [`tol::CONTACT_DEPTH`]; faces and
+    ///     shells may touch ([`TopoError::SelfIntersection`]). Found with
+    ///     exact predicates on the body's tessellation and confirmed against
+    ///     the depth; an intersection involving a curved face or edge is
+    ///     confirmed at [`tol::ChordDeviation::FINEST`], beyond the facets'
+    ///     own error there.
     /// 14. Each void lies inside its solid's outer shell and outside its
     ///     other voids, and no solid lies inside the material of another
     ///     ([`TopoError::VoidOutsideShell`], [`TopoError::NestedVoids`],
@@ -92,7 +92,7 @@ impl Body {
     /// Steps 1 to 6 make each shell a closed, oriented 2-manifold; steps 7
     /// to 11 compare the topology with the geometry within
     /// [`tol::LINEAR_RESOLUTION`]; steps 12 to 14 place loops, faces and
-    /// shells relative to each other (ADR 0013). Within a step, entities are
+    /// shells relative to each other (ADR 0013, ADR 0017). Within a step, entities are
     /// checked in id order.
     ///
     /// Not checked here: the orientation of a loop that passes through two
@@ -101,7 +101,7 @@ impl Body {
     /// apart. For the same reason steps 11 and 12 skip such a shell or face,
     /// and step 13 fails on it with the tessellation's error. Step 13 does
     /// not find curved faces that cross by less than about
-    /// [`tol::MIN_CHORD_DEVIATION`], or touch along a tangent.
+    /// [`tol::MIN_CHORD_DEVIATION`].
     ///
     /// # Errors
     ///
@@ -393,7 +393,11 @@ impl Body {
         for ((face_id, face), traced) in self.faces().zip(polygons) {
             if let Some(traced) = traced {
                 let surface = self.surface_of(face)?;
-                check_face_loops(face_id, &face.loops, traced, periods(surface))?;
+                let scale = traced.iter().flatten().fold([0.0_f64; 2], |most, &[u, v]| {
+                    let (du, dv) = surface.derivatives(u, v);
+                    [most[0].max(du.length().mm()), most[1].max(dv.length().mm())]
+                });
+                check_face_loops(face_id, &face.loops, traced, periods(surface), scale)?;
             }
         }
         Ok(())
