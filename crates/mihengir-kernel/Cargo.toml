@@ -15,6 +15,7 @@ boolmesh.workspace = true
 glam.workspace = true
 libm.workspace = true
 robust.workspace = true
+spade.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

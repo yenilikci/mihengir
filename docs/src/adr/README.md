@@ -39,3 +39,4 @@ What becomes easier or harder, and what follow-up work this creates.
 | [0004](0004-boolean-engine-decision-gate.md) | Boolean engine decision gate | accepted |
 | [0005](0005-publish-only-from-a-public-repository.md) | Publish only from a public repository | accepted |
 | [0006](0006-b-rep-topology-representation.md) | B-rep topology representation | accepted |
+| [0007](0007-tessellation-method-and-proxy-size.md) | Tessellation method and proxy triangle size | accepted |

@@ -54,8 +54,8 @@
 //! 2-manifold whose topology agrees with its geometry within
 //! [`tol::LINEAR_RESOLUTION`](crate::tol::LINEAR_RESOLUTION), and reports the
 //! first defect as a [`TopoError`] with the entities involved and, for
-//! geometric defects, the measured distance or area. Self-intersection is
-//! not checked yet: it needs a tessellation.
+//! geometric defects, the measured distance or area. Self-intersection and
+//! the outward orientation of whole shells are not checked yet (ADR 0007).
 //!
 //! # Determinism
 //!
@@ -74,6 +74,7 @@
 mod body;
 mod builder;
 mod naming;
+pub(crate) mod outline;
 mod validity;
 
 #[cfg(test)]

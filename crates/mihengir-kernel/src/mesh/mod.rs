@@ -13,8 +13,14 @@ use glam::DVec3;
 use crate::math::{Area, Point3, Volume};
 use crate::tol;
 
+mod tessellate;
 #[cfg(test)]
 mod tests;
+
+pub use tessellate::{
+    DEFAULT_TRIANGLE_BUDGET, PROXY_EDGES_PER_EXTENT, Tessellation, TessellationError,
+    TessellationSettings, tessellate,
+};
 
 /// The source of a triangle: an opaque id of the face it was tessellated
 /// from.
