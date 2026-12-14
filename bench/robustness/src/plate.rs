@@ -13,11 +13,14 @@
 //! proxy triangles decides the running time (ADR 0004).
 
 use core::f64::consts::{PI, TAU};
+use std::error::Error;
 
 use glam::{DMat3, DVec3};
-use mihengir_kernel::math::Point3;
-use mihengir_kernel::mesh::{SourceTag, TriMesh};
+use mihengir_kernel::math::{Length, Point3};
+use mihengir_kernel::mesh::{SourceTag, TessellationSettings, TriMesh, tessellate};
+use mihengir_kernel::ops;
 use mihengir_kernel::tol::ChordDeviation;
+use mihengir_kernel::topo::FeatureId;
 
 use crate::solid::ConvexSolid;
 
@@ -88,6 +91,68 @@ pub fn plate(holes: u32, cells: u32) -> Plate {
         expected_volume: SIDE * SIDE * THICKNESS
             - f64::from(holes * holes) * polygon_area * THICKNESS,
     }
+}
+
+/// The same benchmark built from B-reps: the plate an [`ops::cuboid`], each
+/// hole an [`ops::cylinder`] 2 mm longer than the plate is thick, both
+/// tessellated with [`TessellationSettings::boolean_proxy`] for the plate's
+/// side, which bounds proxy edges to 10 mm. This is the layout the
+/// tessellation must keep under the budget (ADR 0004, ADR 0007).
+///
+/// The hole is tessellated once and translated to each grid point; each copy
+/// gets its own tags. `expected_volume` is the exact volume of the B-rep
+/// result; the proxy result differs from it by up to the chord deviation
+/// times the area of the hole walls.
+///
+/// # Errors
+///
+/// If a primitive or its tessellation fails.
+pub fn tessellated_plate(holes: u32) -> Result<Plate, Box<dyn Error>> {
+    let mm = Length::from_mm;
+    let settings = TessellationSettings::boolean_proxy(mm(SIDE))?;
+    let feature = FeatureId::new(1);
+    let slab = tessellate(
+        &ops::cuboid(feature, mm(SIDE), mm(SIDE), mm(THICKNESS))?,
+        &settings,
+    )?
+    .into_mesh();
+    let hole = tessellate(
+        &ops::cylinder(feature, mm(HOLE_RADIUS), mm(THICKNESS + 2.0))?,
+        &settings,
+    )?
+    .into_mesh();
+    let tag_span = 1 + hole.tags().iter().map(|t| t.get()).max().unwrap_or(0);
+    let first_tag = 1 + slab.tags().iter().map(|t| t.get()).max().unwrap_or(0);
+    let pitch = SIDE / f64::from(holes);
+    let mut hole_mesh = TriMesh::empty();
+    for i in 0..holes {
+        for j in 0..holes {
+            let offset = DVec3::new(
+                pitch * (f64::from(i) + 0.5),
+                pitch * (f64::from(j) + 0.5),
+                -1.0,
+            );
+            let positions = hole
+                .positions()
+                .iter()
+                .map(|p| Point3::from_mm_dvec3(p.to_mm_dvec3() + offset))
+                .collect();
+            let tag = first_tag + (i * holes + j) * tag_span;
+            let tags = hole
+                .tags()
+                .iter()
+                .map(|t| SourceTag::new(tag + t.get()))
+                .collect();
+            let copy = TriMesh::new(positions, hole.triangles().to_vec(), tags)?;
+            hole_mesh = append(&hole_mesh, &copy);
+        }
+    }
+    Ok(Plate {
+        plate: slab,
+        holes: hole_mesh,
+        expected_volume: SIDE * SIDE * THICKNESS
+            - f64::from(holes * holes) * PI * HOLE_RADIUS * HOLE_RADIUS * THICKNESS,
+    })
 }
 
 /// The plate as a closed mesh: top (tag 0) and bottom (tag 1) split into

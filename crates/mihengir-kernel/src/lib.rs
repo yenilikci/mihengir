@@ -8,7 +8,7 @@
 //! - [`math`]: unit-carrying scalars, points and vectors, frames and rigid
 //!   transforms, intervals, exact predicates and a damped Newton solver.
 //! - [`mesh`]: indexed triangle meshes with per-triangle source tags, a
-//!   closed-manifold check and signed volume.
+//!   closed-manifold check, signed volume, and the tessellation of bodies.
 //! - [`boolean`]: the manifold mesh boolean on proxy meshes, with source
 //!   tags carried through to the result.
 //! - [`geom`]: analytic surfaces and curves with evaluation, normals,
@@ -17,10 +17,13 @@
 //! - [`topo`]: boundary-representation topology in arenas with typed ids,
 //!   a builder, rigid transforms, face origins for naming and the validity
 //!   check.
+//! - [`ops`]: modelling operations, starting with the primitives (cuboid,
+//!   cylinder, cone, sphere, torus).
 
 pub mod boolean;
 pub mod geom;
 pub mod math;
 pub mod mesh;
+pub mod ops;
 pub mod tol;
 pub mod topo;

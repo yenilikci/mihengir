@@ -2,6 +2,7 @@
 
 use glam::DVec3;
 
+use super::outline::{Outline, Sample, outline, periods, signed_area};
 use super::{Body, CoedgeId, Edge, Face, Loop, TopoError, VertexId};
 use crate::geom::{ParametricCurve, ParametricSurface, Sense, Surface};
 use crate::math::Length;
@@ -64,9 +65,10 @@ impl Body {
     /// [`tol::LINEAR_RESOLUTION`]. Within a step, entities are checked in
     /// id order.
     ///
-    /// Not checked here: self-intersection, which needs a tessellation; that
-    /// holes lie inside their outer loop; that each shell as a whole faces
-    /// outward, and voids inward, which needs its signed volume; and the
+    /// Not checked here (ADR 0007): self-intersection, which a tessellation
+    /// can only approximate; that holes lie inside their outer loop; that
+    /// each shell as a whole faces outward, and voids inward, which needs
+    /// its exact signed volume; and the
     /// orientation of a loop that passes through two or more singular points
     /// of its surface, such as both poles of a sphere, whose parameter-plane
     /// trace does not tell its two sides apart.
@@ -306,7 +308,10 @@ impl Body {
             for (index, &loop_id) in face.loops.iter().enumerate() {
                 let samples = self.trace(surface, &self.loops[loop_id.index()])?;
                 let area = match outline(&samples, periods(surface)) {
-                    Outline::Polygon(points) => signed_area(&points),
+                    Outline::Polygon(corners) => {
+                        let points: Vec<[f64; 2]> = corners.iter().map(|c| c.at).collect();
+                        signed_area(&points)
+                    }
                     Outline::Winds => {
                         return Err(TopoError::LoopWindsAroundSurface {
                             face: face_id,
@@ -350,11 +355,7 @@ impl Body {
             // The end of the coedge is the start of the next one.
             for k in 0..SAMPLES_PER_EDGE {
                 let projection = surface.project(edge.curve.point(along(from, to, k)))?;
-                let (du, _) = surface.derivatives(projection.u, projection.v);
-                samples.push(Sample {
-                    at: [projection.u, projection.v],
-                    singular: du.length() <= tol::LINEAR_RESOLUTION,
-                });
+                samples.push(Sample::on(surface, projection.u, projection.v));
             }
         }
         Ok(samples)
@@ -395,155 +396,4 @@ fn spans_whole_curve(edge: &Edge) -> bool {
     let speed = edge.curve.derivative(edge.range.start).length();
     tol::parameter_resolution(speed)
         .is_ok_and(|resolution| (edge.range.end - edge.range.start - period).abs() <= resolution)
-}
-
-/// A point of a loop traced in its face's parameter plane.
-#[derive(Clone, Copy, Debug)]
-struct Sample {
-    /// The parameters (u, v), each in its domain.
-    at: [f64; 2],
-    /// Whether the surface's u derivative vanishes there, as at the poles of
-    /// a sphere or the apex of a cone, so that u is arbitrary.
-    singular: bool,
-}
-
-/// What tracing a loop in the parameter plane gives.
-enum Outline {
-    /// A closed polygon whose winding is the loop's.
-    Polygon(Vec<[f64; 2]>),
-    /// The loop goes around a periodic direction of the surface, so it bounds
-    /// no region of the parameter plane.
-    Winds,
-    /// The loop passes through two or more singular points, where the trace
-    /// may jump by a period that the samples do not determine.
-    Undetermined,
-}
-
-fn periods(surface: &Surface) -> [Option<f64>; 2] {
-    [surface.domain_u().period(), surface.domain_v().period()]
-}
-
-/// `raw` shifted by whole periods to lie nearest to `previous`, coordinate by
-/// coordinate.
-fn unwrap(previous: [f64; 2], raw: [f64; 2], periods: [Option<f64>; 2]) -> [f64; 2] {
-    [0, 1].map(|i| match periods[i] {
-        Some(period) => raw[i] + period * ((previous[i] - raw[i]) / period).round(),
-        None => raw[i],
-    })
-}
-
-/// The loop through `samples` as a polygon in the parameter plane.
-///
-/// Periodic parameters are unwrapped by continuity from one sample to the
-/// next. Without a singular sample, the trace must come back to where it
-/// started: a loop that does not bounds no region and winds around the
-/// surface. At a single singular sample u is arbitrary, so the trace starts
-/// and ends there and closes along the singular line, at the sample's v.
-fn outline(samples: &[Sample], periods: [Option<f64>; 2]) -> Outline {
-    let singular: Vec<usize> = (0..samples.len())
-        .filter(|&i| samples[i].singular)
-        .collect();
-    match singular[..] {
-        [] => {
-            let Some(first) = samples.first() else {
-                return Outline::Undetermined;
-            };
-            let mut points = vec![first.at];
-            let mut previous = first.at;
-            for sample in &samples[1..] {
-                previous = unwrap(previous, sample.at, periods);
-                points.push(previous);
-            }
-            let back = unwrap(previous, first.at, periods);
-            let winds = (0..2)
-                .any(|i| periods[i].is_some_and(|p| ((back[i] - first.at[i]) / p).round() != 0.0));
-            if winds {
-                Outline::Winds
-            } else {
-                Outline::Polygon(points)
-            }
-        }
-        [pole] => {
-            let rest: Vec<Sample> = samples[pole + 1..]
-                .iter()
-                .chain(&samples[..pole])
-                .copied()
-                .collect();
-            let Some(first) = rest.first() else {
-                return Outline::Undetermined;
-            };
-            let v = samples[pole].at[1];
-            let on_line = |at: [f64; 2]| unwrap(at, [at[0], v], periods);
-            let mut points = vec![on_line(first.at), first.at];
-            let mut previous = first.at;
-            for sample in &rest[1..] {
-                previous = unwrap(previous, sample.at, periods);
-                points.push(previous);
-            }
-            points.push(on_line(previous));
-            Outline::Polygon(points)
-        }
-        _ => Outline::Undetermined,
-    }
-}
-
-/// The signed area of a closed polygon, positive if it runs
-/// counter-clockwise. Coordinates are taken relative to the first vertex.
-fn signed_area(points: &[[f64; 2]]) -> f64 {
-    let Some(&[x0, y0]) = points.first() else {
-        return 0.0;
-    };
-    let following = points.iter().cycle().skip(1);
-    let twice: f64 = points
-        .iter()
-        .zip(following)
-        .map(|(&[xa, ya], &[xb, yb])| (xa - x0) * (yb - y0) - (xb - x0) * (ya - y0))
-        .sum();
-    twice / 2.0
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn sample(u: f64, v: f64) -> Sample {
-        Sample {
-            at: [u, v],
-            singular: false,
-        }
-    }
-
-    #[test]
-    fn the_unit_square_has_unit_area() {
-        let square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-        assert_eq!(signed_area(&square), 1.0);
-        let mut clockwise = square;
-        clockwise.reverse();
-        assert_eq!(signed_area(&clockwise), -1.0);
-    }
-
-    #[test]
-    fn unwrapping_follows_the_nearest_period() {
-        let tau = core::f64::consts::TAU;
-        let periods = [Some(tau), None];
-        assert_eq!(unwrap([6.0, 1.0], [0.1, 2.0], periods), [0.1 + tau, 2.0]);
-        assert_eq!(unwrap([0.1, 1.0], [6.0, 2.0], periods), [6.0 - tau, 2.0]);
-        assert_eq!(unwrap([3.0, 1.0], [2.0, 2.0], periods), [2.0, 2.0]);
-    }
-
-    #[test]
-    fn a_trace_around_the_period_winds() {
-        let tau = core::f64::consts::TAU;
-        let samples: Vec<Sample> = (0..8)
-            .map(|k| sample(f64::from(k) * tau / 8.0, 0.0))
-            .collect();
-        assert!(matches!(
-            outline(&samples, [Some(tau), None]),
-            Outline::Winds
-        ));
-        assert!(matches!(
-            outline(&samples, [None, None]),
-            Outline::Polygon(_)
-        ));
-    }
 }

@@ -272,6 +272,29 @@ impl ChordDeviation {
     pub const fn length(self) -> Length {
         self.0
     }
+
+    /// Largest distance allowed at the midpoint of a tessellation edge,
+    /// between the chord and the exact geometry: 3/4 of the deviation.
+    ///
+    /// **Bounds** the distance from the midpoint of a triangle edge to the
+    /// surface, and from the midpoint of a chord of an edge curve to the
+    /// curve.
+    ///
+    /// **Why** 3/4: where the gap between a flat triangle and its patch of
+    /// surface is quadratic, it vanishes at the corners and equals
+    /// 4 (*m*₁ λ₂ λ₃ + *m*₂ λ₃ λ₁ + *m*₃ λ₁ λ₂) in barycentric coordinates,
+    /// with *m*ᵢ its value at the midpoint of the edge opposite corner *i*.
+    /// The products sum to at most 1/3, so the gap stays within 4/3 of the
+    /// largest midpoint value, and within the deviation when that value is
+    /// within 3/4 of it. Third-order terms are not covered; they shrink
+    /// faster than the deviation.
+    ///
+    /// **Used** by [`mesh::tessellate`](crate::mesh::tessellate) to sample
+    /// edges and to refine triangles.
+    #[must_use]
+    pub fn midpoint_target(self) -> Length {
+        self.0 * 0.75
+    }
 }
 
 /// An invalid tolerance request.
