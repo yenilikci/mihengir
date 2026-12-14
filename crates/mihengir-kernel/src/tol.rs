@@ -189,6 +189,69 @@ pub const MASS_PROPERTIES_ACCURACY: f64 = 1e-9;
 /// **Used** by [`ChordDeviation::new`].
 pub const MIN_CHORD_DEVIATION: Length = Length::from_mm(100.0 * LINEAR_RESOLUTION.mm());
 
+/// Distance by which the boolean pre-pass moves a proxy face off a face of
+/// the other operand that lies on the same plane: 1e-4 mm.
+///
+/// **Bounds** how far the pre-pass (plan section 3.2, step 1) offsets the
+/// proxy mesh of a face of the second operand whose plane is interned with
+/// a plane of the first, so that the engine never sees two faces that are
+/// coplanar only to rounding. The offset exists only in the proxy:
+/// re-anchoring puts every vertex back on the exact planes. The pre-pass
+/// uses less where a distinct parallel plane is closer (ADR 0011).
+///
+/// **Why** 100 × [`LINEAR_RESOLUTION`]: two planes that intern lie within
+/// [`SURFACE_COINCIDENCE`] of each other, so after the offset their proxies
+/// are at least 99% of it apart, about 7e6 units in the last place of a
+/// coordinate at [`MAX_MODEL_EXTENT`], far beyond the rounding that made
+/// them only nearly coplanar. It stays a hundred times below
+/// [`ChordDeviation::BOOLEAN_PROXY`], the accuracy the proxy promises
+/// anyway, so it never resolves a feature the proxy could not.
+///
+/// **Used** by [`boolean::boolean`](crate::boolean::boolean).
+pub const PROXY_OFFSET: Length = Length::from_mm(100.0 * LINEAR_RESOLUTION.mm());
+
+/// Distance from the boundary of a solid within which a point is not
+/// classified: equal to [`LINEAR_RESOLUTION`].
+///
+/// **Bounds** the membership test of a boolean (plan section 3.2, step 5):
+/// a sample point closer than this to the boundary of an operand or of the
+/// result is ambiguous, and another point is chosen.
+///
+/// **Why** equal to the linear resolution: a point farther than that from
+/// every boundary lies inside or outside each solid whatever the geometry
+/// does within its tolerance, so the classification is certain. A slab
+/// thinner than 2 × [`LINEAR_RESOLUTION`], which
+/// [`Body::check`](crate::topo::Body::check) rejects as flat, holds no
+/// unambiguous point at all, so the test cannot tell it from nothing; a
+/// slab the check accepts holds unambiguous points from 3 ×
+/// [`LINEAR_RESOLUTION`] up. It is independent of [`PROXY_OFFSET`] and a
+/// hundred times finer.
+///
+/// **Used** by [`boolean::boolean`](crate::boolean::boolean).
+pub const MEMBERSHIP_TOLERANCE: Length = LINEAR_RESOLUTION;
+
+/// Smallest conditioning of three planes for their intersection to be a
+/// vertex: equal to [`ANGULAR_RESOLUTION`] in radians, 1e-11.
+///
+/// **Bounds** the absolute value of the determinant of the unit normals of
+/// three planes, the volume of the parallelepiped they span, below which
+/// re-anchoring (plan section 3.2, step 4) does not compute a vertex as
+/// their intersection.
+///
+/// **Why** equal to the angular resolution: two planes closer than that in
+/// angle are parallel to the kernel, and planes that stay within
+/// [`SURFACE_COINCIDENCE`] of each other across the operands are interned
+/// as one before (ADR 0011), so a smaller determinant has no meaning. Above
+/// it, nearly parallel planes still meet, and their intersection moves by
+/// the planes' rounding divided by the determinant, along the planes
+/// themselves: the vertex stays within [`LINEAR_RESOLUTION`] of each of
+/// them, which re-anchoring checks, together with its distance from the
+/// proxy vertex.
+///
+/// **Used** by [`boolean::boolean`](crate::boolean::boolean), to re-anchor
+/// vertices, and in its membership test.
+pub const MIN_VERTEX_CONDITIONING: f64 = ANGULAR_RESOLUTION.radians();
+
 /// Parameter-space tolerance for a curve or surface parameter.
 ///
 /// `speed` is how far the point moves per unit of the parameter, the norm of
@@ -357,6 +420,12 @@ const _: () = {
     assert!(ChordDeviation::BOOLEAN_PROXY.0.mm() <= ChordDeviation::PREVIEW.0.mm());
     assert!(ANGULAR_RESOLUTION.radians() < MIN_SPANNING_ANGLE.radians());
     assert!(1e4 * f64::EPSILON < MASS_PROPERTIES_ACCURACY);
+    assert!(SURFACE_COINCIDENCE.mm() < PROXY_OFFSET.mm());
+    assert!(PROXY_OFFSET.mm() < ChordDeviation::BOOLEAN_PROXY.0.mm());
+    assert!(MEMBERSHIP_TOLERANCE.mm() <= LINEAR_RESOLUTION.mm());
+    assert!(MEMBERSHIP_TOLERANCE.mm() < PROXY_OFFSET.mm());
+    assert!(ANGULAR_RESOLUTION.radians() <= MIN_VERTEX_CONDITIONING);
+    assert!(MIN_VERTEX_CONDITIONING < 1.0);
 };
 
 #[cfg(test)]

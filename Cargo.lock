@@ -302,6 +302,11 @@ dependencies = [
 [[package]]
 name = "mihengir-io"
 version = "0.0.0"
+dependencies = [
+ "glam 0.34.3",
+ "mihengir-kernel",
+ "thiserror",
+]
 
 [[package]]
 name = "mihengir-kernel"
