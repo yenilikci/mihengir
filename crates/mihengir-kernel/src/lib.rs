@@ -11,8 +11,12 @@
 //!   closed-manifold check and signed volume.
 //! - [`boolean`]: the manifold mesh boolean on proxy meshes, with source
 //!   tags carried through to the result.
+//! - [`geom`]: analytic surfaces and curves with evaluation, normals,
+//!   projection and rigid transforms, and a registry that interns
+//!   coincident surfaces.
 
 pub mod boolean;
+pub mod geom;
 pub mod math;
 pub mod mesh;
 pub mod tol;
