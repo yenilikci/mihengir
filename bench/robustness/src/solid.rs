@@ -116,6 +116,13 @@ impl ConvexSolid {
         self.faces.len()
     }
 
+    /// The faces, each a list of vertex indices counter-clockwise seen
+    /// from outside.
+    #[must_use]
+    pub fn faces(&self) -> &[Vec<u32>] {
+        &self.faces
+    }
+
     /// The vertices.
     #[must_use]
     pub fn points(&self) -> &[DVec3] {

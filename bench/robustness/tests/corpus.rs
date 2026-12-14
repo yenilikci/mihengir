@@ -6,14 +6,19 @@
 //! deterministic there, or that its output changed.
 //!
 //! The full corpus of 10,000 pairs is ignored by default. It pins the cases
-//! the engine is known to fail, so that a fix or a new failure shows. Run it
-//! with
+//! the engine is known to fail, so that a fix or a new failure shows.
+//!
+//! The same corpus runs through the full boolean pipeline (plan section 3.2,
+//! ADR 0011): a CI subset with its own pinned hash, and the full corpus of
+//! three seeds, ignored, which must never give a wrong body and pins the
+//! operations that end in a typed error. Run them all with
 //!
 //! ```text
 //! cargo test --release -p mihengir-bench-robustness --test corpus -- --ignored --nocapture
 //! ```
 
 use mihengir_bench_robustness::check::run;
+use mihengir_bench_robustness::pipeline;
 
 /// The corpus seed: "mihengir" in ASCII.
 const SEED: u64 = 0x6D69_6865_6E67_6972;
@@ -63,5 +68,65 @@ fn more_seeds_fail_only_the_known_cases() {
         println!("seed {seed}: {summary}");
         let failed: Vec<u64> = summary.failures.iter().map(|f| f.index).collect();
         assert_eq!(failed, known, "seed {seed}: {summary}");
+    }
+}
+
+/// Cases in the pipeline's CI subset: 10 per family.
+const PIPELINE_CI_CASES: u64 = 40;
+
+/// The hash of every output of the pipeline's CI subset, identical on every
+/// platform.
+const PIPELINE_CI_HASH: u64 = 0x7B2A_246E_1F72_AFF4;
+
+#[test]
+fn pipeline_ci_subset_is_exact_with_the_pinned_output() {
+    let summary = pipeline::run(SEED, 0..PIPELINE_CI_CASES);
+    println!("{summary}");
+    assert!(summary.misses.is_empty(), "{summary}");
+    assert_eq!(
+        summary.hash, PIPELINE_CI_HASH,
+        "the output bits changed:\n{summary}"
+    );
+}
+
+/// The operations of the full corpus that end in a typed error on the
+/// pipeline, one per line as `seed case operation` (ADR 0011). No
+/// operation may end in a wrong body.
+const PIPELINE_KNOWN_ERRORS: &str = include_str!("pipeline_known_errors.txt");
+
+/// Runs the full corpus with `seed` through the pipeline and checks it
+/// against [`PIPELINE_KNOWN_ERRORS`].
+fn pipeline_full_corpus(seed: u64) {
+    let summary = pipeline::run(seed, 0..10_000);
+    println!("seed {seed}: {summary}");
+    let wrong: Vec<_> = summary
+        .misses
+        .iter()
+        .filter(|m| matches!(m.outcome, pipeline::Outcome::Wrong(_)))
+        .collect();
+    assert!(wrong.is_empty(), "seed {seed}: wrong bodies: {wrong:?}");
+    let found: Vec<String> = summary
+        .misses
+        .iter()
+        .map(|m| format!("{seed} {} {:?}", m.index, m.op))
+        .collect();
+    let known: Vec<&str> = PIPELINE_KNOWN_ERRORS
+        .lines()
+        .filter(|l| l.split(' ').next() == Some(seed.to_string().as_str()))
+        .collect();
+    assert_eq!(found, known, "seed {seed}: the typed errors changed");
+}
+
+#[test]
+#[ignore = "30,000 operations, about 7 min in release; see the module documentation"]
+fn pipeline_full_corpus_is_never_wrong_and_fails_only_the_known_operations() {
+    pipeline_full_corpus(SEED);
+}
+
+#[test]
+#[ignore = "60,000 operations, about 14 min in release; see the module documentation"]
+fn pipeline_more_seeds_are_never_wrong_and_fail_only_the_known_operations() {
+    for (seed, _) in MORE_SEEDS {
+        pipeline_full_corpus(seed);
     }
 }
