@@ -8,12 +8,16 @@
 //! when the median for 10 mm proxy cells, or for the plate tessellated by
 //! the kernel, exceeds the budget. The validity check of the exact plate
 //! body with 400 holes is timed too, but not gated (ADR 0013).
+//!
+//! The exact plate, a cuboid less 400 cylinders through the full boolean
+//! pipeline (ADR 0014), is timed and reported too; its time is not gated.
 
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+use mihengir_bench_robustness::exact_plate::exact_plate;
 use mihengir_bench_robustness::plate::{Plate, holed_plate, plate, tessellated_plate};
-use mihengir_kernel::boolean::{BooleanOp, mesh_boolean};
+use mihengir_kernel::boolean::{BooleanOp, boolean, mesh_boolean};
 
 const BUDGET: Duration = Duration::from_millis(500);
 const RUNS: usize = 5;
@@ -42,7 +46,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     gated.push(median);
-    if report_check().is_none() {
+    if report_check().is_none() || !time_exact() {
         return ExitCode::FAILURE;
     }
     if let Some(worst) = gated.into_iter().max()
@@ -109,4 +113,34 @@ fn report_check() -> Option<Duration> {
         times[RUNS - 1]
     );
     Some(times[RUNS / 2])
+}
+
+/// Times the exact plate through the full pipeline over [`RUNS`] runs and
+/// prints the median; false if it cannot be built or the boolean fails.
+fn time_exact() -> bool {
+    let p = match exact_plate(20) {
+        Ok(p) => p,
+        Err(error) => {
+            eprintln!("plate: exact: {error}");
+            return false;
+        }
+    };
+    let mut times = Vec::with_capacity(RUNS);
+    for _ in 0..RUNS {
+        let start = Instant::now();
+        let result = boolean(&p.plate, &p.holes, BooleanOp::Difference);
+        times.push(start.elapsed());
+        if let Err(error) = result {
+            eprintln!("plate: exact: {}: {error}", error.code());
+            return false;
+        }
+    }
+    times.sort_unstable();
+    println!(
+        "plate, 400 holes, exact bodies through the pipeline: median {:?} (min {:?}, max {:?})",
+        times[RUNS / 2],
+        times[0],
+        times[RUNS - 1]
+    );
+    true
 }
