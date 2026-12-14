@@ -291,6 +291,22 @@ fn primitive_facts_match_closed_forms() {
     }
 }
 
+/// A nearly cylindrical cone, whose apex lies about 4740 mm away, placed
+/// far from the origin: its inner integrals once started at the apex and
+/// cancelled to below rounding, so the integration ran out of panels.
+#[test]
+fn a_nearly_cylindrical_cone_far_away_converges() {
+    let primitive = Primitive::Cone {
+        bottom: 0.992_749_204_336_286,
+        top: 1.0,
+        height: 34.631_459_067_146_85,
+    };
+    let motion = RigidTransform::translation(Vector3::from_mm(0.0, 848.150_345_610_224, 0.0));
+    let body = primitive.build().unwrap().transformed(motion);
+    let props = mass_properties(&body).unwrap();
+    check(&props, &primitive.facts().moved(motion)).unwrap();
+}
+
 #[test]
 fn mass_properties_are_deterministic() {
     for primitive in samples() {

@@ -33,3 +33,4 @@
   - [0009 STL and GLB export](adr/0009-stl-and-glb-export.md)
   - [0010 Deterministic raster renderer](adr/0010-deterministic-raster-renderer.md)
   - [0011 Planar boolean pipeline](adr/0011-planar-boolean-pipeline.md)
+  - [0012 Cone inner integrals start on the face](adr/0012-cone-inner-integrals-start-on-the-face.md)

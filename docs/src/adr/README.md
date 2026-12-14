@@ -44,3 +44,4 @@ What becomes easier or harder, and what follow-up work this creates.
 | [0009](0009-stl-and-glb-export.md) | STL and GLB export | accepted |
 | [0010](0010-deterministic-raster-renderer.md) | Deterministic raster renderer | accepted |
 | [0011](0011-planar-boolean-pipeline.md) | Planar boolean pipeline | accepted |
+| [0012](0012-cone-inner-integrals-start-on-the-face.md) | Cone inner integrals start on the face | accepted |
