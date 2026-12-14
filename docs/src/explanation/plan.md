@@ -430,7 +430,7 @@ After 0.1: NURBS surfaces and freeform lofts, an implicit module for lattices an
 | General fillets (tier B) take longer than planned | high | Tier A ships first and covers most parts; tier B is a stretch goal |
 | Starlark does not build for WASM | low to medium | Gate in M2; Python-subset evaluator on `ruff_python_parser` |
 | Scope creep toward rigging, textures, rendering | high | Non-goals below; proposals go through an ADR |
-| Generated code outruns review | high | One task per PR, corpus-backed kernel changes, human review on kernel PRs |
+| Generated code outruns review | high | One task per PR, corpus-backed kernel changes, full-corpus check of each kernel change merged with `main`, maintainer approval of every merge (ADR 0019) |
 | Benchmark cost | medium | Start with a small fixed subset; scale when the harness is stable |
 | Name collision or trademark | low | Package registries, TÜRKPATENT and WIPO's Global Brand Database show no mark with this name (section 15). TMview was not searched |
 | MPL-2.0 dependency in a permissively licensed project | low | Used unmodified, listed in `deny.toml` and third-party notices |

@@ -14,7 +14,7 @@
 
 ## AI assistance
 
-<!-- Which AI tools helped and for what, or "none". See CONTRIBUTING.md. -->
+<!-- One line, for example "AI-assisted (code, tests, docs) from a maintainer brief." or "None.". See CONTRIBUTING.md. -->
 
 ## Not verified
 

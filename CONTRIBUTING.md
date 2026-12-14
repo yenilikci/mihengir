@@ -73,9 +73,10 @@ Design from published papers, standards and this project's documents. Do not rea
 
 AI tools may help write code, tests and documentation, under the same rules as any other contribution:
 
-- Say in the pull request description which tools you used and for what.
-- A human reviews and understands every line before it is submitted, and answers for it in review.
-- The change passes the same tests, lints and review as any other.
+- Disclose it in the pull request description with one line in the "AI assistance" section, for example: `AI-assisted (code, tests, docs) from a maintainer brief.` Write `None.` if no AI tool helped.
+- The change passes the same tests, lints and review as any other, and it carries its own tests.
+- Kernel changes must also pass the full robustness corpus, run on the change merged with the current `main`, with no wrong results and no new typed errors.
+- The maintainer approves every merge and answers for what is merged.
 - Do not submit generated text or code you could not have written or checked yourself.
 
 ## Review and merge
