@@ -44,7 +44,7 @@ These are not up for trade during implementation.
 - **One tolerance module.** Every epsilon lives in `tol.rs` with a name and a comment. No numeric literals for tolerances elsewhere.
 - **Deterministic.** Same input and version give byte-identical output on Linux, macOS, Windows and WASM.
 - **Bounded.** Every evaluation has time, memory, triangle and node budgets and can be cancelled.
-- **No `unsafe`.** `#![forbid(unsafe_code)]` in every workspace crate.
+- **No `unsafe`.** `unsafe_code = "forbid"` in every workspace crate, except that `mihengir-script` uses `deny` for one derive of `starlark` ([ADR 0023](../adr/0023-starlark-front-end.md)).
 - **Single source of truth for the API.** One builtin registry generates the language reference, the agent cheat sheet, the MCP schema and the docs.
 - **Clean room.** Design from published papers and this document. Do not read or port source from GPL-licensed engines.
 
@@ -322,7 +322,7 @@ Written in-house because the dependency would cost more than it saves: an `f64` 
 - Pinned `rust-toolchain.toml`; MSRV equals the pinned stable and moves with it before 1.0.
 - Edition 2024 features where they simplify code: let chains, async closures, trait upcasting, `#[expect(..., reason = "...")]`, `LazyLock`, precise capturing.
 - Features reported for 1.100 (never type, `Vec::from_fn`, Cargo `min-publish-age`) are to be confirmed against the official release notes before use.
-- Workspace lints: `unsafe_code = "forbid"`, `missing_docs = "warn"`, clippy `pedantic` with a short reasoned allow-list, `unwrap_used` and `panic` denied outside tests.
+- Workspace lints: `unsafe_code = "forbid"` (`deny` in `mihengir-script`, ADR 0023), `missing_docs = "warn"`, clippy `pedantic` with a short reasoned allow-list, `unwrap_used` and `panic` denied outside tests.
 - Newtype ids and unit-carrying types instead of bare integers and floats in public signatures.
 - Public errors are enums with stable codes; no `String` errors.
 - `cargo publish --workspace` for releases; every crate has description, repository, keywords, categories and docs.rs metadata.
