@@ -103,5 +103,6 @@ A host that runs scripts from people it does not trust must run them in a separa
 
 - A script reports all its undefined names, and all its `load` statements, at once. Builtins can record a diagnostic with `Context::report` and go on, so that one build reports several errors.
 - A new typed error anywhere in the workspace needs an entry in the registry in the same pull request.
+- `starlark` turns on the feature `arbitrary_precision` of `serde_json`, and Cargo turns it on for every crate of the same build. serde then cannot read an `f64` inside an internally tagged or untagged enum, or next to `flatten`. The JSON form of the feature graph (ADR 0022) has such an enum, so it reads its numbers through `serde_json::Number`; the form is unchanged. New types of these kinds that are read from JSON need the same. A test of one crate alone does not show the fault, a test of the workspace does.
 - Each `starlark` update needs a review of the hook, the tokens in the nesting scan, the error texts, the four advisories and the `unsafe` exception.
 - M2.3 adds its builtins to the same globals. Each new value type adds one module to the `unsafe` exception and raises the count in the test.
