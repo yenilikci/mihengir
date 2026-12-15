@@ -13,9 +13,10 @@ use crate::boolean::prepass::{CanonicalPlane, coincide_in_box, solve_motion};
 use crate::geom::meet::signed_distance;
 use crate::geom::{Curve, Sense, Surface};
 use crate::math::{Length, Point3};
-use crate::mesh::{SourceTag, TessellationSettings, TriMesh, tessellate};
+use crate::mesh::{SourceTag, TessellationSettings, TriMesh};
 use crate::tol::{self, ChordDeviation};
 use crate::topo::{Body, FaceId, FaceOrigin};
+use crate::work::{Halt, Work};
 
 /// How much shorter the refined proxy's longest edges are than the first
 /// proxy's. Not a tolerance: the ratio of
@@ -79,21 +80,24 @@ impl Prepared {
     clippy::too_many_lines,
     reason = "the steps of the pre-pass, in order, each commented"
 )]
-pub(super) fn prepare(
+pub(super) fn prepare<E>(
     first: &Body,
     second: &Body,
     op: BooleanOp,
     offset: bool,
     refined: bool,
-) -> Result<Prepared, BooleanError> {
+    work: &Work<'_, E>,
+) -> Result<Prepared, Halt<BooleanError, E>> {
+    let work = work.for_proxies();
     let bodies = [(Operand::First, first), (Operand::Second, second)];
     let mut lo = DVec3::splat(f64::INFINITY);
     let mut hi = DVec3::splat(f64::NEG_INFINITY);
     // A first, coarse pass for the extent, which sets the proxy's edges.
     for &(operand, body) in &bodies {
         let settings = TessellationSettings::new(ChordDeviation::PREVIEW);
-        let mesh = tessellate(body, &settings)
-            .map_err(|error| BooleanError::Tessellation { operand, error })?
+        let mesh = work
+            .tessellate(body, &settings)
+            .map_err(|halt| halt.map_failed(|error| BooleanError::Tessellation { operand, error }))?
             .into_mesh();
         for p in mesh.positions() {
             lo = lo.min(p.to_mm_dvec3());
@@ -118,9 +122,9 @@ pub(super) fn prepare(
         ChordDeviation::BOOLEAN_PROXY
     };
     let proxy = |operand: Operand, body: &Body| {
-        tessellate(body, &settings)
+        work.tessellate(body, &settings)
             .map(crate::mesh::Tessellation::into_mesh)
-            .map_err(tessellation(operand))
+            .map_err(|halt| halt.map_failed(tessellation(operand)))
     };
     let a = proxy(Operand::First, first)?;
     let b = proxy(Operand::Second, second)?;
@@ -382,7 +386,15 @@ mod tests {
             sphere(FeatureId::new(3), mm(3.0)).unwrap(),
         ];
         for tool in tools.map(|tool| tool.transformed(shift)) {
-            let prepared = prepare(&plate, &tool, BooleanOp::Difference, true, false)?;
+            let prepared = prepare(
+                &plate,
+                &tool,
+                BooleanOp::Difference,
+                true,
+                false,
+                &Work::UNBOUNDED,
+            )
+            .map_err(Halt::into_failed)?;
             let expected: usize = prepared.proxies.iter().map(|p| p.triangles().len()).sum();
             assert_eq!(
                 proxy_triangles(&plate, &tool, DEFAULT_TRIANGLE_BUDGET, &|| {

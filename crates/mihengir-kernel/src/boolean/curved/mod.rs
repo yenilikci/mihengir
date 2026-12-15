@@ -34,11 +34,11 @@ use self::verify::Solids;
 use super::contracts::check_volume;
 use super::engine::{BooleanError, BooleanOp, Operand, mesh_boolean};
 use super::pipeline::{Attempt, BooleanReport, BooleanResult, MAX_ATTEMPTS, Rejection, turned};
-use super::rebuild::Defect;
 use crate::math::{Area, Volume};
-use crate::mesh::{TessellationSettings, TriMesh, tessellate};
+use crate::mesh::{TessellationSettings, TriMesh};
 use crate::props::{self, Bounded};
 use crate::topo::Body;
+use crate::work::{Halt, Work};
 
 /// The attempts of a curved boolean: whether the proxy is refined, whether
 /// the operands are swapped, and the rotation. Union and intersection
@@ -63,11 +63,12 @@ const fn plan(op: BooleanOp) -> [(bool, bool, Option<usize>); MAX_ATTEMPTS] {
 
 /// The regularised boolean `op` of two non-empty bodies, at least one with
 /// a curved face; see [`boolean`](super::boolean).
-pub(super) fn boolean(
+pub(super) fn boolean<E>(
     first: &Body,
     second: &Body,
     op: BooleanOp,
-) -> Result<BooleanResult, BooleanError> {
+    work: &Work<'_, E>,
+) -> Result<BooleanResult, Halt<BooleanError, E>> {
     let measure = |operand: Operand, body: &Body| {
         props::mass_properties(body).map_err(|error| BooleanError::Unmeasurable { operand, error })
     };
@@ -76,7 +77,7 @@ pub(super) fn boolean(
         measure(Operand::Second, second)?,
     );
     let area = pa.area.value + pb.area.value;
-    let coarse = prepare(first, second, op, true, false)?;
+    let coarse = prepare(first, second, op, true, false, work)?;
     let mut refined: Option<Prepared> = None;
     let mut report = BooleanReport {
         exact: false,
@@ -86,6 +87,7 @@ pub(super) fn boolean(
         attempts: Vec::new(),
     };
     for (fine, swapped, rotation) in plan(op) {
+        work.check()?;
         let mut attempt = Attempt {
             swapped,
             rotation,
@@ -94,18 +96,20 @@ pub(super) fn boolean(
         };
         let prepared = if fine {
             if refined.is_none() {
-                refined = Some(prepare(first, second, op, true, true)?);
+                refined = Some(prepare(first, second, op, true, true, work)?);
             }
             refined.as_ref().unwrap_or(&coarse)
         } else {
             &coarse
         };
-        match run(prepared, op, &mut attempt, (pa.volume, pb.volume, area)) {
+        let volumes = (pa.volume, pb.volume, area);
+        match run(prepared, op, &mut attempt, volumes, work) {
             Ok(body) => {
                 report.attempts.push(attempt);
                 return Ok(BooleanResult::new(body, report));
             }
-            Err(rejection) => {
+            Err(Halt::Stopped(error)) => return Err(Halt::Stopped(error)),
+            Err(Halt::Failed(rejection)) => {
                 attempt.rejection = Some(rejection);
                 report.attempts.push(attempt);
             }
@@ -114,16 +118,18 @@ pub(super) fn boolean(
     Err(BooleanError::Unverified {
         op,
         attempts: report.attempts,
-    })
+    }
+    .into())
 }
 
 /// One attempt: engine, reconstruction and verification.
-fn run(
+fn run<E>(
     prepared: &Prepared,
     op: BooleanOp,
     attempt: &mut Attempt,
     volumes: (Bounded<Volume>, Bounded<Volume>, Area),
-) -> Result<Body, Rejection> {
+    work: &Work<'_, E>,
+) -> Result<Body, Halt<Rejection, E>> {
     let centre = (prepared.lo + prepared.hi) / 2.0;
     let [a, b] = match attempt.rotation {
         None => prepared.proxies.clone(),
@@ -147,27 +153,28 @@ fn run(
         None => mesh.mesh().clone(),
         Some(k) => turned(mesh.mesh(), centre, k, -1.0)?,
     };
-    accept(prepared, op, attempt, &output, volumes)
+    accept(prepared, op, attempt, &output, volumes, work)
 }
 
 /// Reconstruction and verification of `output`, the engine's mesh in the
 /// operands' frame.
-fn accept(
+fn accept<E>(
     prepared: &Prepared,
     op: BooleanOp,
     attempt: &mut Attempt,
     output: &TriMesh,
     (va, vb, area): (Bounded<Volume>, Bounded<Volume>, Area),
-) -> Result<Body, Rejection> {
-    let rebuilt = rebuild::rebuild(output, prepared, op).map_err(|defect| match defect {
-        Defect::Invalid(error) => Rejection::Validity(error),
-        other => Rejection::Reconstruction(other),
-    })?;
+    work: &Work<'_, E>,
+) -> Result<Body, Halt<Rejection, E>> {
+    let rebuilt = rebuild::rebuild(output, prepared, op).map_err(Rejection::Reconstruction)?;
+    let body = rebuilt
+        .body
+        .build_within(work)
+        .map_err(|halt| halt.map_failed(Rejection::Validity))?;
     attempt.merged_vertices = rebuilt.merged_vertices;
     attempt.collapsed_edges = rebuilt.collapsed_edges;
     attempt.collapsed_faces = rebuilt.collapsed_faces;
     attempt.dropped_shells = rebuilt.dropped_shells;
-    let body = rebuilt.body;
     let empty = body.solids().next().is_none();
     let volume = if empty {
         Bounded {
@@ -187,8 +194,8 @@ fn accept(
     let mesh = if empty {
         TriMesh::empty()
     } else {
-        tessellate(&body, &settings)
-            .map_err(|e| unmeasurable(e.code()))?
+        work.tessellate(&body, &settings)
+            .map_err(|halt| halt.map_failed(|e| unmeasurable(e.code())))?
             .into_mesh()
     };
     let result =

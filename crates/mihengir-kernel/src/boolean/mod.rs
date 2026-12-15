@@ -28,6 +28,7 @@ pub use contracts::ContractViolation;
 pub(crate) use curved::ExactSolid;
 pub use engine::{BooleanError, BooleanOp, MeshBoolean, Operand, mesh_boolean};
 pub(crate) use estimate::proxy_triangles;
+pub(crate) use pipeline::boolean_within;
 pub use pipeline::{
     Attempt, BooleanReport, BooleanResult, MAX_ATTEMPTS, Rejection, boolean, verify_engine_output,
 };

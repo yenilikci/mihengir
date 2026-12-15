@@ -8,9 +8,10 @@ use super::engine::{BooleanError, BooleanOp, Operand};
 use super::planar::{PlanarFace, PlanarSolid, contains, segment_distance};
 use crate::geom::{Plane, Sense, Surface};
 use crate::math::{Length, Point3};
-use crate::mesh::{SourceTag, TessellationSettings, TriMesh, tessellate};
+use crate::mesh::{SourceTag, TessellationSettings, TriMesh};
 use crate::tol;
 use crate::topo::{Body, FaceId, FaceOrigin};
+use crate::work::{Halt, Work};
 
 /// A plane both operands' faces are interned on.
 #[derive(Clone, Debug)]
@@ -98,12 +99,14 @@ enum Contact {
 /// Prepares `first op second`: both operands planar and non-empty. With
 /// `offset` false the proxies stay where the faces are, as the engine
 /// alone would see them.
-pub(super) fn prepare(
+pub(super) fn prepare<E>(
     first: &Body,
     second: &Body,
     op: BooleanOp,
     offset: bool,
-) -> Result<Prepared, BooleanError> {
+    work: &Work<'_, E>,
+) -> Result<Prepared, Halt<BooleanError, E>> {
+    let work = work.for_proxies();
     let non_planar = |e: super::planar::NonPlanar| BooleanError::NonPlanarFace {
         operand: e.operand,
         face: e.face,
@@ -140,9 +143,9 @@ pub(super) fn prepare(
         }
     })?;
     let proxy = |operand: Operand, body: &Body| {
-        tessellate(body, &settings)
+        work.tessellate(body, &settings)
             .map(crate::mesh::Tessellation::into_mesh)
-            .map_err(|error| BooleanError::Tessellation { operand, error })
+            .map_err(|halt| halt.map_failed(|error| BooleanError::Tessellation { operand, error }))
     };
     let a = proxy(Operand::First, first)?;
     let b = proxy(Operand::Second, second)?;
