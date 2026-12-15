@@ -1117,6 +1117,33 @@ fn a_motion_out_of_the_model_extent_is_a_failure() {
     }
 }
 
+#[test]
+fn whole_spheres_and_tori_must_fit_the_model_extent() {
+    let code = |json: &str| {
+        let graph = Graph::from_json(json).unwrap();
+        let output = graph.nodes().map(|(key, _)| key).next_back().unwrap();
+        let evaluation = evaluate(&mut Evaluator::default(), &graph, &[output]);
+        evaluation.failures().first().map(|f| f.error.code())
+    };
+    let torus = |major: &str| {
+        code(&format!(
+            r#"{{"version": 1, "nodes": [{{"op": "torus", "feature": 1,
+                "major_radius": {major}, "minor_radius": 1}}]}}"#
+        ))
+    };
+    assert_eq!(torus("99999"), None);
+    assert!(torus("100000").is_some());
+    let ball = |x: &str| {
+        code(&format!(
+            r#"{{"version": 1, "nodes": [{{"op": "sphere", "feature": 1, "radius": 10}},
+                {{"op": "transform", "input": 0,
+                  "matrix": [[1, 0, 0, {x}], [0, 1, 0, 0], [0, 0, 1, 0]]}}]}}"#
+        ))
+    };
+    assert_eq!(ball("99990"), None);
+    assert_eq!(ball("99990.1"), Some("E_OUT_OF_EXTENT"));
+}
+
 /// The largest whole spheres and tori: checking them by tessellation took
 /// 28 s and 600 MB for a sphere of radius 4 m, outside every budget.
 #[test]

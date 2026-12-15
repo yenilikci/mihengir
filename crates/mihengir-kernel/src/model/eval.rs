@@ -10,7 +10,6 @@ use super::cache::{Cache, Record, body_bytes};
 use super::limits::{Budgets, ByteCount, DEFAULT_CACHE_CAPACITY, EvalOptions};
 use super::{Graph, NodeKey, Operation};
 use crate::boolean::{BooleanError, BooleanOp, BooleanReport, boolean, proxy_triangles};
-use crate::geom::Surface;
 use crate::math::{Length, RigidTransform};
 use crate::mesh::{DEFAULT_TRIANGLE_BUDGET, TessellationError};
 use crate::ops::{self, PrimitiveError};
@@ -55,8 +54,8 @@ pub enum NodeError {
     /// A transform moved its input out of the space a model may take up.
     #[error("the moved body reaches {reach} from the origin along an axis; the limit is {limit}")]
     OutOfExtent {
-        /// The largest coordinate of the moved body's vertices and, for
-        /// whole spheres and tori, centres.
+        /// The largest coordinate of the moved body's vertices and of its
+        /// whole spheres and tori.
         reach: Length,
         /// [`tol::MAX_MODEL_EXTENT`].
         limit: Length,
@@ -591,21 +590,15 @@ fn copied_bytes(node: &Node, triangles: u64, nodes: &[Node]) -> u64 {
 }
 
 /// Checks that a moved body is still within [`tol::MAX_MODEL_EXTENT`], by
-/// its vertices as [`Body::check`] does, and by the centres of the faces
-/// that have none.
+/// its vertices and its whole spheres and tori, as [`Body::check`] does.
 fn check_extent(body: &Body) -> Result<(), NodeError> {
-    let vertices = body.vertices().map(|(_, vertex)| vertex.point());
-    let centres = body
-        .faces()
-        .filter(|(_, face)| face.loops().is_empty())
-        .filter_map(|(_, face)| match body.surfaces().get(face.surface()) {
-            Some(Surface::Sphere(sphere)) => Some(sphere.frame().origin()),
-            Some(Surface::Torus(torus)) => Some(torus.frame().origin()),
-            _ => None,
-        });
+    let vertices = body
+        .vertices()
+        .map(|(_, vertex)| vertex.point().to_mm_dvec3().abs());
+    let faces = body.whole_face_reaches().map(|(_, reach)| reach);
     let reach = vertices
-        .chain(centres)
-        .flat_map(|point| point.to_mm_dvec3().abs().to_array())
+        .chain(faces)
+        .flat_map(|reach| reach.to_array())
         // What has overflowed to NaN is out of any extent.
         .map(|c| if c.is_nan() { f64::INFINITY } else { c })
         .fold(0.0, f64::max);
