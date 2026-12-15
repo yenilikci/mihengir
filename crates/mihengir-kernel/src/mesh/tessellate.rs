@@ -182,8 +182,8 @@ pub enum TessellationError {
         face: FaceId,
     },
     /// The parameter-plane triangulation of a face failed: its boundary
-    /// crosses itself, repeats a point or refers to a missing entity, or
-    /// refinement reached the resolution of `f64`.
+    /// crosses itself, meets itself without a shared vertex or refers to a
+    /// missing entity, or refinement reached the resolution of `f64`.
     #[error("the triangulation of face {face:?} failed")]
     TriangulationFailed {
         /// The face.
@@ -1159,14 +1159,20 @@ impl<'a> FacePlane<'a> {
         if !(scale[0] > 0.0 && scale[1] > 0.0) {
             return Err(face.failed().into());
         }
+        // The mesh vertex at each vertex of the plane, by handle index.
+        let mut placed: Vec<u32> = Vec::with_capacity(uvs.len());
         for points in loops {
             let mut handles = Vec::with_capacity(points.len());
             for b in points {
                 let before = face.plane.num_vertices();
                 let vertex = face.vertex(b.uv, b.index, b.singular);
                 let handle = face.plane.insert(vertex).map_err(|_| face.failed())?;
-                if face.plane.num_vertices() == before {
-                    // The same parameters twice: the boundary repeats a point.
+                if face.plane.num_vertices() > before {
+                    placed.push(b.index);
+                } else if placed.get(handle.index()) != Some(&b.index) {
+                    // The same parameters at two vertices of the body. One
+                    // vertex may come twice: there the boundary touches
+                    // itself.
                     return Err(face.failed().into());
                 }
                 out.step()?;

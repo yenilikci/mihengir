@@ -256,7 +256,33 @@ fn passes_through(
                     };
                     d(i).total_cmp(&d(j))
                 });
-                nearest.map(|i| orient2d(loops[b][i], loops[b][(i + 1) % nb], loops[a][q]))
+                let i = nearest?;
+                let of = |k: usize| orient2d(loops[b][k], loops[b][(k + 1) % nb], loops[a][q]);
+                // Nearest to a corner of the run, the sides of both its
+                // segments count: left of a left turn is left of both, and
+                // left of a right turn is left of either.
+                let [start, end] = [scaled[b][i], scaled[b][(i + 1) % nb]];
+                let along = (scaled[a][q] - start).dot(end - start);
+                let (before, after) = if along <= 0.0 && i != run_b.0 {
+                    ((i + nb - 1) % nb, i)
+                } else if along >= (end - start).length_squared() && (i + 1) % nb != run_b.1 {
+                    (i, (i + 1) % nb)
+                } else {
+                    return Some(of(i));
+                };
+                let turn = orient2d(
+                    loops[b][before],
+                    loops[b][after],
+                    loops[b][(after + 1) % nb],
+                );
+                let sides = [of(before), of(after)];
+                Some(match turn {
+                    Sign::Zero => sides[0],
+                    Sign::Positive if sides == [Sign::Positive; 2] => Sign::Positive,
+                    Sign::Negative if sides.contains(&Sign::Positive) => Sign::Positive,
+                    _ if sides.contains(&Sign::Zero) => Sign::Zero,
+                    _ => Sign::Negative,
+                })
             };
             return match (side(run_a.0), side(run_a.1)) {
                 (Some(x), Some(y)) => x != Sign::Zero && y != Sign::Zero && x != y,
@@ -1160,6 +1186,23 @@ mod tests {
         // A corner past the outer loop by rounding only.
         let past = 4.0 + 1e3 * f64::EPSILON;
         layout(&[&[[2.0, 1.0], [2.0, 3.0], [past, 2.0]]]).unwrap();
+        // One loop that touches itself: the square and a hole with a sharp
+        // corner on its side, joined there. The hole's sides leave the
+        // corner almost along the square's, and the corner is off the
+        // square's side by rounding.
+        let inner = 4.0 - 1e3 * f64::EPSILON;
+        let pinched = traced(&[
+            [inner, 2.0],
+            [4.0, 4.0],
+            [0.0, 4.0],
+            [0.0, 0.0],
+            [4.0, 0.0],
+            [inner, 2.0],
+            [3.9, 1.0],
+            [2.0, 2.0],
+            [3.9, 3.0],
+        ]);
+        check_face_loops(FaceId(0), &[LoopId(0)], &[pinched], [None; 2], [1.0; 2]).unwrap();
     }
 
     #[test]

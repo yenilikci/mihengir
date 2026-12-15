@@ -19,6 +19,7 @@
 //! An attempt that fails is retried with the operands swapped or turned,
 //! then with the refined proxy, up to [`MAX_ATTEMPTS`].
 
+mod contacts;
 mod exact;
 mod prepass;
 mod rays;

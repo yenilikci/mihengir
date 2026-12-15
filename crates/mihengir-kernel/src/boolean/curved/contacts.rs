@@ -1,0 +1,391 @@
+//! Vertices where the boundary of a rebuilt face touches itself (ADR 0027).
+//!
+//! The base circle of a cylinder flush with a side of a box touches the
+//! box's edge at one point. The engine's proxy seldom has a vertex there, so
+//! reconstruction gives the face between them two edges that touch without
+//! one, which the tessellation cannot triangulate. [`share`] puts a vertex
+//! there, and turns the loops at it so that each stretch of the face between
+//! the edges lies within one loop: two loops that touch become one, and a
+//! loop that touches itself becomes two, as where a cylinder in the corner of
+//! a box cuts a sliver off its top.
+
+use glam::DVec3;
+
+use super::rebuild::{Draft, parameter_on};
+use super::seams::{Traced, trace};
+use crate::geom::{Curve, ParametricCurve, ParametricSurface, Surface};
+use crate::math::{Point3, UnitVector3};
+use crate::tol;
+
+/// Parts an edge is divided into when looking for contacts. Not a tolerance:
+/// the tangents of two lines, circles or ellipses of at most one turn are
+/// parallel at most once in a part of this size near a contact.
+const PARTS: u32 = 16;
+
+/// Halvings of a part when locating a contact. Not a tolerance: 64 halvings
+/// reach the resolution of an `f64` on any range.
+const BISECTIONS: u32 = 64;
+
+/// A contact between two edges: the edges, the parameter on each where it
+/// lies inside the edge rather than at its end, and the point.
+#[derive(Clone, Copy, Debug)]
+struct Contact {
+    edges: [usize; 2],
+    inside: [Option<f64>; 2],
+    point: DVec3,
+}
+
+/// The points that divide edge `e` into [`PARTS`], both ends included, and a
+/// box around the edge.
+struct Reach {
+    points: Vec<(f64, DVec3)>,
+    low: DVec3,
+    high: DVec3,
+}
+
+impl Reach {
+    fn new(draft: &Draft, e: usize) -> Self {
+        let edge = &draft.edges[e];
+        let (start, end) = edge.range();
+        let points: Vec<(f64, DVec3)> = (0..=PARTS)
+            .map(|k| start + (end - start) * f64::from(k) / f64::from(PARTS))
+            .map(|t| (t, edge.curve.point(t).to_mm_dvec3()))
+            .collect();
+        // Between two samples the edge stays within the longest part of them.
+        let margin = if matches!(edge.curve, Curve::Line(_)) {
+            0.0
+        } else {
+            points
+                .windows(2)
+                .map(|w| w[0].1.distance(w[1].1))
+                .fold(0.0, f64::max)
+        } + tol::LINEAR_RESOLUTION.mm();
+        let (low, high) = points
+            .iter()
+            .fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(l, h), p| {
+                (l.min(p.1), h.max(p.1))
+            });
+        Self {
+            points,
+            low: low - margin,
+            high: high + margin,
+        }
+    }
+
+    fn meets(&self, other: &Self) -> bool {
+        self.low.cmple(other.high).all() && other.low.cmple(self.high).all()
+    }
+}
+
+/// Shares a vertex wherever two edges of a face touch with the face between
+/// them, and turns the face's loops there.
+pub(super) fn share(draft: &mut Draft, surfaces: &[Surface]) {
+    let mut r = 0;
+    // A face cut in two is looked at again, and its other part after it.
+    while r < draft.regions.len() {
+        let surface = &surfaces[draft.regions[r].surface];
+        while draft.regions[r].alive && share_one(draft, r, surface) {}
+        r += 1;
+    }
+}
+
+/// Shares the first contact found in region `r`, if any.
+fn share_one(draft: &mut Draft, r: usize, surface: &Surface) -> bool {
+    let region = &draft.regions[r];
+    let uses: Vec<(usize, bool)> = region.loops.iter().flatten().copied().collect();
+    let reach: Vec<Reach> = uses.iter().map(|&(e, _)| Reach::new(draft, e)).collect();
+    for i in 0..uses.len() {
+        for j in i + 1..uses.len() {
+            if uses[i].0 == uses[j].0 || !reach[i].meets(&reach[j]) {
+                continue;
+            }
+            for contact in contacts(
+                draft,
+                surface,
+                [uses[i].0, uses[j].0],
+                [&reach[i], &reach[j]],
+            ) {
+                if let Some(next) = turned(draft, r, surface, &contact) {
+                    *draft = next;
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The points where two edges on `surface` touch and at least one of them
+/// has no vertex.
+fn contacts(
+    draft: &Draft,
+    surface: &Surface,
+    edges: [usize; 2],
+    reach: [&Reach; 2],
+) -> Vec<Contact> {
+    let resolution = tol::LINEAR_RESOLUTION.mm();
+    let mut found = Vec::new();
+    let [e, f] = edges.map(|i| &draft.edges[i]);
+    let at_end = |i: usize, p: DVec3| {
+        draft.edges[edges[i]].span.is_some_and(|s| {
+            [s.from, s.to]
+                .iter()
+                .any(|&v| draft.points[v].distance(p) <= resolution)
+        })
+    };
+    // An end of one inside the other.
+    for (i, edge) in [(0, f), (1, e)] {
+        for v in edge.span.iter().flat_map(|s| [s.from, s.to]) {
+            let point = draft.points[v];
+            if at_end(i, point) {
+                continue;
+            }
+            if let Some(t) = parameter_on(&draft.edges[edges[i]], point) {
+                let mut inside = [None, None];
+                inside[i] = Some(t);
+                found.push(Contact {
+                    edges,
+                    inside,
+                    point,
+                });
+            }
+        }
+    }
+    if matches!((&e.curve, &f.curve), (Curve::Line(_), Curve::Line(_))) {
+        return found;
+    }
+    // Inside both: the edges run parallel there. The sine of the angle
+    // between them crosses zero, while their distance only touches it.
+    let sine = |t: f64| -> Option<f64> {
+        let point = f.curve.point(t);
+        let foot = e.curve.project(point);
+        let uv = surface.project(foot.point).ok()?;
+        let normal = surface.normal(uv.u, uv.v).ok()?.to_dvec3();
+        let [a, b] = [e.curve.tangent(foot.t), f.curve.tangent(t)].map(UnitVector3::to_dvec3);
+        Some(a.cross(b).dot(normal))
+    };
+    let samples = &reach[1].points;
+    let sines: Vec<Option<f64>> = samples.iter().map(|p| sine(p.0)).collect();
+    // Parallel at a sample, where rounding decides the sign.
+    let zero = |s: f64| s.abs() <= tol::ANGULAR_RESOLUTION.radians();
+    let mut parallel: Vec<f64> = samples
+        .iter()
+        .zip(&sines)
+        .filter(|(_, s)| s.is_some_and(zero))
+        .map(|(p, _)| p.0)
+        .collect();
+    for (part, ends) in samples.windows(2).zip(sines.windows(2)) {
+        let (Some(at_low), Some(at_high)) = (ends[0], ends[1]) else {
+            continue;
+        };
+        if zero(at_low) || zero(at_high) || (at_low < 0.0) == (at_high < 0.0) {
+            continue;
+        }
+        let (mut low, mut high) = (part[0].0, part[1].0);
+        for _ in 0..BISECTIONS {
+            let middle = f64::midpoint(low, high);
+            match sine(middle) {
+                Some(s) if (s < 0.0) == (at_low < 0.0) => low = middle,
+                Some(_) => high = middle,
+                None => break,
+            }
+        }
+        parallel.push(high);
+    }
+    for tf in parallel {
+        let point = f.curve.point(tf).to_mm_dvec3();
+        if at_end(0, point) || at_end(1, point) {
+            continue;
+        }
+        if let Some(te) = parameter_on(e, point) {
+            found.push(Contact {
+                edges,
+                inside: [Some(te), Some(tf)],
+                point,
+            });
+        }
+    }
+    found
+}
+
+/// `draft` with `contact` in region `r` turned into a vertex, or `None` if
+/// the face does not lie between the edges there, or its loops cannot be
+/// told apart after the turn. Then the edges stay as they are, two parts of
+/// the boundary that touch (ADR 0017).
+#[expect(
+    clippy::many_single_char_names,
+    reason = "region r, vertex v, passes a and b, as in the documentation"
+)]
+fn turned(draft: &Draft, r: usize, surface: &Surface, contact: &Contact) -> Option<Draft> {
+    let mut next = draft.clone();
+    let v = next.vertex_at(contact.point);
+    // The passes of the loops through the vertex, by the edges that meet it.
+    let mut ids = contact.edges.map(|e| vec![e]);
+    for i in 0..2 {
+        if let Some(t) = contact.inside[i] {
+            let before = next.edges.len();
+            next.split_at(contact.edges[i], t, v);
+            ids[i].extend(before..next.edges.len());
+        }
+    }
+    let positive = next.regions[r].positive;
+    let loops = &next.regions[r].loops;
+    let pass = |ids: &[usize]| {
+        loops.iter().enumerate().find_map(|(l, cycle)| {
+            (0..cycle.len()).find_map(|p| {
+                let before = cycle[(p + cycle.len() - 1) % cycle.len()];
+                let after = cycle[p];
+                (next.edges[after.0].first(after.1) == Some(v)
+                    && (ids.contains(&before.0) || ids.contains(&after.0)))
+                .then_some((l, p, before, after))
+            })
+        })
+    };
+    let (a, b) = (pass(&ids[0])?, pass(&ids[1])?);
+    if (a.0, a.1) == (b.0, b.1) || !between(&next, surface, positive, (a.2, a.3), (b.2, b.3)) {
+        return None;
+    }
+    let rotated = |(l, p): (usize, usize)| -> Vec<(usize, bool)> {
+        let cycle = &loops[l];
+        cycle[p..].iter().chain(&cycle[..p]).copied().collect()
+    };
+    let mut rest: Vec<Vec<(usize, bool)>> = (0..loops.len())
+        .filter(|&l| l != a.0 && l != b.0)
+        .map(|l| loops[l].clone())
+        .collect();
+    if a.0 != b.0 {
+        let mut joined = rotated((a.0, a.1));
+        joined.extend(rotated((b.0, b.1)));
+        rest.push(joined);
+        next.regions[r].loops = rest;
+        return Some(next);
+    }
+    let mut first = rotated((a.0, a.1));
+    let n = first.len();
+    let second = first.split_off((b.1 + n - a.1) % n);
+    rest.extend([first, second]);
+    cut(&mut next, r, surface, &rest)?;
+    Some(next)
+}
+
+/// Whether the face lies between the passes `a` and `b` of its boundary, a
+/// pass being the edge uses that reach and leave the contact: whether `b`
+/// runs on the face's side of `a`, before the contact and after it.
+fn between(
+    draft: &Draft,
+    surface: &Surface,
+    positive: bool,
+    a: ((usize, bool), (usize, bool)),
+    b: ((usize, bool), (usize, bool)),
+) -> bool {
+    let near = |(e, along): (usize, bool), leaves: bool| {
+        let (start, end) = draft.edges[e].range();
+        let step = (end - start) / f64::from(PARTS);
+        let t = if along == leaves {
+            start + step
+        } else {
+            end - step
+        };
+        draft.edges[e].curve.point(t).to_mm_dvec3()
+    };
+    [near(b.0, false), near(b.1, true)].iter().all(|&p| {
+        // How far `p` lies on the face's side of the nearer edge of `a`.
+        let side = |(e, along): (usize, bool)| -> Option<(f64, f64)> {
+            let curve = &draft.edges[e].curve;
+            let (start, end) = draft.edges[e].range();
+            let foot = curve.project(Point3::from_mm_dvec3(p));
+            let uv = surface.project(foot.point).ok()?;
+            let normal = surface.normal(uv.u, uv.v).ok()?.to_dvec3();
+            let inward = normal.cross(curve.tangent(foot.t).to_dvec3());
+            let offset = p - foot.point.to_mm_dvec3();
+            let side = if along == positive { 1.0 } else { -1.0 };
+            let beyond = [start, end]
+                .map(|t| curve.point(t).to_mm_dvec3().distance(p))
+                .into_iter()
+                .fold(f64::INFINITY, f64::min);
+            let distance = if parameter_on(&draft.edges[e], foot.point.to_mm_dvec3()).is_some() {
+                offset.length()
+            } else {
+                beyond
+            };
+            Some((distance, offset.dot(inward) * side))
+        };
+        let nearer = match (side(a.0), side(a.1)) {
+            (Some(x), Some(y)) => Some(if x.0 <= y.0 { x } else { y }),
+            _ => None,
+        };
+        nearer.is_some_and(|(_, s)| s > tol::LINEAR_RESOLUTION.mm())
+    })
+}
+
+/// Cuts region `r`, whose interior a contact has separated, into one face
+/// for each outer loop of `loops`, with the holes inside it. `None` if a
+/// loop winds around the surface, or the surface is curved and there are
+/// holes to place.
+fn cut(draft: &mut Draft, r: usize, surface: &Surface, loops: &[Vec<(usize, bool)>]) -> Option<()> {
+    let sigma = if draft.regions[r].positive { 1.0 } else { -1.0 };
+    let traced: Vec<Traced> = loops
+        .iter()
+        .map(|cycle| trace(surface, cycle, draft).ok())
+        .collect::<Option<_>>()?;
+    let areas: Vec<f64> = traced
+        .iter()
+        .map(|t| t.area.map(|a| a * sigma))
+        .collect::<Option<_>>()?;
+    let outer: Vec<usize> = (0..loops.len()).filter(|&l| areas[l] > 0.0).collect();
+    if outer.len() != 2 || (loops.len() > 2 && !matches!(surface, Surface::Plane(_))) {
+        return None;
+    }
+    let mut parts = outer
+        .iter()
+        .map(|&l| vec![loops[l].clone()])
+        .collect::<Vec<_>>();
+    for l in (0..loops.len()).filter(|l| !outer.contains(l)) {
+        // A hole may touch the loop around it, so most of its points count.
+        let points = &traced[l].points;
+        let holder = outer
+            .iter()
+            .enumerate()
+            .filter(|&(_, &o)| {
+                2 * points.iter().filter(|p| encloses(&traced[o], p.at)).count() > points.len()
+            })
+            .min_by(|x, y| areas[*x.1].total_cmp(&areas[*y.1]))?;
+        parts[holder.0].push(loops[l].clone());
+    }
+    let whole = draft.regions[r].clone();
+    let total = areas[outer[0]] + areas[outer[1]];
+    for (k, part) in parts.into_iter().enumerate() {
+        let mut region = whole.clone();
+        let points = &traced[outer[k]].points;
+        // Only for numbering the faces, as the centre is.
+        let sum = points.iter().fold(DVec3::ZERO, |sum, p| {
+            sum + surface.point(p.at[0], p.at[1]).to_mm_dvec3()
+        });
+        #[expect(clippy::cast_precision_loss, reason = "a small count")]
+        let count = points.len() as f64;
+        region.centre = sum / count;
+        region.weight = whole.weight * areas[outer[k]] / total;
+        region.loops = part;
+        if k == 0 {
+            draft.regions[r] = region;
+        } else {
+            draft.regions.push(region);
+        }
+    }
+    Some(())
+}
+
+/// Whether the closed trace `outer` encloses `at` in the parameter plane, by
+/// the parity of a ray's crossings.
+fn encloses(outer: &Traced, at: [f64; 2]) -> bool {
+    let points = &outer.points;
+    (0..points.len())
+        .filter(|&i| {
+            let (a, b) = (points[i].at, points[(i + 1) % points.len()].at);
+            (a[1] > at[1]) != (b[1] > at[1])
+                && at[0] < a[0] + (b[0] - a[0]) * (at[1] - a[1]) / (b[1] - a[1])
+        })
+        .count()
+        % 2
+        == 1
+}

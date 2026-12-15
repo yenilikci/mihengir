@@ -26,6 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use glam::DVec3;
 
+use super::contacts;
 use super::prepass::Prepared;
 use super::seams;
 use crate::boolean::engine::{BooleanOp, Operand};
@@ -33,6 +34,7 @@ use crate::boolean::rebuild::{Defect, Rebuilt, Sets};
 use crate::geom::meet::{Constraint, meet, signed_distance};
 use crate::geom::{Curve, IntersectionCurve, ParametricCurve, ParametricSurface, Sense, Surface};
 use crate::math::Point3;
+use crate::math::newton::NewtonSettings;
 use crate::mesh::TriMesh;
 use crate::tol;
 use crate::topo::{BodyBuilder, EdgeId, FaceOrigin, ParamRange, VertexId};
@@ -118,7 +120,7 @@ impl Draft {
 
     /// [`split`](Self::split) at the vertex `v`, which lies on edge `e` at
     /// `t`.
-    fn split_at(&mut self, e: usize, t: f64, v: usize) {
+    pub fn split_at(&mut self, e: usize, t: f64, v: usize) {
         let edge = &mut self.edges[e];
         let Some(span) = edge.span else {
             let period = edge.curve.domain().period().unwrap_or(0.0);
@@ -501,6 +503,7 @@ pub(super) fn rebuild(
         }
     }
     collapsed_edges += merge_regions(&mut draft);
+    contacts::share(&mut draft, &prepared.surfaces);
     // Seams, loop order, and the vertices of closed edges.
     seams::lay_out(&mut draft, prepared)?;
     let used: BTreeSet<usize> = draft
@@ -580,17 +583,27 @@ fn reanchor(prepared: &Prepared, surfaces: &[usize], proxy: DVec3) -> Result<DVe
             }
         }
     }
-    if best.0 < tol::MIN_VERTEX_CONDITIONING {
-        return Err(Defect::IllConditionedVertex {
-            conditioning: best.0,
-        });
-    }
-    let [a, b, c] = best
-        .1
-        .map(|i| Constraint::Surface(&prepared.surfaces[surfaces[i]]));
-    let point = meet([a, b, c], proxy).map_err(|_| Defect::IllConditionedVertex {
+    let ill = Defect::IllConditionedVertex {
         conditioning: best.0,
-    })?;
+    };
+    let crossing = if best.0 < tol::MIN_VERTEX_CONDITIONING {
+        None
+    } else {
+        let corner = best
+            .1
+            .map(|i| Constraint::Surface(&prepared.surfaces[surfaces[i]]));
+        meet(corner, proxy).ok()
+    };
+    let Some(point) = crossing else {
+        // No three of them cross there: one may touch the curve of two
+        // others instead.
+        let point = touch(prepared, surfaces, &normals, proxy).ok_or(ill)?;
+        let distance = off(point)?;
+        if distance > resolution {
+            return Err(Defect::VertexOffPlane { distance });
+        }
+        return Ok(point);
+    };
     // The proxy vertex lies within the reach of each of its faces; where
     // they meet at an angle, the exact corner may lie farther, by up to the
     // reach over the conditioning, and twice that from both sides.
@@ -603,6 +616,60 @@ fn reanchor(prepared: &Prepared, surfaces: &[usize], proxy: DVec3) -> Result<DVe
         return Err(Defect::VertexOffPlane { distance });
     }
     Ok(point)
+}
+
+/// The point near `proxy` where the curve of the two of `surfaces` that meet
+/// at the widest angle runs parallel to the others, as where a box edge
+/// touches a cylinder (ADR 0027). Found by the secant method on the slope of
+/// the curve against a surface, which crosses zero there, while the distance
+/// only touches it. The caller checks that the point lies on every surface.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "the names follow the formulas"
+)]
+fn touch(
+    prepared: &Prepared,
+    surfaces: &[usize],
+    normals: &[DVec3],
+    proxy: DVec3,
+) -> Option<DVec3> {
+    let (i, j) = (0..surfaces.len())
+        .flat_map(|i| (i + 1..surfaces.len()).map(move |j| (i, j)))
+        .max_by(|&(a, b), &(c, d)| {
+            let angle = |i: usize, j: usize| normals[i].cross(normals[j]).length();
+            angle(a, b).total_cmp(&angle(c, d))
+        })?;
+    let [si, sj] = [i, j].map(|i| &prepared.surfaces[surfaces[i]]);
+    let k = (0..surfaces.len()).find(|&k| k != i && k != j)?;
+    let sk = &prepared.surfaces[surfaces[k]];
+    let along = normals[i].cross(normals[j]).try_normalize()?;
+    // The point of the curve at `s` along it, and its slope against `sk`.
+    let at = |s: f64| -> Option<(DVec3, f64)> {
+        let point = meet(
+            [
+                Constraint::Surface(si),
+                Constraint::Surface(sj),
+                Constraint::Plane(proxy + along * s, along),
+            ],
+            proxy + along * s,
+        )
+        .ok()?;
+        let [ni, nj, nk] = [si, sj, sk].map(|s| signed_distance(s, point).ok().map(|d| d.1));
+        Some((point, ni?.cross(nj?).try_normalize()?.dot(nk?)))
+    };
+    let (mut a, mut b) = (0.0, prepared.reach());
+    let (mut slope_a, (mut point, mut slope_b)) = (at(a)?.1, at(b)?);
+    for _ in 0..NewtonSettings::GEOMETRIC.max_iterations {
+        let step = slope_b * (b - a) / (slope_b - slope_a);
+        // Equal slopes: the curve does not bend against the surface, or the
+        // last step changed nothing.
+        if !step.is_finite() || step.abs() <= tol::NEWTON_CONVERGENCE.mm() {
+            break;
+        }
+        (a, slope_a, b) = (b, slope_b, b - step);
+        (point, slope_b) = at(b)?;
+    }
+    (slope_b.abs() < tol::MIN_VERTEX_CONDITIONING).then_some(point)
 }
 
 /// The edge of `chain` between surfaces `pair`, the first being its own
@@ -960,7 +1027,7 @@ fn on_edge(edge: &Edge, p: DVec3) -> bool {
 
 /// The parameter of `p` on edge `edge`, if it lies there within the
 /// resolution, inside its span.
-fn parameter_on(edge: &Edge, p: DVec3) -> Option<f64> {
+pub(super) fn parameter_on(edge: &Edge, p: DVec3) -> Option<f64> {
     let foot = edge.curve.project(Point3::from_mm_dvec3(p));
     if foot.point.to_mm_dvec3().distance(p) > tol::LINEAR_RESOLUTION.mm() {
         return None;

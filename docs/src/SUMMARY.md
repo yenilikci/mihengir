@@ -52,6 +52,7 @@
   - [0023 Starlark front-end](adr/0023-starlark-front-end.md)
   - [0024 Curved faces cut through their axis](adr/0024-curved-faces-cut-through-their-axis.md)
   - [0025 Names and rules of the builtins](adr/0025-names-and-rules-of-the-builtins.md)
+  - [0027 Boundaries that touch themselves](adr/0027-boundaries-that-touch-themselves.md)
   - [0028 Session and report](adr/0028-session-and-report.md)
   - [0029 Command-line tool](adr/0029-command-line-tool.md)
   - [0031 MCP server](adr/0031-mcp-server.md)

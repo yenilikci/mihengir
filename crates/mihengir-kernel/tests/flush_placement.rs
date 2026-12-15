@@ -1,0 +1,184 @@
+//! Booleans of a round solid flush with the sides of a box (ADR 0027): its
+//! circle touches the box's edges, each at one point, where the boundary of
+//! the face between them touches itself.
+
+use core::f64::consts::PI;
+use std::error::Error;
+
+use mihengir_kernel::boolean::{BooleanOp, boolean};
+use mihengir_kernel::math::{Angle, Area, Length, RigidTransform, UnitVector3, Vector3};
+use mihengir_kernel::mesh::{TessellationSettings, tessellate};
+use mihengir_kernel::ops::{cone, cuboid, cylinder};
+use mihengir_kernel::props::mass_properties;
+use mihengir_kernel::tol::{self, ChordDeviation};
+use mihengir_kernel::topo::{Body, FeatureId};
+
+type Fallible<T> = Result<T, Box<dyn Error>>;
+
+const MM: fn(f64) -> Length = Length::from_mm;
+
+/// The radius of the round solids where they are flush, and their height.
+const R: f64 = 3.0;
+const H: f64 = 5.0;
+
+/// Where the axis of a round solid of radius [`R`] meets the plate if it is
+/// flush with each side.
+const SIDES: [(&str, f64, f64); 4] = [
+    ("x-min", -7.0, 0.0),
+    ("x-max", 7.0, 0.0),
+    ("y-min", 0.0, -2.0),
+    ("y-max", 0.0, 2.0),
+];
+
+fn moved(body: &Body, x: f64, y: f64, z: f64) -> Body {
+    body.transformed(RigidTransform::translation(Vector3::from_mm(x, y, z)))
+}
+
+/// The 20 × 10 × 4 box centred on the origin.
+fn plate() -> Fallible<Body> {
+    let body = cuboid(FeatureId::new(1), MM(20.0), MM(10.0), MM(4.0))?;
+    Ok(moved(&body, -10.0, -5.0, -2.0))
+}
+
+fn rod() -> Fallible<Body> {
+    Ok(cylinder(FeatureId::new(2), MM(R), MM(H))?)
+}
+
+/// The cone of radii `bottom` and `top`.
+fn taper(bottom: f64, top: f64) -> Fallible<Body> {
+    Ok(cone(FeatureId::new(2), MM(bottom), MM(top), MM(H))?)
+}
+
+/// The volume and area of `body`, zero if it is empty.
+fn measure(body: &Body) -> Fallible<(f64, f64)> {
+    if body.solids().next().is_none() {
+        return Ok((0.0, 0.0));
+    }
+    let props = mass_properties(body)?;
+    Ok((props.volume.value.mm3(), props.area.value.mm2()))
+}
+
+/// Runs the three operations on `a` and `b` in both orders, which share the
+/// volume `both`, and returns their union.
+fn check(a: &Body, b: &Body, both: f64) -> Fallible<Body> {
+    let ((va, area_a), (vb, area_b)) = (measure(a)?, measure(b)?);
+    let slack = tol::volume_resolution(Area::from_mm2(area_a + area_b)).mm3();
+    let run = |x: &Body, y: &Body, op: BooleanOp, expected: f64| -> Fallible<Body> {
+        let body = boolean(x, y, op)
+            .map_err(|e| format!("{op:?}: {e}"))?
+            .into_body();
+        body.check()?;
+        tessellate(&body, &TessellationSettings::new(ChordDeviation::PREVIEW))?
+            .mesh()
+            .check_closed_manifold()?;
+        let found = measure(&body)?.0;
+        assert!(
+            (found - expected).abs() <= slack,
+            "{op:?}: volume {found}, expected {expected}, slack {slack}"
+        );
+        Ok(body)
+    };
+    run(b, a, BooleanOp::Union, va + vb - both)?;
+    run(a, b, BooleanOp::Intersection, both)?;
+    run(b, a, BooleanOp::Intersection, both)?;
+    run(a, b, BooleanOp::Difference, va - both)?;
+    run(b, a, BooleanOp::Difference, vb - both)?;
+    run(a, b, BooleanOp::Union, va + vb - both)
+}
+
+/// `up` stands on the plate and `down` hangs below it, flush with each of
+/// the four sides.
+fn flush_on_every_side(up: &Body, down: &Body) -> Fallible<()> {
+    let plate = plate()?;
+    for (side, x, y) in SIDES {
+        for (face, body, z) in [("top", up, 2.0), ("bottom", down, -2.0 - H)] {
+            let union = check(&plate, &moved(body, x, y, z), 0.0)
+                .map_err(|e| format!("{side}, {face}: {e}"))?;
+            // Six of the plate, and the round solid's side and free end.
+            assert_eq!(union.faces().count(), 8, "{side}, {face}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_cylinder_on_a_box() -> Fallible<()> {
+    flush_on_every_side(&rod()?, &rod()?)
+}
+
+#[test]
+fn a_truncated_cone_on_a_box() -> Fallible<()> {
+    flush_on_every_side(&taper(R, 1.5)?, &taper(1.5, R)?)
+}
+
+/// The cylinder starts in the middle of the plate. It touches the plate's
+/// side along a line from inside, which leaves the difference a wall of no
+/// thickness there: faces may touch (ADR 0017).
+#[test]
+fn a_cylinder_sunk_into_a_box() -> Fallible<()> {
+    let plate = plate()?;
+    for (side, x, y) in SIDES {
+        check(&plate, &moved(&rod()?, x, y, 0.0), PI * R * R * 2.0)
+            .map_err(|e| format!("{side}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Flush with two sides, the circle cuts a corner off the plate's top, which
+/// becomes a face of its own.
+#[test]
+fn a_cylinder_in_the_corner_of_a_box() -> Fallible<()> {
+    let plate = plate()?;
+    for (x, y) in [(-7.0, -2.0), (7.0, -2.0), (7.0, 2.0), (-7.0, 2.0)] {
+        let union = check(&plate, &moved(&rod()?, x, y, 2.0), 0.0)
+            .map_err(|e| format!("({x}, {y}): {e}"))?;
+        assert_eq!(union.faces().count(), 9, "({x}, {y})");
+    }
+    Ok(())
+}
+
+/// Two cuts through the plate before the cylinder comes: the circle
+/// separates the top into two faces, with one hole each.
+#[test]
+fn a_cylinder_between_two_holes() -> Fallible<()> {
+    let wide = cylinder(FeatureId::new(2), MM(5.0), MM(H))?;
+    let drill = cylinder(FeatureId::new(3), MM(1.0), MM(8.0))?;
+    let mut body = plate()?;
+    for x in [-8.0, 8.0] {
+        body = boolean(&body, &moved(&drill, x, 0.0, -4.0), BooleanOp::Difference)?.into_body();
+    }
+    let union = check(&body, &moved(&wide, 0.0, 0.0, 2.0), 0.0)?;
+    // The plate's six and one more part of its top, two holes, and the
+    // cylinder's side and top.
+    assert_eq!(union.faces().count(), 11);
+    Ok(())
+}
+
+/// Turned in space, the contact is exact only to rounding, and the loop that
+/// touches itself must not count as crossing itself.
+#[test]
+fn turned_in_space() -> Fallible<()> {
+    let axis = UnitVector3::new(Vector3::from_mm(0.3, -0.7, 0.5))?;
+    for k in 1..=8 {
+        let turn = RigidTransform::rotation(axis, Angle::from_radians(0.7 * f64::from(k)));
+        for (side, x, y) in SIDES {
+            check(
+                &plate()?.transformed(turn),
+                &moved(&rod()?, x, y, 2.0).transformed(turn),
+                0.0,
+            )
+            .map_err(|e| format!("turn {k}, {side}: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// The result is an operand like any other: taking the plate away leaves
+/// the cylinder.
+#[test]
+fn the_union_is_an_operand() -> Fallible<()> {
+    let (plate, rod) = (plate()?, moved(&rod()?, -7.0, 0.0, 2.0));
+    let union = boolean(&plate, &rod, BooleanOp::Union)?.into_body();
+    check(&union, &plate, 800.0)?;
+    Ok(())
+}
