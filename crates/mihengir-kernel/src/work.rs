@@ -7,6 +7,7 @@ use crate::mesh::{
     DEFAULT_TRIANGLE_BUDGET, Tessellation, TessellationError, TessellationSettings,
     tessellate_while,
 };
+use crate::props::PropsError;
 use crate::topo::{Body, TopoError};
 
 /// How far work may go: how many triangles one tessellation may have, and
@@ -104,4 +105,10 @@ macro_rules! from_failure {
         }
     )*};
 }
-from_failure!(TessellationError, TopoError, Rejection, BooleanError);
+from_failure!(
+    TessellationError,
+    TopoError,
+    Rejection,
+    BooleanError,
+    PropsError
+);

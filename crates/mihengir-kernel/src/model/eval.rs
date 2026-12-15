@@ -13,6 +13,7 @@ use crate::boolean::{BooleanError, BooleanOp, BooleanReport, boolean_within, pro
 use crate::math::{Length, RigidTransform};
 use crate::mesh::{DEFAULT_TRIANGLE_BUDGET, TessellationError};
 use crate::ops::{self, PrimitiveError};
+use crate::props::{PropsError, bounding_box_while};
 use crate::tol;
 use crate::topo::Body;
 use crate::work::{Halt, Work};
@@ -55,8 +56,7 @@ pub enum NodeError {
     /// A transform moved its input out of the space a model may take up.
     #[error("the moved body reaches {reach} from the origin along an axis; the limit is {limit}")]
     OutOfExtent {
-        /// The largest coordinate of the moved body's vertices and of its
-        /// whole spheres and tori.
+        /// The largest coordinate of the moved body.
         reach: Length,
         /// [`tol::MAX_MODEL_EXTENT`].
         limit: Length,
@@ -597,9 +597,19 @@ fn copied_bytes(node: &Node, triangles: u64, nodes: &[Node]) -> u64 {
     }
 }
 
-/// Checks that a moved body is still within [`tol::MAX_MODEL_EXTENT`], by
-/// its vertices and its whole spheres and tori, as [`Body::check`] does.
-fn check_extent(body: &Body) -> Result<(), NodeError> {
+/// Checks that a moved body is still within [`tol::MAX_MODEL_EXTENT`]: its
+/// vertices and whole spheres and tori, as [`Body::check`] does, and then its
+/// bounding box, since a round edge or face reaches beyond its vertices. Where
+/// the box is wider than the body may be, the box counts.
+fn check_extent(body: &Body, work: &Work<'_, Ended>) -> Result<(), Halt<NodeError, Ended>> {
+    let limit = tol::MAX_MODEL_EXTENT;
+    let within = |reach: f64| {
+        if reach > limit.mm() {
+            let reach = Length::from_mm(reach);
+            return Err(Halt::Failed(NodeError::OutOfExtent { reach, limit }));
+        }
+        Ok(())
+    };
     let vertices = body
         .vertices()
         .map(|(_, vertex)| vertex.point().to_mm_dvec3().abs());
@@ -610,12 +620,20 @@ fn check_extent(body: &Body) -> Result<(), NodeError> {
         // What has overflowed to NaN is out of any extent.
         .map(|c| if c.is_nan() { f64::INFINITY } else { c })
         .fold(0.0, f64::max);
-    let limit = tol::MAX_MODEL_EXTENT;
-    if reach > limit.mm() {
-        let reach = Length::from_mm(reach);
-        return Err(NodeError::OutOfExtent { reach, limit });
+    within(reach)?;
+    if body.faces().next().is_none() {
+        return Ok(());
     }
-    Ok(())
+    match bounding_box_while(body, &|| work.check::<PropsError>()) {
+        Ok(bounds) => {
+            let corners = [bounds.value.min, bounds.value.max];
+            let corners = corners.map(|p| p.to_mm_dvec3().abs().max_element());
+            within(corners[0].max(corners[1]))
+        }
+        // A body whose reach is not known is not known to be within.
+        Err(Halt::Failed(_)) => within(f64::INFINITY),
+        Err(Halt::Stopped(ended)) => Err(Halt::Stopped(ended)),
+    }
 }
 
 /// Raises the peak of `stats` to `estimate` and compares it with the budget.
@@ -810,7 +828,7 @@ impl<'a> Job<'a> {
             Self::Primitive(build) => (build().map_err(failed)?, None),
             Self::Transform(body, transform) => {
                 let moved = body.transformed(transform.orthonormalized());
-                check_extent(&moved).map_err(Halt::Failed)?;
+                check_extent(&moved, work)?;
                 (moved, None)
             }
             Self::Boolean(op, first, second) => {

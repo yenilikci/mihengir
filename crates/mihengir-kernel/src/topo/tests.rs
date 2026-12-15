@@ -1028,6 +1028,18 @@ fn a_whole_face_beyond_the_model_extent_is_rejected() {
     // Along its axis the ring reaches only as far as its tube.
     assert_eq!(build(ring(50_000.0, at(0.0, 0.0, 99_999.0))), Ok(()));
     assert!(out(build(ring(50_000.0, at(50_000.0, 0.0, 0.0)))));
+    // Tilted about x by 0.5, it reaches as far along y as its core circle
+    // seen at that angle and its tube.
+    let x = UnitVector3::new(Vector3::from_mm(1.0, 0.0, 0.0)).unwrap();
+    let tilt = RigidTransform::rotation(x, Angle::from_radians(0.5));
+    let edge = tol::MAX_MODEL_EXTENT.mm() - 50_000.0 * libm::cos(0.5) - 1.0;
+    let tilted = |y| {
+        let torus = Torus::new(Frame::WORLD, mm(50_000.0), mm(1.0)).unwrap();
+        Surface::Torus(torus.transformed(tilt).transformed(at(0.0, y, 0.0)))
+    };
+    assert_eq!(build(tilted(edge - 0.01)), Ok(()));
+    assert!(out(build(tilted(edge + 0.01))));
+    assert!(out(build(tilted(-edge - 0.01))));
 }
 
 #[test]
