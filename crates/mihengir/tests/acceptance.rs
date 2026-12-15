@@ -23,8 +23,9 @@ use std::f64::consts::PI;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
-use mihengir::kernel::model::MonotonicClock;
+use mihengir::kernel::model::{Clock, MonotonicClock};
 use mihengir::kernel::props::mass_properties;
 use mihengir::script::{Dimension, Quantity, cheat_sheet};
 use mihengir::{Report, Request, Session};
@@ -277,9 +278,20 @@ fn script(answer: &str) -> String {
         .to_owned()
 }
 
-/// Builds a script as a user would, with the default limits.
-fn build(script: &str, param: Option<(&str, f64)>) -> Report {
-    let mut request = Request::new(Arc::new(MonotonicClock::new()));
+type SharedClock = Arc<dyn Clock + Send + Sync>;
+
+/// The time that a build takes must not matter in CI.
+struct Stopped;
+
+impl Clock for Stopped {
+    fn now(&self) -> Duration {
+        Duration::ZERO
+    }
+}
+
+/// Builds a script with the default limits.
+fn build(script: &str, param: Option<(&str, f64)>, clock: SharedClock) -> Report {
+    let mut request = Request::new(clock);
     request = request.with_source("part.star", script);
     if let Some((name, value)) = param {
         let value = Quantity::new(value, Dimension::NUMBER).unwrap();
@@ -313,8 +325,9 @@ fn is_from_engine(code: &str) -> bool {
         .contains(&code)
 }
 
-fn judge(task: &Task, script: &str) -> (Verdict, Report) {
-    let report = build(script, None);
+/// `clock` makes the clock of each build.
+fn judge(task: &Task, script: &str, clock: fn() -> SharedClock) -> (Verdict, Report) {
+    let report = build(script, None, clock());
     // A script that names no part is ok for the session, but no answer.
     if !report.is_ok() || report.parts.is_empty() {
         let engine = report
@@ -330,7 +343,7 @@ fn judge(task: &Task, script: &str) -> (Verdict, Report) {
     }
     let mut difference = compare(task, &report, None);
     if let (Ok(()), Some((name, _, other))) = (&difference, task.param) {
-        let changed = build(script, Some((name, other)));
+        let changed = build(script, Some((name, other)), clock());
         difference = if changed.is_ok() {
             compare(task, &changed, Some((name, other)))
         } else {
@@ -427,7 +440,9 @@ fn compare(task: &Task, report: &Report, param: Option<(&str, f64)>) -> Result<(
             expected.len()
         ));
     }
-    let solution = found(&build(task.solution, param));
+    let solution = build(task.solution, param, Arc::new(Stopped));
+    assert!(solution.is_ok(), "our script: {}\n{solution}", task.name);
+    let solution = found(&solution);
     for ((part, expected), solution) in parts.iter().zip(&expected).zip(&solution) {
         let name = &part.name;
         if expected.name.is_some_and(|expected| expected != name) {
@@ -456,7 +471,7 @@ fn compare(task: &Task, report: &Report, param: Option<(&str, f64)>) -> Result<(
 
 fn check_solutions(tasks: &[Task]) {
     for task in tasks {
-        let (verdict, report) = judge(task, task.solution);
+        let (verdict, report) = judge(task, task.solution, || Arc::new(Stopped));
         assert_eq!(verdict, Verdict::Correct, "{}\n{report}", task.name);
     }
 }
@@ -478,7 +493,7 @@ fn wrong_answers_are_told_apart() {
     let pin = task("hitch_pin");
     let verdict = |task: &Task, from: &str, to: &str| {
         assert!(task.solution.contains(from));
-        judge(task, &task.solution.replace(from, to)).0
+        judge(task, &task.solution.replace(from, to), || Arc::new(Stopped)).0
     };
     let difference = |verdict: Verdict| match verdict {
         Verdict::Valid(text) => text,
@@ -511,7 +526,10 @@ fn wrong_answers_are_told_apart() {
     assert!(text.starts_with("all parts"), "{text}");
     // Two equal cylinders that cross, which the kernel refuses.
     let crossing = "a = cylinder(h=42, r=8)\npart('p', a + a.rotate('x', 90))";
-    assert_eq!(judge(pin, crossing).0, Verdict::Engine);
+    assert_eq!(
+        judge(pin, crossing, || Arc::new(Stopped)).0,
+        Verdict::Engine
+    );
 }
 
 #[test]
@@ -567,7 +585,9 @@ fn check_answers() {
                 writeln!(table, "| {} | | | no answer |", task.name).unwrap();
                 continue;
             };
-            let (verdict, report) = judge(&task, &script(&answer));
+            // A model's script has to keep the time limit, as for a user.
+            let (verdict, report) =
+                judge(&task, &script(&answer), || Arc::new(MonotonicClock::new()));
             let errors: Vec<String> = report.diagnostics.iter().map(ToString::to_string).collect();
             let codes: Vec<&str> = report.diagnostics.iter().map(|d| d.code).collect();
             let (valid, correct, remark) = match verdict {
