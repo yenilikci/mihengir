@@ -646,6 +646,13 @@ impl Profile {
     /// tangentially leave each other within that distance and do not count as
     /// touching again there, also where they fold back into a cusp.
     ///
+    /// Two such segments that part and then cross are a
+    /// [`ProfileError::SelfIntersection`]. They have parted where they are
+    /// farther from each other than [`tol::CLOSED_FORM_ACCURACY`] and the
+    /// distances of the ends of both from their own circles together, at most
+    /// about the resolution: coordinates are often rounded, and then the
+    /// circle of an arc passes beside its end.
+    ///
     /// # Errors
     ///
     /// The first problem found, in this order:
@@ -911,20 +918,27 @@ fn runs<E>(
     work: &Work<'_, E>,
 ) -> Result<Option<Vec<Run>>, Halt<ProfileError, E>> {
     let count = pieces.len();
+    // How far the run of each piece goes, once it is known; 0 before.
+    let mut lengths = vec![0; count];
     let mut start = 0;
     for _ in 0..count {
         work.check()?;
         let mut runs = Vec::new();
-        let (mut first, mut length) = (start, 1);
-        for next in (start + 1..start + count).map(|position| position % count) {
-            if same_curve(&pieces[first], &pieces[next]) {
-                length += 1;
-            } else {
-                runs.push((first, length));
-                (first, length) = (next, 1);
+        let (mut first, mut done) = (start, 0);
+        while done < count {
+            first = (start + done) % count;
+            if lengths[first] == 0 {
+                lengths[first] = 1
+                    + (1..count)
+                        .take_while(|step| {
+                            same_curve(&pieces[first], &pieces[(first + step) % count])
+                        })
+                        .count();
             }
+            let length = lengths[first].min(count - done);
+            runs.push((first, length));
+            done += length;
         }
-        runs.push((first, length));
         if runs.len() == 1 || !same_curve(&pieces[first], &pieces[start]) {
             return Ok(Some(runs));
         }

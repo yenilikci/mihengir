@@ -549,6 +549,35 @@ fn valid_profiles_that_the_check_refuses() {
     // A thin wall between a hole and a long arc.
     let hole = [circle(45.5819, 9.0668, 3.0)];
     assert_eq!(refused(circle(0.0, 0.0, 50.0), &hole), "E_CROSSING_LOOPS");
+    let wall = path(
+        [0.9, 1.5],
+        &[
+            line(0.6, 0.6),
+            line(0.6, 0.9),
+            arc([0.9, 1.5], [1.95, 0.6], CCW),
+        ],
+    );
+    assert_eq!(refused(wall, &[]), "E_TRIANGULATION_FAILED");
+    let wall = path(
+        [0.2, 0.0],
+        &[
+            arc([0.0, 0.5], [1.1, 0.65], CW),
+            line(0.1, 0.2),
+            line(0.2, 0.0),
+        ],
+    );
+    assert_eq!(refused(wall, &[]), "E_MESH_NON_MANIFOLD_EDGE");
+    let wall = path(
+        [0.1, 0.2],
+        &[
+            line(0.3, 0.3),
+            line(0.1, 0.1),
+            line(0.4, 0.3),
+            arc([0.0, 0.3], [0.2, -0.3], CCW),
+            line(0.1, 0.2),
+        ],
+    );
+    assert_eq!(refused(wall, &[]), "E_MESH_OPEN_EDGE");
     // A cusp between two arcs.
     let cusp = path(
         [4.0, 3.0],
@@ -563,9 +592,11 @@ fn valid_profiles_that_the_check_refuses() {
     // Regions that are hardly wider than the resolution.
     let sliver = polygon(&[[0.0, 0.0], [100.0, 0.0], [0.0, 2e-6]]);
     assert_eq!(refused(sliver, &[]), "E_MISORIENTED_SHELL");
-    let s = 1.5e-6;
-    let speck = polygon(&[[0.0, 0.0], [s, 0.0], [s, s], [0.0, s]]);
-    assert_eq!(refused(speck, &[]), "E_MISORIENTED_SHELL");
+    let speck = |s: f64| polygon(&[[0.0, 0.0], [s, 0.0], [s, s], [0.0, s]]);
+    for size in [1.5e-6, 4e-6] {
+        assert_eq!(refused(speck(size), &[]), "E_MISORIENTED_SHELL");
+    }
+    assert_eq!(solid(speck(5e-6), &[], 5.0).faces().count(), 6);
 }
 
 proptest! {

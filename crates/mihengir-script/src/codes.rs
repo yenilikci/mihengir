@@ -785,7 +785,7 @@ pub static CODES: &[CodeInfo] = &[
         "E_PROFILE_SELF_INTERSECTION",
         "outline crosses itself",
         "An outline crosses or touches itself, runs back along itself, or encloses nothing. The message names the segments, counted from 0, and a point where they meet.",
-        "Check the order and the coordinates of the points: go once round the shape. Draw shapes that meet in a point as two sketches.",
+        "Check the order and the coordinates of the points: go once round the shape. Where an arc runs back along the segment before it and crosses it again, give the coordinates with more decimals. Draw shapes that meet in a point as two sketches.",
     ),
     entry(
         "E_PROFILE_UNCLEAR_CIRCLE",

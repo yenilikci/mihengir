@@ -16,7 +16,8 @@ M3 adds bodies that are made from a drawing: extrude now, then revolve, sweep, l
 - An arc is given by its end, its centre and its direction. The start and the end must be equally far from the centre, to the linear resolution. A full circle is a loop of its own.
 - Nothing is repaired or clamped. A loop that is open, crosses or touches itself, has a segment without length, or meets another loop is an error with its own code (`E_PROFILE_…`), as is a hole outside the outline or inside another hole.
 - The direction of a loop does not change the region. The profile runs the outer loop counter-clockwise and the holes clockwise. Both directions give the same surfaces, edges, area and centroid to the last bit. Only the indices of the sides follow the drawing.
-- Two segments may run into each other tangentially, also in a cusp, and then stay within the linear resolution of each other for a while. If they part and cross again, the loop crosses itself, however close they stay. They have parted from 1e-9 mm on (`CLOSED_FORM_ACCURACY`); below that a crossing is a rounding error.
+- Two segments may run into each other tangentially, also in a cusp, and then stay within the linear resolution of each other for a while. If they part and cross again, the loop crosses itself.
+- Coordinates are often rounded, so the ends of an arc may miss its circle by half the resolution, and the next segment then crosses the circle beside the corner. So two neighbours have parted only where they are farther from each other than 1e-9 mm (`CLOSED_FORM_ACCURACY`) plus the distances by which the ends of both miss their own circles. That is the limit of the check: a loop that crosses itself again beside a corner is accepted if the neighbours stay closer than that in between, 1e-9 mm for exact coordinates and at most about 1e-6 mm for rounded ones.
 
 ### One surface, one face
 
@@ -76,9 +77,12 @@ The cheat sheet grows from 6,000 to at most 8,000 characters, about 2,700 tokens
 | Profile | Error |
 |---|---|
 | A flat arc over its chord, which it leaves by 0.02 mm (0.04 mm works; chords of 0.3, 1 and 10 mm) | `E_TRIANGULATION_FAILED` |
+| A thin wall or a narrow corner beside an arc, in a sketch of less than 2 mm | `E_TRIANGULATION_FAILED`, `E_MESH_NON_MANIFOLD_EDGE` or `E_MESH_OPEN_EDGE` |
 | A disc of radius 50 mm with a hole of radius 3 mm that leaves a wall of 0.525 mm | `E_CROSSING_LOOPS` |
 | A cusp between two arcs | `E_CROSSING_LOOPS` |
-| A triangle 100 mm long and 2e-6 mm high, and a square of 1.5e-6 mm | `E_MISORIENTED_SHELL` |
+| A triangle 100 mm long and 2e-6 mm high, and a square of 4e-6 mm (5e-6 mm works) | `E_MISORIENTED_SHELL` |
+
+The smaller the sketch, the more often this happens. Of 4,322 valid random sketches with arcs, the check refused 8 with corners on a grid of 1 mm, 81 on one of 0.3 mm and 423 on one of 0.1 mm.
 
 Text and threads need small arcs, so the check becomes finer in a change of its own, which follows this one.
 

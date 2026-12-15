@@ -965,3 +965,111 @@ fn a_flat_arc_keeps_the_digits_of_its_area() {
     assert!((angle_minus_sine(FRAC_PI_2) - (FRAC_PI_2 - 1.0)).abs() < 1e-15);
     assert!((angle_minus_sine(PI / 4.0) - (PI / 4.0 - SQRT_2 / 2.0)).abs() < 1e-15);
 }
+
+/// `value` as a script would write it, with this number of decimals.
+fn decimals(value: DVec2, count: i32) -> DVec2 {
+    let scale = libm::pow(10.0, f64::from(count));
+    (value * scale).round() / scale
+}
+
+/// The profile of `boundary`, unless rounding has moved the ends of an arc
+/// farther from its circle than the resolution. Any other refusal is wrong
+/// for the loops below.
+fn unless_inconsistent(boundary: SketchLoop) -> Option<Profile> {
+    match Profile::new(&sketch(boundary, &[])) {
+        Ok(found) => Some(found),
+        Err(ProfileError::InconsistentArc { .. }) => None,
+        Err(other) => panic!("{other}"),
+    }
+}
+
+#[test]
+fn a_rounded_end_of_an_arc_is_a_corner() {
+    let boundary = path(
+        [10.0, 0.0],
+        &[
+            arc([0.0, 10.000_000_8], [0.0, 0.0], CCW),
+            line(4.0, 8.544),
+            line(10.0, 0.0),
+        ],
+    );
+    let expected = 25.0 * PI - 10.0 * (8.544 + 4.0) / 2.0;
+    assert!((profile(boundary, &[]).area().mm2() - expected).abs() < 1e-5);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(4096))]
+
+    /// Loops that are valid by far, with coordinates of 5 to 8 decimals: an
+    /// arc with a sharp corner, a cusp with a line, and a bend into another
+    /// arc.
+    #[test]
+    fn rounded_coordinates_do_not_make_a_loop_cross_itself(
+        centre in (-50.0..50.0_f64, -50.0..50.0_f64),
+        r in 1.0..100.0_f64,
+        start in 0.0..TAU,
+        sweep in 0.5..2.2_f64,
+        (share, length) in (0.0..1.0_f64, 0.1..0.9_f64),
+        (ratio, bend) in (0.2..3.0_f64, 0.1..0.6_f64),
+        count in 5..9_i32,
+    ) {
+        let centre = DVec2::new(centre.0, centre.1);
+        let towards = |angle: f64| DVec2::new(libm::cos(angle), libm::sin(angle));
+        let round = |point: DVec2| decimals(point, count).to_array();
+        let (a, b) = (centre + r * towards(start), centre + r * towards(start + sweep));
+        let first = arc(round(b), round(centre), CCW);
+        // Backwards along the arc at its end.
+        let back = towards(start + sweep - FRAC_PI_2);
+
+        // Into the disc, between the arc and its chord.
+        let angle = 0.05 + share * (sweep / 2.0 - 0.1);
+        let inwards = DVec2::new(libm::cos(angle), -libm::sin(angle)).rotate(back);
+        let inside = b + inwards * (length * 2.0 * r * libm::sin(angle));
+        let corner = [first, line(round(inside)[0], round(inside)[1]), line(round(a)[0], round(a)[1])];
+        unless_inconsistent(path(round(a), &corner));
+
+        // Along the tangent, past the tangent of the start.
+        let outside = b + back * (1.5 * r * libm::tan(sweep / 2.0));
+        let cusp = [first, line(round(outside)[0], round(outside)[1]), line(round(a)[0], round(a)[1])];
+        unless_inconsistent(path(round(a), &cusp));
+
+        // On into an arc of another radius.
+        let other = b + (centre - b) * ratio;
+        let end = other + (b - other).length() * towards(start + sweep + bend);
+        let smooth = [first, arc(round(end), round(other), CCW), line(round(a)[0], round(a)[1])];
+        unless_inconsistent(path(round(a), &smooth));
+    }
+
+    /// An arc that leaves a line at a cusp on one side, crosses it and goes on
+    /// along the other, by `depth` in between: more than the limit that the
+    /// module states.
+    #[test]
+    fn a_second_crossing_is_found_at_any_depth(
+        r in 100.0..9.9e4_f64,
+        exponent in -8.5..-4.5_f64,
+        count in prop::option::of(6..9_i32),
+    ) {
+        // Rounding moves the arc by up to about the resolution.
+        let depth = libm::pow(10.0, exponent).max(if count.is_some() { 4e-6 } else { 0.0 });
+        let half = libm::sqrt(2.0 * r * depth);
+        let y = -libm::sqrt(r * r - half * half);
+        let x = -2.0 * half - 2.0;
+        let end = DVec2::new(x, y + libm::sqrt(r * r - (x + half) * (x + half)));
+        let round = |point: DVec2| count.map_or(point, |count| decimals(point, count)).to_array();
+        let boundary = path(
+            [-20.0, 0.0],
+            &[
+                line(0.0, 0.0),
+                arc(round(end), round(DVec2::new(-half, y)), CCW),
+                line(x, -5.0),
+                line(-20.0, -5.0),
+                line(-20.0, 0.0),
+            ],
+        );
+        match Profile::new(&sketch(boundary, &[])) {
+            Err(ProfileError::SelfIntersection { .. }) => {}
+            Err(ProfileError::InconsistentArc { .. }) if count.is_some() => {}
+            other => prop_assert!(false, "{depth}: {other:?}"),
+        }
+    }
+}

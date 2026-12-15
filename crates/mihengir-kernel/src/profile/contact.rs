@@ -120,6 +120,15 @@ impl Piece {
         )
     }
 
+    /// How far the ends of an arc lie from its circle. They need not be
+    /// equally far from the centre, and coordinates are often rounded.
+    fn end_error(&self) -> f64 {
+        self.arc.map_or(0.0, |_| {
+            let [from, to] = [self.from, self.to].map(|end| self.distance_to_curve(end));
+            from.max(to)
+        })
+    }
+
     /// The lowest and the highest corner of the box around the piece.
     fn bounds(&self) -> [DVec2; 2] {
         let (mut low, mut high) = (self.from.min(self.to), self.from.max(self.to));
@@ -315,6 +324,9 @@ fn meeting(a: &Piece, b: &Piece, shared: &[DVec2]) -> Option<DVec2> {
     if shared.len() == 2 && a.touches(b.middle()) && b.touches(a.middle()) {
         return Some(a.middle());
     }
+    // At a common end the lines and circles of the two are this far apart, so
+    // they cross beside it, at a flat corner well beyond the resolution.
+    let parted = tol::CLOSED_FORM_ACCURACY.mm() + a.end_error() + b.end_error();
     interior_candidates(a, b)
         .into_iter()
         .map(|(point, crossing)| (a.nearest(point), crossing))
@@ -329,9 +341,8 @@ fn meeting(a: &Piece, b: &Piece, shared: &[DVec2]) -> Option<DVec2> {
                 let middle = a.between(point, vertex);
                 let apart = b.nearest(middle).distance(middle);
                 // Where the pieces part and cross once more, the loop crosses
-                // itself, however close they stay. Where they do not even
-                // part by a rounding error, the crossing is one too.
-                let again = crossing && apart > tol::CLOSED_FORM_ACCURACY.mm();
+                // itself, also if they stay within the resolution.
+                let again = crossing && apart > parted;
                 apart <= tol::LINEAR_RESOLUTION.mm() && !again
             })
         })
