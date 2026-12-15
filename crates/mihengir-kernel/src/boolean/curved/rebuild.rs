@@ -586,27 +586,32 @@ fn reanchor(prepared: &Prepared, surfaces: &[usize], proxy: DVec3) -> Result<DVe
     let ill = Defect::IllConditionedVertex {
         conditioning: best.0,
     };
+    let corner = best.1.map(|i| &prepared.surfaces[surfaces[i]]);
     let crossing = if best.0 < tol::MIN_VERTEX_CONDITIONING {
         None
     } else {
-        let corner = best
-            .1
-            .map(|i| Constraint::Surface(&prepared.surfaces[surfaces[i]]));
-        meet(corner, proxy).ok()
+        meet(corner.map(Constraint::Surface), proxy).ok()
     };
-    let Some(point) = crossing else {
-        // No three of them cross there: one may touch the curve of two
+    // Newton's residual leaves the point uncertain by the residual over the
+    // conditioning there.
+    let fixed = |&point: &DVec3| {
+        let [a, b, c] = corner.map(|s| signed_distance(s, point).map_or(DVec3::ZERO, |d| d.1));
+        a.dot(b.cross(c)).abs() * resolution >= tol::NEWTON_CONVERGENCE.mm()
+    };
+    let point = match crossing.filter(fixed) {
+        Some(point) => point,
+        // No three of them fix a point: one may touch the curve of two
         // others instead.
-        let point = touch(prepared, surfaces, &normals, proxy).ok_or(ill)?;
-        let distance = off(point)?;
-        if distance > resolution {
-            return Err(Defect::VertexOffPlane { distance });
-        }
-        return Ok(point);
+        None => touch(prepared, surfaces, &normals, proxy)
+            .filter(|&point| off(point).is_ok_and(|d| d <= resolution))
+            .or(crossing)
+            .ok_or(ill)?,
     };
     // The proxy vertex lies within the reach of each of its faces; where
     // they meet at an angle, the exact corner may lie farther, by up to the
-    // reach over the conditioning, and twice that from both sides.
+    // reach over the conditioning, and twice that from both sides. At a
+    // contact the conditioning at the proxy vertex is the slope that the
+    // curve has there, in proportion to the distance.
     let distance = point.distance(proxy);
     if distance.is_nan() || distance > 2.0 * reach / best.0 + resolution {
         return Err(Defect::FarFromProxy { distance });
@@ -663,11 +668,14 @@ fn touch(
         let step = slope_b * (b - a) / (slope_b - slope_a);
         // Equal slopes: the curve does not bend against the surface, or the
         // last step changed nothing.
-        if !step.is_finite() || step.abs() <= tol::NEWTON_CONVERGENCE.mm() {
+        if !step.is_finite() {
             break;
         }
         (a, slope_a, b) = (b, slope_b, b - step);
         (point, slope_b) = at(b)?;
+        if step.abs() <= tol::NEWTON_CONVERGENCE.mm() {
+            break;
+        }
     }
     (slope_b.abs() < tol::MIN_VERTEX_CONDITIONING).then_some(point)
 }
@@ -795,10 +803,11 @@ fn chain_edge(
             true,
         ),
     };
-    if corners.is_none() && !made && !goes_around(&curve, &points) {
+    let closed = corners.is_none_or(|(from, to)| from == to);
+    if closed && !made && !goes_around(&curve, &points) {
         // A closed chain that does not go around its curve, as around a
-        // sliver the offset leaves between coincident faces, collapses
-        // onto the curve.
+        // sliver the offset leaves between coincident faces, or between two
+        // proxy corners at one contact, collapses onto the curve.
         return Ok(None);
     }
     let edge = match corners {

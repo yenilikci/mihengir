@@ -249,42 +249,63 @@ fn passes_through(
             grew = true;
         }
         if !grew {
-            let side = |q: usize| {
+            // The end segments of run `b` leave the contact. A point farther
+            // from it than they reach could look past one of them at the
+            // other, so run `a` is judged no farther out than that.
+            let reach = [run_b.0, (run_b.1 + nb - 1) % nb]
+                .map(|i| scaled[b][i].distance(scaled[b][(i + 1) % nb]))
+                .into_iter()
+                .fold(f64::INFINITY, f64::min);
+            let inner = |l: usize, run: (usize, usize)| segments(l, run).skip(1);
+            let side = |to: usize, next: usize| {
+                let far = |l: usize, i: usize| scaled[l][i].distance(scaled[a][to]);
+                // Where the run leaves the contact: at its own last vertex
+                // there, or else at the nearest one of run `b`.
+                let from = if inner(a, run_a).next().is_some() {
+                    Some((a, next))
+                } else {
+                    inner(b, run_b)
+                        .min_by(|&i, &j| far(b, i).total_cmp(&far(b, j)))
+                        .map(|i| (b, i))
+                };
+                let [q, exact] = [scaled, loops].map(|points| match from {
+                    Some((l, i)) if far(l, i) > reach => {
+                        points[l][i].lerp(points[a][to], reach / far(l, i))
+                    }
+                    _ => points[a][to],
+                });
                 let nearest = segments(b, run_b).min_by(|&i, &j| {
-                    let d = |k: usize| {
-                        distance_to_segment(scaled[b][k], scaled[b][(k + 1) % nb], scaled[a][q])
-                    };
+                    let d =
+                        |k: usize| distance_to_segment(scaled[b][k], scaled[b][(k + 1) % nb], q);
                     d(i).total_cmp(&d(j))
                 });
                 let i = nearest?;
-                let of = |k: usize| orient2d(loops[b][k], loops[b][(k + 1) % nb], loops[a][q]);
-                // Nearest to a corner of the run, the sides of both its
-                // segments count: left of a left turn is left of both, and
-                // left of a right turn is left of either.
+                let of = |k: usize| orient2d(loops[b][k], loops[b][(k + 1) % nb], exact);
+                // Nearest to a corner of the run, a point lies outside its
+                // turn: right of a left turn, left of a right turn.
                 let [start, end] = [scaled[b][i], scaled[b][(i + 1) % nb]];
-                let along = (scaled[a][q] - start).dot(end - start);
-                let (before, after) = if along <= 0.0 && i != run_b.0 {
-                    ((i + nb - 1) % nb, i)
+                let along = (q - start).dot(end - start);
+                let corner = if along <= 0.0 && i != run_b.0 {
+                    i
                 } else if along >= (end - start).length_squared() && (i + 1) % nb != run_b.1 {
-                    (i, (i + 1) % nb)
+                    (i + 1) % nb
                 } else {
                     return Some(of(i));
                 };
-                let turn = orient2d(
-                    loops[b][before],
-                    loops[b][after],
-                    loops[b][(after + 1) % nb],
-                );
-                let sides = [of(before), of(after)];
-                Some(match turn {
-                    Sign::Zero => sides[0],
-                    Sign::Positive if sides == [Sign::Positive; 2] => Sign::Positive,
-                    Sign::Negative if sides.contains(&Sign::Positive) => Sign::Positive,
-                    _ if sides.contains(&Sign::Zero) => Sign::Zero,
-                    _ => Sign::Negative,
-                })
+                let [before, after] = [(corner + nb - 1) % nb, (corner + 1) % nb];
+                Some(
+                    match orient2d(loops[b][before], loops[b][corner], loops[b][after]) {
+                        Sign::Positive => Sign::Negative,
+                        Sign::Negative => Sign::Positive,
+                        Sign::Zero => of(before),
+                    },
+                )
             };
-            return match (side(run_a.0), side(run_a.1)) {
+            let sides = (
+                side(run_a.0, (run_a.0 + 1) % na),
+                side(run_a.1, (run_a.1 + na - 1) % na),
+            );
+            return match sides {
                 (Some(x), Some(y)) => x != Sign::Zero && y != Sign::Zero && x != y,
                 _ => false,
             };
@@ -1227,6 +1248,115 @@ mod tests {
     }
 
     const FLOOR: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
+
+    /// Whether two runs of the closed loop through `corners` pass through
+    /// each other, in whole numbers; `None` where runs share a stretch or a
+    /// side folds back, which has no side to pass to.
+    #[expect(
+        clippy::many_single_char_names,
+        reason = "the names follow the formulas"
+    )]
+    fn passes_exactly(corners: &[[i64; 2]]) -> Option<bool> {
+        let cross = |o: [i64; 2], p: [i64; 2], q: [i64; 2]| {
+            (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+        };
+        let dot = |o: [i64; 2], p: [i64; 2], q: [i64; 2]| {
+            (p[0] - o[0]) * (q[0] - o[0]) + (p[1] - o[1]) * (q[1] - o[1])
+        };
+        let n = corners.len();
+        let side = |k: usize| (corners[k % n], corners[(k + 1) % n]);
+        if (0..n).any(|k| side(k).0 == side(k).1) {
+            return None;
+        }
+        // Sides that cross inside both.
+        for i in 0..n {
+            for j in i + 1..n {
+                let ((a, b), (c, d)) = (side(i), side(j));
+                if cross(a, b, c).signum() * cross(a, b, d).signum() < 0
+                    && cross(c, d, a).signum() * cross(c, d, b).signum() < 0
+                {
+                    return Some(true);
+                }
+            }
+        }
+        // The other meetings are at corners: the runs through each, as the
+        // points they come from and go to.
+        for &v in corners {
+            let mut runs = Vec::new();
+            for k in 0..n {
+                let (a, b) = side(k);
+                if a == v {
+                    runs.push((side(k + n - 1).0, b));
+                } else if b != v && cross(a, b, v) == 0 && dot(v, a, b) < 0 {
+                    runs.push((a, b));
+                }
+            }
+            let rays: Vec<[i64; 2]> = runs.iter().flat_map(|r| [r.0, r.1]).collect();
+            for (i, &p) in rays.iter().enumerate() {
+                if rays[i + 1..]
+                    .iter()
+                    .any(|&q| cross(v, p, q) == 0 && dot(v, p, q) > 0)
+                {
+                    return None;
+                }
+            }
+            // Whether the ray to `q` comes before that to `to`, turning left
+            // from the ray to `from`.
+            let within = |from: [i64; 2], to: [i64; 2], q: [i64; 2]| {
+                let (f, t) = (cross(v, from, q) > 0, cross(v, q, to) > 0);
+                if cross(v, from, to) > 0 {
+                    f && t
+                } else {
+                    f || t
+                }
+            };
+            for (i, &(a, b)) in runs.iter().enumerate() {
+                if runs[i + 1..]
+                    .iter()
+                    .any(|&(c, d)| within(a, b, c) != within(a, b, d))
+                {
+                    return Some(true);
+                }
+            }
+        }
+        Some(false)
+    }
+
+    fn crosses(corners: &[[i64; 2]]) -> bool {
+        #[expect(clippy::cast_precision_loss, reason = "small whole numbers")]
+        let corners: Vec<[f64; 2]> = corners.iter().map(|c| c.map(|x| x as f64)).collect();
+        check_face_loops(
+            FaceId(0),
+            &[LoopId(0)],
+            &[traced(&corners)],
+            [None; 2],
+            [1.0; 2],
+        )
+        .is_err()
+    }
+
+    /// The runs pass through each other at (0, 0), and (1, -1) and (-2, 2)
+    /// lie on one line through it.
+    #[test]
+    fn a_figure_eight_crosses_at_its_corner() {
+        let eight = [[0, 0], [1, 1], [1, -1], [0, 0], [0, 2], [-2, 2]];
+        assert_eq!(passes_exactly(&eight), Some(true));
+        assert!(crosses(&eight));
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4096))]
+
+        /// On a small grid most loops meet themselves, many at corners.
+        #[test]
+        fn crossing_agrees_with_whole_numbers(
+            corners in proptest::collection::vec([0_i64..5, 0_i64..5], 4..9),
+        ) {
+            if let Some(expected) = passes_exactly(&corners) {
+                prop_assert_eq!(crosses(&corners), expected);
+            }
+        }
+    }
 
     fn triangle(corners: [[f64; 3]; 3]) -> [Point3; 3] {
         corners.map(|[x, y, z]| p(x, y, z))

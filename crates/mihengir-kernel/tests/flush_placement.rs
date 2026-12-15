@@ -30,6 +30,15 @@ const SIDES: [(&str, f64, f64); 4] = [
     ("y-max", 0.0, 2.0),
 ];
 
+/// Where the axis of a round solid of radius [`R`] meets the plate if it is
+/// flush with two sides.
+const CORNERS: [(&str, f64, f64); 4] = [
+    ("x-min, y-min", -7.0, -2.0),
+    ("x-max, y-min", 7.0, -2.0),
+    ("x-max, y-max", 7.0, 2.0),
+    ("x-min, y-max", -7.0, 2.0),
+];
+
 fn moved(body: &Body, x: f64, y: f64, z: f64) -> Body {
     body.transformed(RigidTransform::translation(Vector3::from_mm(x, y, z)))
 }
@@ -118,8 +127,9 @@ fn a_truncated_cone_on_a_box() -> Fallible<()> {
 fn a_cylinder_sunk_into_a_box() -> Fallible<()> {
     let plate = plate()?;
     for (side, x, y) in SIDES {
-        check(&plate, &moved(&rod()?, x, y, 0.0), PI * R * R * 2.0)
+        let union = check(&plate, &moved(&rod()?, x, y, 0.0), PI * R * R * 2.0)
             .map_err(|e| format!("{side}: {e}"))?;
+        assert_eq!(union.faces().count(), 8, "{side}");
     }
     Ok(())
 }
@@ -129,10 +139,10 @@ fn a_cylinder_sunk_into_a_box() -> Fallible<()> {
 #[test]
 fn a_cylinder_in_the_corner_of_a_box() -> Fallible<()> {
     let plate = plate()?;
-    for (x, y) in [(-7.0, -2.0), (7.0, -2.0), (7.0, 2.0), (-7.0, 2.0)] {
-        let union = check(&plate, &moved(&rod()?, x, y, 2.0), 0.0)
-            .map_err(|e| format!("({x}, {y}): {e}"))?;
-        assert_eq!(union.faces().count(), 9, "({x}, {y})");
+    for (corner, x, y) in CORNERS {
+        let union =
+            check(&plate, &moved(&rod()?, x, y, 2.0), 0.0).map_err(|e| format!("{corner}: {e}"))?;
+        assert_eq!(union.faces().count(), 9, "{corner}");
     }
     Ok(())
 }
@@ -161,14 +171,78 @@ fn turned_in_space() -> Fallible<()> {
     let axis = UnitVector3::new(Vector3::from_mm(0.3, -0.7, 0.5))?;
     for k in 1..=8 {
         let turn = RigidTransform::rotation(axis, Angle::from_radians(0.7 * f64::from(k)));
-        for (side, x, y) in SIDES {
-            check(
-                &plate()?.transformed(turn),
-                &moved(&rod()?, x, y, 2.0).transformed(turn),
-                0.0,
-            )
-            .map_err(|e| format!("turn {k}, {side}: {e}"))?;
+        for (places, faces) in [(SIDES, 8), (CORNERS, 9)] {
+            for (name, x, y) in places {
+                let union = check(
+                    &plate()?.transformed(turn),
+                    &moved(&rod()?, x, y, 2.0).transformed(turn),
+                    0.0,
+                )
+                .map_err(|e| format!("turn {k}, {name}: {e}"))?;
+                assert_eq!(union.faces().count(), faces, "turn {k}, {name}");
+            }
         }
+    }
+    Ok(())
+}
+
+/// Other radii, away from the middle of the side, and turned about their own
+/// axis, which moves the engine's vertices along the circle.
+#[test]
+fn other_radii_and_positions() -> Fallible<()> {
+    let plate = plate()?;
+    let up = UnitVector3::new(Vector3::from_mm(0.0, 0.0, 1.0))?;
+    for (k, r) in [0.3, 0.7, 1.1, 1.9, 2.3, 3.1, 3.7, 4.3]
+        .into_iter()
+        .enumerate()
+    {
+        let turn =
+            RigidTransform::rotation(up, Angle::from_radians(0.37 * f64::from(u8::try_from(k)?)));
+        let rod = cylinder(FeatureId::new(2), MM(r), MM(H))?.transformed(turn);
+        for along in [-0.83, 0.17, 0.61] {
+            let (x, y) = (10.0 - r, 5.0 - r);
+            for (side, x, y) in [
+                ("x-min", -x, y * along),
+                ("x-max", x, y * along),
+                ("y-min", x * along, -y),
+                ("y-max", x * along, y),
+            ] {
+                let union = check(&plate, &moved(&rod, x, y, 2.0), 0.0)
+                    .map_err(|e| format!("radius {r}, {side} at {along}: {e}"))?;
+                assert_eq!(union.faces().count(), 8, "radius {r}, {side} at {along}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A gap far above the linear resolution is no contact: the edge of the
+/// plate keeps its two ends and gets no vertex.
+#[test]
+fn a_near_miss_is_not_a_contact() -> Fallible<()> {
+    let plate = plate()?;
+    for gap in [0.001, 0.003, 0.01] {
+        for (side, x, y) in SIDES {
+            let (x, y) = (x - gap * x.signum(), y - gap * y.signum());
+            let union = check(&plate, &moved(&rod()?, x, y, 2.0), 0.0)
+                .map_err(|e| format!("{side}, gap {gap}: {e}"))?;
+            assert_eq!(union.faces().count(), 8, "{side}, gap {gap}");
+            // The plate's twelve, and two circles and a seam.
+            assert_eq!(union.edges().count(), 15, "{side}, gap {gap}");
+        }
+    }
+    Ok(())
+}
+
+/// A cylinder on a wider one, flush with its rim: two circles touch from
+/// inside.
+#[test]
+fn a_cylinder_on_a_cylinder() -> Fallible<()> {
+    let base = cylinder(FeatureId::new(1), MM(10.0), MM(H))?;
+    for (x, y) in [(7.0, 0.0), (0.0, 7.0), (-7.0, 0.0), (4.2, 5.6)] {
+        let union =
+            check(&base, &moved(&rod()?, x, y, H), 0.0).map_err(|e| format!("({x}, {y}): {e}"))?;
+        assert_eq!(union.faces().count(), 5, "({x}, {y})");
     }
     Ok(())
 }

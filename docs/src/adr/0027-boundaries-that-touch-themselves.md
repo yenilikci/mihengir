@@ -22,9 +22,11 @@ This refines the reconstruction of [ADR 0014](0014-curved-boolean-pipeline.md). 
 - **A contact is a vertex.** After coincident edges and faces are merged, and before seams are laid out, two edges of one face that touch are split at a shared vertex. A contact is an end of one edge inside the other, or a point where they run parallel, at most `LINEAR_RESOLUTION` apart. The parallel point is found by bisecting the sine of the angle between the edges, which crosses zero there, while the distance only touches it.
 - **The loops turn at the contact** so that each stretch of the face between the edges lies within one loop. Two loops that touch become one. A loop that touches itself becomes two, and the face two faces, each with its own holes: a cylinder in the corner of a box cuts a sliver off its top.
 - **The face must lie between the edges.** If it lies on their far sides instead, sharing a vertex would not be manifold. The edges then stay apart and only touch, as ADR 0017 allows. The same holds where a curved face with holes would be cut in two, which is not supported.
-- **A corner without three crossing surfaces** is re-anchored to the point where the curve of the two that meet at the widest angle runs parallel to the third. It must lie on all of them within `LINEAR_RESOLUTION`, as any corner must.
+- **A corner without three crossing surfaces** is re-anchored to the point where the curve of the two that meet at the widest angle runs parallel to the third. It must lie on all of them within `LINEAR_RESOLUTION`, and no farther from the proxy's corner than the conditioning there allows, as any corner must.
+- **A corner that its surfaces do not fix to the resolution counts as a contact as well.** Near a contact Newton stops at its residual, up to 10⁻⁴ mm from the point, and two proxy corners at one contact would give two vertices. Where the residual over the conditioning exceeds `LINEAR_RESOLUTION`, the contact is tried first. If the proxy's two corners then become one, the chain between them collapses like any closed chain that does not go around its curve.
 - **The tessellation accepts a vertex of the body twice** in one face's boundary. Two different vertices at the same parameters are refused as before.
-- **The loop-crossing check** (step 12 of ADR 0017) judges the side of a point whose nearest point on the other run is a corner by both segments at that corner. Before, it took one of the two, chosen by rounding, and could report a loop that touches itself as crossing itself.
+- **The loop-crossing check** (step 12 of ADR 0017) compares where one run leaves the contact with the other run. A point nearest to a corner of that run lies outside the corner's turn: right of a left turn, left of a right one. Before, one of the two segments at the corner decided, chosen by rounding, so a loop that touches itself could be reported as crossing itself. Points are also compared no farther from the contact than the other run's first segments reach, because a point farther out can look past one segment at the other. The check agrees with exact integer arithmetic on 3 million random loops on a 5 × 5 grid; a property test keeps 4,096.
+- **A loop may not join parts of a face that meet only at a vertex.** Such a face has two parts, and each needs a loop of its own. One loop around both would let the faces around the vertex form one fan although the solid is pinched there. The vertex check of `Body::check` and the manifold check on the mesh it tessellates refuse it between them: joining the loops the wrong way at a vertex changes the number of fans by one in the topology but not in the mesh. No new check is needed.
 
 ## Measurements
 
@@ -49,6 +51,16 @@ The search for contacts compares the curved edges of a face pairwise, behind a b
 
 The differences go both ways, so the cost is within the noise up to 100 holes and at most about a tenth at 196.
 
+Every contact found starts the search of its face again. A plate united in one boolean with a comb of bosses of radius 3 mm, flush with one side or with both:
+
+| Bosses | Union, one side | Search alone | Union, both sides | Search alone |
+|---|---|---|---|---|
+| 10 | 0.077 s | 0.001 s | 0.064 s | 0.002 s |
+| 50 | 0.254 s | 0.006 s | 0.214 s | 0.009 s |
+| 100 | 0.522 s | 0.013 s | 0.578 s | 0.029 s |
+
+The search stays at 5 % or less of the union. It grows faster than the number of bosses, so a face with many hundreds of contacts would need one search for all of them.
+
 ## Consequences
 
 - A cylinder or truncated cone flush with any side, or in any corner, unites with the box. `crates/mihengir-kernel/tests/flush_placement.rs` covers the four sides, both faces, three operations in both orders.
@@ -56,3 +68,4 @@ The differences go both ways, so the cost is within the noise up to 100 holes an
 - **Walls of no thickness.** A pocket or hole flush with a side touches that side from inside along a line. The difference then has a wall of no thickness there. ADR 0017 accepts such a body, and the pipeline already returned it or an error, depending on the side. It now returns it on every side. The volume and the topology are right, but the part cannot be made as drawn. Refusing it would be a change to ADR 0017, not to the reconstruction.
 - A face whose interior a contact separates is now two faces, so its parts have names of their own.
 - One placement still fails with a typed error: a cone in a corner, turned in space, whose base chain is found to run against its curve. It failed before too.
+- **Round on round fails for nearly equal radii.** Two cylinders of which the narrower stands flush with the rim of the wider unite in all 12 directions tried for radii of 45, 40, 25 and 10 mm on 50 mm, and 3 mm on 10 mm. Nearer radii fail in some directions with a typed error: 49 on 50 mm in 6 of 12, 49.9 on 50 mm in 6, 9 on 10 mm in 2, and 9.9 on 10 mm in 7. The face between the circles is then a crescent thinner than the chords of the tessellation, whose segments cross (`E_TRIANGULATION_FAILED`). The tessellation would have to divide the two circles together there.
