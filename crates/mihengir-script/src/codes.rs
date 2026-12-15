@@ -55,6 +55,8 @@ pub(crate) const TIME_BUDGET_EXCEEDED: &str = "E_TIME_BUDGET_EXCEEDED";
 pub(crate) const CANCELLED: &str = "E_CANCELLED";
 /// Limits: too many loop iterations and calls.
 pub(crate) const STEP_BUDGET_EXCEEDED: &str = "E_STEP_BUDGET_EXCEEDED";
+/// A bounding box that is less exact than the finest mesh.
+pub(crate) const LOOSE_BOX: &str = "E_LOOSE_BOX";
 /// Limits: too much memory.
 pub(crate) const MEMORY_BUDGET_EXCEEDED: &str = "E_MEMORY_BUDGET_EXCEEDED";
 /// Limits: calls nested too deeply.
@@ -518,6 +520,12 @@ pub static CODES: &[CodeInfo] = &[
         "face boundary goes round its surface",
         "A boundary loop goes round a cylinder, cone or other closed surface instead of enclosing a region.",
         CHECK_BODY,
+    ),
+    entry(
+        "E_LOOSE_BOX",
+        "inexact bounding box",
+        "The bounding box contains the whole solid, but it may reach farther, by at most the error. This happens where curved surfaces meet, or where the kernel cannot tell which part of a surface is left.",
+        "Measure and place the solids before you cut, join or turn them, or allow for the error.",
     ),
     entry(
         "E_MEMORY_BUDGET_EXCEEDED",

@@ -9,8 +9,9 @@ use mihengir_kernel::model::{
     self, Budgets, CancelToken, Clock, EvalError, EvalOptions, Evaluator, Graph, NodeKey, Operation,
 };
 use mihengir_kernel::props::{
-    BoundingBox, MassProperties, PropsError, bounding_box, mass_properties,
+    BoundingBox, MassProperties, PropsError, bounding_box_while, mass_properties,
 };
+use mihengir_kernel::tol;
 use mihengir_kernel::topo::{Body, FeatureId};
 use serde::Serialize;
 use starlark::codemap::FileSpan;
@@ -60,8 +61,9 @@ pub struct Part {
 pub struct Check {
     /// The message of the call.
     pub message: Option<String>,
-    /// Whether it holds.
-    pub passed: bool,
+    /// Whether it holds. `None` if that is not known, because a value before
+    /// it had failed and may have decided it.
+    pub passed: Option<bool>,
     /// The call.
     pub span: Option<Box<Span>>,
 }
@@ -86,10 +88,15 @@ pub(crate) struct State {
     pub(crate) statement: Option<FileSpan>,
     /// Whether the script has compared a value that failed.
     pub(crate) compared_failed: bool,
+    /// Whether the script has got a value that stands for a failure. Not
+    /// every use of one can be noticed, such as `0 != failed`.
+    pub(crate) any_failed: bool,
+    /// The last call of `approx`.
+    pub(crate) last_approx: Option<Span>,
     /// The names that `param` was called with, also if the call failed.
     pub(crate) declared: BTreeSet<String>,
     limits: Option<QueryLimits>,
-    properties: BTreeMap<NodeKey, MassProperties>,
+    properties: BTreeMap<NodeKey, Mass>,
     bounds: BTreeMap<NodeKey, BoundingBox>,
     /// The nodes whose failure has been reported.
     failed: BTreeSet<NodeKey>,
@@ -102,6 +109,36 @@ pub(crate) struct State {
 impl std::fmt::Debug for State {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("State").finish_non_exhaustive()
+    }
+}
+
+/// The mass properties of a solid, which may be without any material.
+#[derive(Clone, Debug)]
+pub(crate) enum Mass {
+    Empty,
+    Of(Box<MassProperties>),
+}
+
+/// A property that a body does not have.
+pub(crate) fn unmeasurable(error: &PropsError) -> Diagnostic {
+    let diagnostic = Diagnostic::error(error.code(), error);
+    if *error == PropsError::EmptyBody {
+        diagnostic.with_hint("a cut removed all of the solid, or an intersection found nothing in common; its volume and area are 0")
+    } else {
+        diagnostic
+    }
+}
+
+/// Why a measurement of a body has no result.
+enum Stop {
+    /// The time is up, or the evaluation was cancelled.
+    Limit,
+    Props(PropsError),
+}
+
+impl From<PropsError> for Stop {
+    fn from(error: PropsError) -> Self {
+        Self::Props(error)
     }
 }
 
@@ -229,11 +266,17 @@ impl Model {
 
     /// The mass properties of a node. `None` if they cannot be computed,
     /// which has then been reported.
-    pub(crate) fn properties(&self, node: NodeKey) -> Option<MassProperties> {
-        let known = self.lock().properties.get(&node).copied();
+    pub(crate) fn properties(&self, node: NodeKey) -> Option<Mass> {
+        let known = self.lock().properties.get(&node).cloned();
         known.or_else(|| {
-            let properties = self.measure(node, mass_properties)?;
-            self.lock().properties.insert(node, properties);
+            let properties = self.measure(node, |body, _| {
+                Ok(if body.faces().next().is_none() {
+                    Mass::Empty
+                } else {
+                    Mass::Of(Box::new(mass_properties(body)?))
+                })
+            })?;
+            self.lock().properties.insert(node, properties.clone());
             Some(properties)
         })
     }
@@ -242,9 +285,20 @@ impl Model {
     pub(crate) fn bounds(&self, node: NodeKey) -> Option<BoundingBox> {
         let known = self.lock().bounds.get(&node).copied();
         known.or_else(|| {
-            let bounds = self.measure(node, bounding_box)?.value;
-            self.lock().bounds.insert(node, bounds);
-            Some(bounds)
+            let bounds = self.measure(node, bounding_box_while)?;
+            let state = &mut *self.lock();
+            if bounds.error > tol::MIN_CHORD_DEVIATION {
+                state.report(
+                    Diagnostic::warning(
+                        codes::LOOSE_BOX,
+                        "the bounding box may be larger than the solid",
+                    )
+                    .with_measured("error", bounds.error.mm(), Some("mm"))
+                    .with_hint("place solids before you cut or turn them"),
+                );
+            }
+            state.bounds.insert(node, bounds.value);
+            Some(bounds.value)
         })
     }
 
@@ -252,7 +306,7 @@ impl Model {
     fn measure<T>(
         &self,
         node: NodeKey,
-        measure: impl FnOnce(&Body) -> Result<T, PropsError>,
+        measure: impl FnOnce(&Body, &dyn Fn() -> Result<(), Stop>) -> Result<T, Stop>,
     ) -> Option<T> {
         let state = &mut *self.lock();
         let limits = state.limits.as_ref()?;
@@ -277,10 +331,19 @@ impl Model {
             }
             return None;
         };
-        match measure(body) {
+        let check = || {
+            let late = limits.time_left().is_zero();
+            if late || limits.cancellation.is_cancelled() {
+                return Err(Stop::Limit);
+            }
+            Ok(())
+        };
+        match measure(body, &check) {
             Ok(measured) => Some(measured),
-            Err(error) => {
-                state.report(Diagnostic::error(error.code(), error));
+            // As above.
+            Err(Stop::Limit) => None,
+            Err(Stop::Props(error)) => {
+                state.report(unmeasurable(&error));
                 None
             }
         }

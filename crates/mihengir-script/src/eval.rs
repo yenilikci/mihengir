@@ -145,10 +145,13 @@ impl Evaluation {
             .all(|diagnostic| diagnostic.severity != Severity::Error)
     }
 
-    /// The evaluation as a JSON object, without the graph.
+    /// The evaluation as a JSON object, without the graph. `parts_built` is
+    /// `false`: the parts are named here, and building them can still fail.
     #[must_use]
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!(self)
+        let mut json = serde_json::json!(self);
+        json["parts_built"] = false.into();
+        json
     }
 
     /// The nodes that failed in an evaluation of [`Self::graph`], each as a
@@ -375,23 +378,24 @@ fn run(
     });
     let state = &mut *context.model.lock();
     *evaluator = std::mem::take(&mut state.evaluator);
-    if let Some(errors) = errors {
-        for error in errors {
-            // What happens to a failed value after it was reported.
-            if !(state.has_errors() && errors::is_about_failed(&error)) {
-                state.report(error);
-            }
+    // A query that was stopped in the last statement. Its value has failed,
+    // which can end the script with another error before the next check.
+    context.is_cancelled();
+    let limit = stopped(&context);
+    let rest = errors.is_some().then_some(source);
+    for error in errors.into_iter().flatten() {
+        // What happens to a failed value after it was reported.
+        let follows = (limit.is_some() || state.has_errors()) && errors::is_about_failed(&error);
+        let again = limit.as_ref().is_some_and(|limit| limit.code == error.code);
+        if !follows && !again {
+            state.report(error);
         }
-    } else {
-        // A query that was stopped in the last statement.
-        if context.is_cancelled()
-            && let Some(limit) = stopped(&context)
-        {
-            state.report(limit);
-        }
-        let unknown = errors::unknown_params(&state.declared, &options.params);
-        state.diagnostics.extend(unknown);
     }
+    if let Some(limit) = limit {
+        state.report(limit);
+    }
+    let unknown = errors::unknown_params(&state.declared, &options.params, rest);
+    state.diagnostics.extend(unknown);
     Evaluation {
         diagnostics: std::mem::take(&mut state.diagnostics),
         output: context.output.take(),

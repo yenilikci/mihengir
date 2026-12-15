@@ -19,6 +19,10 @@ pub fn version() -> String {
 /// Runs a script with the default limits and budgets. Returns a JSON object
 /// with the `diagnostics`, the printed `output`, the number of `steps`, and
 /// the `params`, `parts` and `checks` of the script.
+///
+/// This runs the script and does not build its parts: an object without errors
+/// does not mean that the parts can be built. `parts_built` is always `false`
+/// to say so. A check whose `passed` is `null` could not be judged.
 #[wasm_bindgen]
 #[must_use]
 pub fn evaluate(file: &str, source: &str) -> String {
@@ -70,6 +74,12 @@ mod tests {
         let json = super::evaluate("part.star", "print(1*inch)\nx = 40*mm + 45*deg");
         assert!(json.contains("\"output\":\"25.4 mm\\n\""), "{json}");
         assert!(json.contains("\"E_DIMENSION_MISMATCH\""), "{json}");
+    }
+
+    #[test]
+    fn evaluate_says_that_the_parts_are_not_built() {
+        let json = super::evaluate("part.star", "part('c', cone(h=10, r1=5, r2=5))");
+        assert!(json.contains("\"parts_built\":false"), "{json}");
     }
 
     #[test]

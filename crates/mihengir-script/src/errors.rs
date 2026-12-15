@@ -13,7 +13,7 @@ use crate::codes;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::eval::{Context, MAX_CALL_DEPTH, MAX_NESTING, count, exceeded};
 use crate::quantity::{Quantity, mismatch};
-use crate::registry::Form;
+use crate::registry::{Form, find};
 use crate::scan::closest;
 use crate::values::guessed;
 
@@ -158,14 +158,18 @@ pub(crate) fn is_about_failed(error: &Diagnostic) -> bool {
             .any(|word| word == "failed")
 }
 
-/// One diagnostic for each value from outside that no parameter takes.
+/// One diagnostic for each value from outside that no parameter takes. If the
+/// script stopped early, `rest` is its source: a name in there may belong to a
+/// parameter that the script did not get to.
 pub(crate) fn unknown_params(
     declared: &BTreeSet<String>,
     given: &BTreeMap<String, Quantity>,
+    rest: Option<&str>,
 ) -> Vec<Diagnostic> {
     given
         .keys()
         .filter(|name| !declared.contains(*name))
+        .filter(|name| !rest.is_some_and(|source| source.contains(*name)))
         .map(|name| {
             let diagnostic = Diagnostic::error(
                 codes::UNKNOWN_PARAMETER,
@@ -234,8 +238,13 @@ fn classify(kind: &ErrorKind) -> Diagnostic {
     // and tests cover the texts.
     let message = cause.to_string();
     if message.starts_with("Local variable") && message.ends_with("referenced before assignment") {
-        return Diagnostic::error(codes::UNDEFINED_NAME, message)
-            .with_hint("a name that a function assigns is local to the whole function");
+        let name = message.split('`').nth(1).unwrap_or_default();
+        let hint = if find(name, &[Form::Function]).is_some() {
+            format!("`{name}` is a builtin; give the variable another name")
+        } else {
+            "the name gets its value only later; a name that a function assigns is local to the whole function".to_owned()
+        };
+        return Diagnostic::error(codes::UNDEFINED_NAME, message).with_hint(hint);
     }
     if message.contains("ivision by zero") || message.contains("odulo by zero") {
         return Diagnostic::error(codes::DIVISION_BY_ZERO, message);

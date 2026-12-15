@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use mihengir_kernel::math::{Angle, Length};
+use mihengir_kernel::math::Length;
 use mihengir_kernel::model::NodeKey;
 use starlark::eval::{Arguments, Evaluator};
 use starlark::values::list::ListRef;
@@ -23,7 +23,8 @@ use crate::values::{Failed, Function, Solid, not_available, planned};
 /// An argument, read as the [`Kind`] of its parameter.
 pub(crate) enum Argument {
     Length(Length),
-    Angle(Angle),
+    /// In degrees, because turning them into radians rounds.
+    Angle(f64),
     Number(f64),
     Quantity(Quantity),
     Text(String),
@@ -67,7 +68,7 @@ macro_rules! getters {
 impl<'v> Call<'_, 'v> {
     getters! {
         length, optional_length, Length, Length;
-        angle, optional_angle, Angle, Angle;
+        angle, optional_angle, Angle, f64;
         , optional_number, Number, f64;
         quantity, optional_quantity, Quantity, Quantity;
         text, optional_text, Text, String;
@@ -268,10 +269,11 @@ fn bind<'v>(
     (complete.then_some((arguments, values)), problems)
 }
 
-/// Reads one argument; `None` if it has [`Failed`].
+/// Reads one argument; `None` if it has [`Failed`] and that decides the call.
 fn read(parameter: &Parameter, value: Value<'_>) -> Result<Option<Argument>, Diagnostic> {
     let name = parameter.name;
-    if Failed::from_value(value).is_some() {
+    // `expect` has to know that it got one.
+    if Failed::from_value(value).is_some() && parameter.kind != Kind::Any {
         return Ok(None);
     }
     let expects = |what: &str| {

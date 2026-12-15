@@ -23,7 +23,7 @@ use starlark::{Error, starlark_simple_value};
 
 use crate::codes;
 use crate::diagnostic::{Diagnostic, Number};
-use crate::values::Failed;
+use crate::values::{Approx, Failed, misplaced_approx};
 
 /// What a quantity measures, as exponents of length and angle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Allocative, StarlarkPagable)]
@@ -290,6 +290,9 @@ impl<'v> StarlarkValue<'v> for Quantity {
         if let Some(failed) = Failed::from_value(other) {
             failed.compared();
             return Ok(false);
+        }
+        if Approx::from_value(other).is_some() {
+            return Err(Error::new_native(misplaced_approx()));
         }
         Ok(Self::from_value(other) == Some(self))
     }

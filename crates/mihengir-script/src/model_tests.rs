@@ -2,6 +2,8 @@
 //! expectations.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use insta::assert_snapshot;
 use mihengir_kernel::model::{Budgets, EvalOptions, Evaluator, MonotonicClock, Operation};
@@ -9,7 +11,9 @@ use mihengir_kernel::model::{Budgets, EvalOptions, Evaluator, MonotonicClock, Op
 use crate::eval::GLOBALS;
 use crate::quantity::UNITS;
 use crate::registry::{BUILTINS, Form, GUESSES, PLANNED, STANDARD};
-use crate::tests::{code, interrupted, options, output, problems, run, run_with, texts, value};
+use crate::tests::{
+    Interrupt, code, interrupted, options, output, problems, run, run_with, texts, value,
+};
 use crate::{Dimension, Evaluation, Options, Quantity, codes, evaluate};
 
 const BRACKET: &str = include_str!("../../../examples/bracket.star");
@@ -230,7 +234,9 @@ fn solids_turn_and_move() {
     );
     // Quarter turns are exact.
     for axis in ["x", "y", "z"] {
-        for angle in [-360, -270, -90, 0, 90, 180, 270, 450] {
+        for angle in [
+            -3690, -990, -360, -270, -90, 0, 90, 180, 270, 450, 990, 1980, 3690, 360_090,
+        ] {
             let evaluation = run(&format!("sphere(r=1).rotate('{axis}', {angle}*deg)"));
             let rows = evaluation
                 .graph
@@ -297,6 +303,7 @@ fn solids_are_placed_by_their_boxes() {
       x = 0 mm
     error[E_EMPTY_BODY]: the body is empty
      --> part.star:6:1
+      hint: a cut removed all of the solid, or an intersection found nothing in common; its volume and area are 0
     "#);
 }
 
@@ -347,6 +354,176 @@ fn guessed_names_get_the_right_one() {
         assert!(!PLANNED.iter().any(same), "{name}");
         assert!(!GUESSES[..index].iter().any(same), "{name}");
     }
+}
+
+/// What each `expect` recorded, with the diagnostics.
+fn checks(source: &str) -> (Vec<Option<bool>>, Vec<&'static str>) {
+    let evaluation = run(source);
+    (
+        evaluation.checks.iter().map(|check| check.passed).collect(),
+        evaluation.diagnostics.iter().map(|d| d.code).collect(),
+    )
+}
+
+#[test]
+fn solids_that_touch_can_be_united() {
+    for lid in [
+        "box(20, 10, 2)",
+        "box(6, 4, 2)",
+        "box(3, 3, 3).align(base, x='min', y='min')",
+        "cylinder(h=5, r=3)",
+        "cylinder(h=5, r=6)",
+        "cone(h=5, r1=3)",
+        "sphere(r=2)",
+    ] {
+        for side in ["+z", "-z", "+x"] {
+            let source = format!(
+                "base = box(20, 10, 4)\nlid = ({lid}).next_to(base, '{side}')\nboth = base + lid\nexpect(both.volume, approx(base.volume + lid.volume, rel=1e-9))"
+            );
+            let evaluation = run(&source);
+            let found = texts(&evaluation.diagnostics);
+            assert!(evaluation.is_ok(), "{lid} {side}: {found}");
+            assert_eq!(evaluation.checks[0].passed, Some(true));
+        }
+    }
+}
+
+#[test]
+fn a_solid_without_material_has_no_volume_but_no_place_either() {
+    let solids = "a = box(1, 1, 1)\nb = a.move(x=5)\n";
+    assert_eq!(
+        checks(&format!(
+            "{solids}expect((a & b).volume, 0*mm3)\nexpect((a - a).area, 0*mm2)"
+        )),
+        (vec![Some(true); 2], vec![])
+    );
+    assert_snapshot!(problems(&format!("{solids}c = (a & b).center_of_mass\nd = (a & b).bbox")), @r"
+    error[E_EMPTY_BODY]: the body is empty
+     --> part.star:3:1
+      hint: a cut removed all of the solid, or an intersection found nothing in common; its volume and area are 0
+    error[E_EMPTY_BODY]: the body is empty
+     --> part.star:4:1
+      hint: a cut removed all of the solid, or an intersection found nothing in common; its volume and area are 0
+    ");
+}
+
+#[test]
+fn a_failed_value_never_passes_a_check() {
+    let failed = "a = box(-1, 1, 1)\n";
+    let invalid = vec![codes::INVALID_DIMENSION];
+    for check in [
+        "expect(0 != a.volume)",
+        "expect(not (0 == a.volume))",
+        "expect(bool(a.volume))",
+        "expect(bool(a.volume), True)",
+        "expect(a.volume != 0*mm3)",
+        "expect(box(1, 1, 1) == a)",
+        "expect(a == box(1, 1, 1))",
+        "expect(a, a)",
+        "expect(1, a.volume)",
+        "expect(a.volume, approx(1*mm3, rel=1))",
+        "expect(str(a.volume) == '<failed>')",
+        "expect(1*mm < 2*mm)",
+    ] {
+        assert_eq!(
+            checks(&format!("{failed}{check}")),
+            (vec![None], invalid.clone()),
+            "{check}"
+        );
+    }
+    assert_eq!(
+        checks("expect(1*mm > 2*mm)\nexpect(1*mm < 2*mm)").0,
+        [Some(false), Some(true)]
+    );
+    // One of its own.
+    assert_eq!(
+        checks(&format!("{failed}expect(1*mm > 2*mm)")),
+        (
+            vec![Some(false)],
+            vec![codes::INVALID_DIMENSION, codes::EXPECTATION_FAILED]
+        )
+    );
+    assert_eq!(
+        checks(&format!("expect(1*mm < 2*mm)\n{failed}")),
+        (vec![Some(true)], invalid)
+    );
+}
+
+#[test]
+fn approx_is_only_for_expect() {
+    for source in [
+        "x = 2*mm == approx(2*mm, rel=0.1)",
+        "x = approx(2*mm, rel=0.1) == 2*mm",
+        "expect(2 == approx(2, rel=0.1))",
+        "expect(2 != approx(2, rel=0.1))",
+        "expect(approx(2, rel=0.1), 2)",
+        "expect(approx(2, rel=0.1))",
+    ] {
+        let text = texts(&run(source).diagnostics);
+        assert!(
+            text.contains("works only as the second argument"),
+            "{source}: {text}"
+        );
+    }
+    // Elsewhere, an earlier `approx` does not matter.
+    assert!(run("a = approx(2, rel=0.1)\nexpect(2 > 1)\nexpect(2, a)").is_ok());
+}
+
+#[test]
+fn a_query_that_is_stopped_inside_a_call_is_not_a_type_error() {
+    let source = "s = sphere(r=3) - box(1, 9, 1)\nn = int(s.volume / (1*mm3))";
+    for (cancel, expected) in [
+        (true, codes::CANCELLED),
+        (false, codes::TIME_BUDGET_EXCEEDED),
+    ] {
+        // The first reading of the clock is where the time starts.
+        let mut at = 1;
+        loop {
+            let evaluation = run_with(source, &interrupted(at, cancel));
+            if evaluation.is_ok() {
+                break;
+            }
+            let found: Vec<_> = evaluation.diagnostics.iter().map(|d| d.code).collect();
+            assert_eq!(found, [expected], "{at}");
+            at += 1;
+        }
+        assert!(at > 4, "{at}");
+    }
+}
+
+#[test]
+fn an_unknown_parameter_is_reported_with_the_error_that_stops_the_script() {
+    let given = ["widhth", "depth"].map(|name| {
+        (
+            name.to_owned(),
+            Quantity::new(1.0, Dimension::LENGTH).unwrap(),
+        )
+    });
+    let options = Options {
+        params: BTreeMap::from(given),
+        ..options()
+    };
+    let source = "w = param('width', 2*mm)\nx = [][1]\nd = param('depth', 2*mm)";
+    assert_snapshot!(texts(&run_with(source, &options).diagnostics), @r#"
+    error[E_KEY_NOT_FOUND]: Index `1` is out of bound
+     --> part.star:2:5
+    error[E_UNKNOWN_PARAMETER]: the script has no parameter "widhth"
+      hint: did you mean "width"?
+    "#);
+}
+
+#[test]
+fn a_variable_named_like_a_builtin_gets_a_fitting_hint() {
+    assert_snapshot!(problems("box = box(1, 2, 3)"), @r"
+    error[E_UNDEFINED_NAME]: Local variable `box` referenced before assignment
+     --> part.star:1:7
+      hint: `box` is a builtin; give the variable another name
+    ");
+    assert_snapshot!(problems("y = later\nlater = 1"), @r"
+    error[E_UNDEFINED_NAME]: Local variable `later` referenced before assignment
+     --> part.star:1:5
+      hint: the name gets its value only later; a name that a function assigns is local to the whole function
+    ");
 }
 
 #[test]
@@ -519,6 +696,51 @@ fn a_query_stays_within_the_budgets() {
 }
 
 #[test]
+fn a_bounding_box_stays_within_the_budgets() {
+    let source =
+        "s = cylinder(h=20, r=2) & cylinder(h=20, r=3).rotate('x', 70*deg)\nprint(s.bbox.size.z)";
+    // Without the box, the clock is read this often.
+    let reads = |source: &str| {
+        let clock = Arc::new(Interrupt {
+            reads: AtomicU32::new(0),
+            at: u32::MAX,
+            cancel: None,
+        });
+        assert_eq!(
+            texts(&run_with(source, &Options::new(Arc::clone(&clock) as _)).diagnostics),
+            ""
+        );
+        clock.reads.load(Ordering::Relaxed)
+    };
+    let (before, total) = (
+        reads(&source.replace("bbox.size.z", "volume")),
+        reads(source),
+    );
+    assert!(total > before + 500, "{before} {total}");
+    for at in [before, before + 100, total - 10] {
+        for (cancel, expected) in [
+            (true, codes::CANCELLED),
+            (false, codes::TIME_BUDGET_EXCEEDED),
+        ] {
+            let evaluation = run_with(source, &interrupted(at, cancel));
+            assert_eq!(code(&evaluation), expected, "{at}");
+            assert_eq!(evaluation.output.replace("<failed>\n", ""), "", "{at}");
+        }
+    }
+}
+
+#[test]
+fn an_inexact_box_is_a_warning() {
+    let evaluation = run(
+        "s = cylinder(h=200, r=20) & cylinder(h=200, r=30).rotate('x', 70*deg)\nt = s.rotate('y', 20*deg)\nprint(t.bbox.size.y > 1*mm)\nprint(t.bbox.size.y > 1*mm)",
+    );
+    assert!(evaluation.is_ok(), "{}", texts(&evaluation.diagnostics));
+    assert_eq!(evaluation.output, "True\nTrue\n");
+    assert_eq!(code(&evaluation), codes::LOOSE_BOX);
+    assert_eq!(evaluation.diagnostics.len(), 1);
+}
+
+#[test]
 fn a_loop_does_not_flood_the_report_or_the_graph() {
     assert_eq!(
         code(&run("for i in range(100000):\n  box(-1, 1, 1)")),
@@ -630,7 +852,7 @@ fn expectations_show_the_measured_and_the_expected_value() {
     );
     assert_eq!(passed.diagnostics, []);
     assert_eq!(passed.checks.len(), 7);
-    assert!(passed.checks.iter().all(|check| check.passed));
+    assert!(passed.checks.iter().all(|check| check.passed == Some(true)));
     assert_snapshot!(problems("x = 5*mm\nexpect(x > 6*mm, 'x is large')\nexpect(x, approx(6*mm, rel=0.01), 'x')\nexpect(x, 6*mm)\nexpect('a', 'b')\nexpect([1], [2])\nexpect(x)\nexpect(x, approx(6*deg, rel=1))\nexpect(x, approx(6*mm))\nexpect(x, approx(5*mm, rel=-1))"), @r#"
     error[E_EXPECTATION_FAILED]: x is large: the condition is false, not true
      --> part.star:2:1
@@ -664,7 +886,12 @@ fn the_bracket_builds_and_meets_its_expectations() {
     let evaluation = run(BRACKET);
     assert_eq!(evaluation.diagnostics, []);
     assert_eq!(evaluation.parts.len(), 1);
-    assert!(evaluation.checks.iter().all(|check| check.passed));
+    assert!(
+        evaluation
+            .checks
+            .iter()
+            .all(|check| check.passed == Some(true))
+    );
     let wide = run_with(BRACKET, &with_params(&[("width", 60.0, Dimension::LENGTH)]));
     assert_eq!(code(&wide), codes::EXPECTATION_FAILED);
     let measured = &wide.diagnostics[0].measured[0];

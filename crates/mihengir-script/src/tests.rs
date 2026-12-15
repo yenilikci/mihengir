@@ -346,7 +346,7 @@ fn evaluation_errors_have_codes() {
     assert_snapshot!(problems("def f():\n  y = y + 1\ny = 1\nf()"), @r"
     error[E_UNDEFINED_NAME]: Local variable `y` referenced before assignment
      --> part.star:2:7
-      hint: a name that a function assigns is local to the whole function
+      hint: the name gets its value only later; a name that a function assigns is local to the whole function
     ");
     assert_snapshot!(problems("fail('too thin:', 2*mm)"), @r"
     error[E_SCRIPT_FAILED]: too thin: 2 mm

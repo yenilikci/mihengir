@@ -3,6 +3,7 @@
 use glam::DVec3;
 use mihengir_kernel::math::{Angle, Length, RigidTransform, UnitVector3, Vector3};
 use mihengir_kernel::model::{NodeKey, Operation};
+use mihengir_kernel::props::PropsError;
 use mihengir_kernel::topo::FeatureId;
 use starlark::values::Value;
 use starlark::values::none::NoneType;
@@ -11,9 +12,9 @@ use starlark::values::structs::AllocStruct;
 use crate::call::{Call, is_whole, like};
 use crate::codes;
 use crate::diagnostic::Diagnostic;
-use crate::model::{Check, Param, Part};
+use crate::model::{Check, Mass, Param, Part, unmeasurable};
 use crate::quantity::{Dimension, Quantity};
-use crate::values::{Approx, Failed};
+use crate::values::{Approx, Failed, misplaced_approx};
 
 type Result<T> = std::result::Result<T, Diagnostic>;
 
@@ -205,8 +206,10 @@ fn both_boxes(call: &Call<'_, '_>) -> Result<Option<((DVec3, DVec3), (DVec3, DVe
 
 /// A turn about a main axis. Quarter turns are exact, so that faces which
 /// were parallel to a main plane stay so.
-fn rotation(axis: &str, angle: Angle) -> Result<RigidTransform> {
-    let degrees = angle.degrees().rem_euclid(360.0) + 0.0;
+fn rotation(axis: &str, degrees: f64) -> Result<RigidTransform> {
+    // Whole turns go first, exactly: an angle in radians rounds them.
+    let turn = degrees % 360.0;
+    let degrees = turn.rem_euclid(360.0) + 0.0;
     let quarters = [
         (0.0_f64, 0.0, 1.0),
         (90.0, 1.0, 0.0),
@@ -223,7 +226,7 @@ fn rotation(axis: &str, angle: Angle) -> Result<RigidTransform> {
                 "y" => UnitVector3::Y,
                 _ => UnitVector3::Z,
             },
-            angle,
+            Angle::from_degrees(turn),
         ));
     };
     RigidTransform::from_rows(match axis {
@@ -252,7 +255,10 @@ pub(crate) fn volume<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     let Some(properties) = call.model.properties(call.this()?) else {
         return Ok(Failed::alloc(call.model, call.heap));
     };
-    let volume = properties.volume.value.mm3();
+    let volume = match properties {
+        Mass::Empty => 0.0,
+        Mass::Of(properties) => properties.volume.value.mm3(),
+    };
     Ok(call.heap.alloc(Quantity::new(volume, Dimension::VOLUME)?))
 }
 
@@ -260,7 +266,10 @@ pub(crate) fn area<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     let Some(properties) = call.model.properties(call.this()?) else {
         return Ok(Failed::alloc(call.model, call.heap));
     };
-    let area = properties.area.value.mm2();
+    let area = match properties {
+        Mass::Empty => 0.0,
+        Mass::Of(properties) => properties.area.value.mm2(),
+    };
     Ok(call.heap.alloc(Quantity::new(area, Dimension::AREA)?))
 }
 
@@ -291,7 +300,10 @@ pub(crate) fn center_of_mass<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     let Some(properties) = call.model.properties(call.this()?) else {
         return Ok(Failed::alloc(call.model, call.heap));
     };
-    point(call, properties.centre_of_mass.value.to_mm_dvec3())
+    match properties {
+        Mass::Empty => Err(unmeasurable(&PropsError::EmptyBody)),
+        Mass::Of(properties) => point(call, properties.centre_of_mass.value.to_mm_dvec3()),
+    }
 }
 
 // Parameters, parts and expectations.
@@ -414,6 +426,7 @@ pub(crate) fn approx<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
             "the tolerance of `approx` is negative",
         ));
     }
+    call.model.lock().last_approx.clone_from(&call.span);
     Ok(call.heap.alloc(Approx { value, tolerance }))
 }
 
@@ -431,27 +444,50 @@ pub(crate) fn expect<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
         message = Some(text.to_owned());
         expected = None;
     }
+    if expected.is_none() {
+        // A number, which is not ours, finds itself unequal to any `approx`.
+        let state = call.model.lock();
+        if let (Some(here), Some(approx)) = (&call.span, &state.last_approx)
+            && here.contains(approx)
+        {
+            return Err(misplaced_approx());
+        }
+    }
     // A condition means nothing once the script has compared a failed value.
     // Two values do, unless this comparison meets one, inside a list.
     let before = std::mem::take(&mut call.model.lock().compared_failed);
     let problem = compare(actual, expected);
-    let met = std::mem::replace(&mut call.model.lock().compared_failed, before);
-    if met || (before && expected.is_none()) {
-        return Ok(call.heap.alloc(NoneType));
-    }
-    let problem = problem?;
-    call.model.lock().checks.push(Check {
+    let mut state = call.model.lock();
+    let met = std::mem::replace(&mut state.compared_failed, before)
+        || [Some(actual), expected]
+            .into_iter()
+            .flatten()
+            .any(|value| Failed::from_value(value).is_some());
+    let unknown = met || (before && expected.is_none());
+    let problem = if unknown { None } else { problem? };
+    // A value that has failed can decide a check unnoticed. A check that does
+    // not hold is reported all the same, as it may be a problem of its own.
+    let passed = match problem {
+        Some(_) => Some(false),
+        None if state.any_failed => None,
+        None => Some(true),
+    };
+    state.checks.push(Check {
         message: message.clone(),
-        passed: problem.is_none(),
+        passed,
         span: call.span.clone().map(Box::new),
     });
+    drop(state);
     match problem {
         None => Ok(call.heap.alloc(NoneType)),
         Some(mut problem) => {
             if let Some(message) = message {
                 problem.message = format!("{message}: {}", problem.message);
             }
-            Err(problem)
+            // Not an error of this call, whose value would count as failed.
+            problem.span = call.span.clone().map(Box::new);
+            call.model.report(problem);
+            Ok(call.heap.alloc(NoneType))
         }
     }
 }
@@ -459,6 +495,9 @@ pub(crate) fn expect<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
 /// What is wrong with the value, or nothing if it is as expected.
 fn compare<'v>(actual: Value<'v>, expected: Option<Value<'v>>) -> Result<Option<Diagnostic>> {
     let failed = |message: String| Diagnostic::error(codes::EXPECTATION_FAILED, message);
+    if Approx::from_value(actual).is_some() {
+        return Err(misplaced_approx());
+    }
     let Some(expected) = expected else {
         return match actual.unpack_bool() {
             Some(true) => Ok(None),

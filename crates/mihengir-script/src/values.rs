@@ -125,6 +125,7 @@ starlark_simple_value!(Approx);
 
 impl Failed {
     pub(crate) fn alloc<'v>(model: &Arc<Model>, heap: Heap<'v>) -> Value<'v> {
+        model.lock().any_failed = true;
         heap.alloc(Self {
             model: Arc::clone(model),
         })
@@ -239,6 +240,9 @@ impl Solid {
 #[starlark_value(type = "solid")]
 impl<'v> StarlarkValue<'v> for Solid {
     fn equals(&self, other: Value<'v>) -> starlark::Result<bool> {
+        if let Some(failed) = Failed::from_value(other) {
+            failed.compared();
+        }
         Ok(Self::from_value(other).is_some_and(|other| other.node == self.node))
     }
 
@@ -311,6 +315,15 @@ pub(crate) fn guessed(name: &str, form: Form) -> Option<&'static str> {
     GUESSES.iter().find(guess).map(|guess| guess.2)
 }
 
+/// Nothing is equal to an `approx`; only `expect` knows its tolerance.
+pub(crate) fn misplaced_approx() -> Diagnostic {
+    Diagnostic::error(
+        codes::TYPE,
+        "`approx` works only as the second argument of `expect`",
+    )
+    .with_hint("write expect(x, approx(…)) instead of expect(x == approx(…))")
+}
+
 pub(crate) fn not_available(name: &str, hint: &str) -> Diagnostic {
     Diagnostic::error(
         codes::NOT_AVAILABLE,
@@ -324,6 +337,11 @@ impl<'v> StarlarkValue<'v> for Failed {
     fn equals(&self, _other: Value<'v>) -> starlark::Result<bool> {
         self.compared();
         Ok(false)
+    }
+
+    fn to_bool(&self) -> bool {
+        self.compared();
+        true
     }
 
     fn compare(&self, _other: Value<'v>) -> starlark::Result<Ordering> {
@@ -392,9 +410,9 @@ impl<'v> StarlarkValue<'v> for Function {
     }
 }
 
-#[expect(
-    clippy::elidable_lifetime_names,
-    reason = "`starlark_value` needs the name"
-)]
 #[starlark_value(type = "approx")]
-impl<'v> StarlarkValue<'v> for Approx {}
+impl<'v> StarlarkValue<'v> for Approx {
+    fn equals(&self, _other: Value<'v>) -> starlark::Result<bool> {
+        Err(starlark::Error::new_native(misplaced_approx()))
+    }
+}

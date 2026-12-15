@@ -8,7 +8,7 @@
 //! a length is expected, degrees where an angle is. Areas and volumes have no
 //! such reading, and need a unit.
 
-use mihengir_kernel::math::{Angle, Length};
+use mihengir_kernel::math::Length;
 use starlark::values::Value;
 
 use crate::codes;
@@ -25,13 +25,13 @@ pub(crate) fn length(name: &str, value: Value<'_>) -> Result<Length, Diagnostic>
     read(name, value, Dimension::LENGTH, true).map(Length::from_mm)
 }
 
-/// Reads an angle; a bare number is in degrees.
+/// Reads an angle in degrees, the unit of a bare number.
 ///
 /// # Errors
 ///
 /// As for [`length`].
-pub(crate) fn angle(name: &str, value: Value<'_>) -> Result<Angle, Diagnostic> {
-    read(name, value, Dimension::ANGLE, true).map(Angle::from_degrees)
+pub(crate) fn angle(name: &str, value: Value<'_>) -> Result<f64, Diagnostic> {
+    read(name, value, Dimension::ANGLE, true)
 }
 
 /// Reads a plain number.

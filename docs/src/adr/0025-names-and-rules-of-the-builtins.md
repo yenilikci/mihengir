@@ -45,7 +45,7 @@ The names `min_wall`, `clearance`, `extrude`, `edges`, `face`, `fillet` and `cha
 
 Each call of a primitive makes one feature. Its id is the first 8 bytes of a BLAKE3 hash over where the calls from the script down to the builtin are, and over how many primitives that same chain of calls has made before. The place of a call is the number of opening parentheses before it in the source.
 
-- The id does not change when a parameter gets another value, from outside or by editing the number in the script.
+- The id does not change when a parameter gets another value, from outside or by editing the number in the script, as long as the same calls run before it. If the value decides that, as an `if` inside a loop does when it compares with a parameter, the count of the later calls at that place changes, and with it their ids.
 - Calls in loops and comprehensions share their place and differ in the count. If the loop runs more often, the earlier ids stay. In nested loops the count runs on, so a change of the inner number of rounds changes the ids after the first outer round.
 - A function called from two places gives two sets of ids.
 - Adding or removing a call changes the ids of the calls after it, and so does a parenthesis in a comment. Ids do not survive such edits; selectors (M3) must not assume it.
@@ -54,7 +54,7 @@ Each call of a primitive makes one feature. Its id is the first 8 bytes of a BLA
 
 A builtin reports its problem and returns a value of type `failed`. Every operator, attribute and call on it gives another one and reports nothing, so one run reports several independent errors and no follow-ups. The limits of this:
 
-- A comparison must give `True` or `False`. Once a script has compared a failed value, its conditions mean nothing, so from then on `expect` does not judge a condition. Expectations with an expected value are still checked.
+- A comparison must give `True` or `False`. Once a script has compared a failed value, its conditions mean nothing, so from then on `expect` does not judge a condition. Expectations with an expected value are still checked. Starlark does not tell us about every use of a failed value: `0 != failed` is `True` without a call of our code. So once any value has failed, no check is recorded as passed any more. `Check::passed` is then `None` (`null` in JSON), or `false` if the check does not hold, which is still reported.
 - An operation that cannot give a failed value, such as a loop over it or `//`, ends the script. The error is dropped if it is about the failed value.
 - A problem that a loop repeats word for word is reported once, and a report ends after 100 problems with `E_TOO_MANY_PROBLEMS`.
 - An operator does not know its column, so its problem is reported for the whole statement.
@@ -67,16 +67,21 @@ A builtin reports its problem and returns a value of type `failed`. Every operat
 
 ### The bounding box
 
-`props::bounding_box` in the kernel returns a box that is never smaller than the body, with an error that says how much larger it can be. Extremes on vertices, lines, circles, ellipses, spheres and tori are exact. For a trimmed sphere or torus, the exact faces of the boolean engine (ADR 0014) tell whether the face holds the extreme; if that is ambiguous, the box includes it. An intersection curve is bounded by its chords and their deviation. No tessellation is needed, so no budget applies beyond those of the evaluation.
+`props::bounding_box` in the kernel returns a box that is never smaller than the body, with an error that says how much larger it can be. Extremes on vertices, lines, circles, ellipses, spheres and tori are exact. For a trimmed sphere or torus, the exact faces of the boolean engine (ADR 0014) tell whether the face holds the extreme; if that is ambiguous, or the face cannot be traced, the box includes it and the error counts it.
 
-`s.bbox` gives the box without its error.
+There is one limit: an intersection curve is bounded by its chords and their deviation, and that deviation is an estimate (twice the distance at the middle of each chord), not a proven bound.
+
+The box needs no tessellation. `bounding_box_while` asks its caller before every edge, face and point of an intersection curve whether to go on, so the time budget and cancellation stop it. A box that was stopped is an error, never a partial box.
+
+`s.bbox` gives the box without its error. If the error is larger than the finest chord deviation of a mesh (1e-4 mm), the script gets the warning `E_LOOSE_BOX` with the error; `align` and `next_to` warn in the same way.
 
 ### The cheat sheet
 
-`docs/src/reference/cheat-sheet.md` is generated and has 5,000 characters, about 1,700 tokens at three characters each. That is an estimate, because the tokenizers of the models are not public. A test keeps the file current and below 6,000 characters. `UPDATE_DOCS=1 cargo test -p mihengir-script documentation` writes it again.
+`docs/src/reference/cheat-sheet.md` is generated and has 5,500 characters, about 1,850 tokens at three characters each. That is an estimate, because the tokenizers of the models are not public. A test keeps the file current and below 6,000 characters. `UPDATE_DOCS=1 cargo test -p mihengir-script documentation` writes it again.
 
 ## Consequences
 
 - The `unsafe` exception of ADR 0023 now covers six modules: the four new ones are for the types `solid`, `failed`, `function` and `approx`.
 - The kernel's corner and base conventions stay as they are for Rust callers, so the same numbers give another position there.
+- The records of `expect` do not count against the memory limit; only the step limit bounds them. M2.4 decides.
 - A new builtin is an entry in the registry and a function in `builtins.rs`.
