@@ -337,6 +337,31 @@ fn facts(example: &str, value: &dyn Fn(&str) -> f64) -> Vec<Fact> {
                 ),
             ]
         }
+        "motor_plate" => {
+            let (width, thickness, leg) = (value("width"), value("thickness"), value("leg"));
+            let corners = (4.0 - PI) * 36.0;
+            let slots = 4.0 * (9.0 * 5.0 + disc(5.0));
+            let section = width * 60.0 - corners - disc(22.0) - slots - 2.0 * disc(4.3);
+            let hexagon = 3.0_f64.sqrt() / 2.0 * 64.0;
+            let pockets = 2.0 * 3.2 * (hexagon - disc(4.3));
+            let (size, half) = (leg + 4.0, thickness / 2.0);
+            vec![
+                fact(
+                    "plate",
+                    section * thickness - pockets,
+                    (width / 2.0, 30.0, (-half, half)),
+                    // Four corners, two ends of each slot and three bores.
+                    &[("cylinder", 15), ("plane", 28)],
+                ),
+                Fact {
+                    part: "gusset",
+                    volume: 5.0 * (size * size - disc(2.0 * leg) / 4.0),
+                    min: [0.0, 0.0, -2.5],
+                    max: [size, size, 2.5],
+                    faces: vec![("cylinder", 1), ("plane", 6)],
+                },
+            ]
+        }
         "plant_pot" => {
             let (r, h, wall) = (value("top_r"), value("height"), value("wall"));
             let at_floor = 35.0 + (r - 35.0) * wall / h;
@@ -545,6 +570,7 @@ examples! {
     hex_standoff
     hinge
     manifold
+    motor_plate
     o_ring_seal
     plant_pot
     shaft_collar
@@ -590,7 +616,7 @@ fn the_examples_use_every_builtin() {
                 let after = code[at + name.len()..].chars().next().unwrap_or(' ');
                 match builtin.form {
                     Form::Function => !word(before) && before != '.' && after == '(',
-                    Form::Method => before == '.' && after == '(',
+                    Form::Method | Form::SketchMethod => before == '.' && after == '(',
                     _ => before == '.' && !word(after) && after != '(',
                 }
             })

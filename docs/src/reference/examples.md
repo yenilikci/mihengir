@@ -18,6 +18,7 @@ Scripts of ordinary parts, in the directory [`examples/`](https://github.com/yen
 | [`hex_standoff.star`](https://github.com/yenilikci/mihengir/blob/main/examples/hex_standoff.star) | A hexagonal standoff with a through hole. |
 | [`hinge.star`](https://github.com/yenilikci/mihengir/blob/main/examples/hinge.star) | A simplified hinge: two leaves and a pin. The leaves are centred on the pin, so it cannot close, and it has no screw holes. |
 | [`manifold.star`](https://github.com/yenilikci/mihengir/blob/main/examples/manifold.star) | A manifold block: a gallery from end to end, and ports that open into it. |
+| [`motor_plate.star`](https://github.com/yenilikci/mihengir/blob/main/examples/motor_plate.star) | A motor plate with slots to tension the belt and pockets for two nuts, and a curved gusset. |
 | [`o_ring_seal.star`](https://github.com/yenilikci/mihengir/blob/main/examples/o_ring_seal.star) | A round cover plate with a groove, and the O-ring that lies in it. |
 | [`plant_pot.star`](https://github.com/yenilikci/mihengir/blob/main/examples/plant_pot.star) | A plant pot: a tapered wall, a flat floor, and drain holes. |
 | [`shaft_collar.star`](https://github.com/yenilikci/mihengir/blob/main/examples/shaft_collar.star) | A shaft collar with a slit and a hole for the clamping screw. |
