@@ -19,7 +19,7 @@ use starlark::codemap::FileSpan;
 
 use crate::codes;
 use crate::diagnostic::{Diagnostic, Severity, Span};
-use crate::quantity::Quantity;
+use crate::quantity::{Dimension, Quantity};
 
 /// The most errors that one evaluation reports, and the most warnings.
 pub const MAX_DIAGNOSTICS: usize = 100;
@@ -40,6 +40,9 @@ pub struct Param {
     pub max: Option<f64>,
     /// The unit, such as `mm`; none for a plain number.
     pub unit: Option<String>,
+    /// What the parameter measures.
+    #[serde(skip)]
+    pub dimension: Dimension,
 }
 
 /// A result of the script, named with `part`.
@@ -130,6 +133,8 @@ pub(crate) struct State {
     pub(crate) last_approx: Option<Span>,
     /// The names that `param` was called with, also if the call failed.
     pub(crate) declared: BTreeSet<String>,
+    /// The names of the parameters whose value is in use.
+    pub(crate) accepted: BTreeSet<String>,
     /// The bytes that checks and parts take. They lie outside the heap of the
     /// evaluator, which is why they are counted here.
     pub(crate) stored: usize,
@@ -224,13 +229,18 @@ impl Deadline {
         cancellation: CancelToken,
         wall_time: Duration,
     ) -> Self {
-        Self {
+        let deadline = Self {
             started: clock.now(),
             clock,
             cancellation,
             wall_time,
             cause: OnceLock::new(),
+        };
+        // Without a start, no later reading could tell the time used.
+        if deadline.started == Duration::MAX {
+            deadline.stop(Cause::Late);
         }
+        deadline
     }
 
     /// Asks the caller and the clock for the time left.
@@ -258,6 +268,19 @@ impl Deadline {
     /// Returns the first cause.
     fn stop(&self, cause: Cause) -> Cause {
         *self.cause.get_or_init(|| cause)
+    }
+}
+
+/// The time used, for the kernel. It reads the clock when it starts and
+/// compares, so a stop is first zero, in case that was the start, and then
+/// forever.
+impl Clock for Deadline {
+    fn now(&self) -> Duration {
+        if self.cause().is_some() {
+            return Duration::MAX;
+        }
+        self.time_left()
+            .map_or(Duration::ZERO, |left| self.wall_time.saturating_sub(left))
     }
 }
 
@@ -430,7 +453,7 @@ impl State {
     fn evaluate(&mut self, nodes: &[NodeKey]) -> Option<model::Evaluation> {
         let limits = self.limits.as_ref()?;
         let deadline = &limits.deadline;
-        let options = EvalOptions::new(&*deadline.clock)
+        let options = EvalOptions::new(&**deadline)
             .with_budgets(Budgets {
                 wall_time: deadline.time_left().ok()?,
                 ..limits.budgets

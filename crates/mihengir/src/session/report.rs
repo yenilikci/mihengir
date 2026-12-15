@@ -39,6 +39,9 @@ pub struct Report {
     /// The values from earlier requests that this build did not use, because
     /// the script did not declare their parameters.
     pub unused_values: BTreeMap<String, Quantity>,
+    /// The values of the request that the session did not keep, because the
+    /// build stopped before the script had taken them.
+    pub dropped_values: BTreeMap<String, Quantity>,
     /// How long the build took, or `None` if the clock failed.
     pub time: Option<Duration>,
     /// What the kernel did. `None` if it was stopped by a budget or from
@@ -125,6 +128,7 @@ impl Report {
             unused_values: unused
                 .filter_map(|name| values.get(&name).map(|value| (name, *value)))
                 .collect(),
+            dropped_values: BTreeMap::new(),
             time: None,
             work: evaluation.work,
             params: evaluation.params,
@@ -141,6 +145,7 @@ impl Report {
             source: None,
             refused: false,
             unused_values: BTreeMap::new(),
+            dropped_values: BTreeMap::new(),
             time: None,
             work: Some(Work::default()),
             params: Vec::new(),
@@ -183,6 +188,7 @@ impl Report {
             })),
             "refused": self.refused,
             "unused_values": values_json(&self.unused_values),
+            "dropped_values": values_json(&self.dropped_values),
             "time_ms": time,
             "nodes": self.work.map(|work| json!({
                 "evaluated": work.evaluated,
@@ -410,6 +416,13 @@ impl Display for Report {
             let values = values_text(&self.unused_values);
             write!(f, "\nnot used, as the script did not declare it: {values}")?;
         }
+        if !self.dropped_values.is_empty() {
+            let values = values_text(&self.dropped_values);
+            write!(
+                f,
+                "\nnot kept, as the build stopped before it was checked: {values}"
+            )?;
+        }
         for param in &self.params {
             write!(f, "\nparam {}", ParamText(param))?;
         }
@@ -423,6 +436,10 @@ impl Display for Report {
             self.checks.len()
         )?;
         let (listed, left_out) = self.open_checks();
+        if left_out > 0 {
+            let (failed, undecided) = (self.count(Some(false)), self.count(None));
+            write!(f, ", {failed} failed, {undecided} undecided")?;
+        }
         for check in listed {
             let state = match check.passed {
                 Some(_) => "failed",

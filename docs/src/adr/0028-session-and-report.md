@@ -13,13 +13,15 @@ Plan sections 3.7 and 3.8 ask for a `Session` in the facade crate that builds a 
 
 **A request with a value that does not fit changes nothing**: an unknown name, a wrong unit, or a size out of range. This holds for a source in the same request too. The range of one parameter can depend on another, so a value from an earlier request can also be the one that no longer fits. The report says `refused`.
 
+**A value that nothing has checked is not kept.** If a build stops before a call of `param` has accepted a new value, the session keeps the earlier value, if there is one, and the report names the new one. Otherwise a bad value could block the next change.
+
 **Every report names what is in effect after it**: the file, the build in which the source was sent, and the values from outside.
 
 **A new source starts with the defaults of its parameters.** Values set for the last source are dropped, because the new one may not have those parameters. The request can set values together with the source.
 
 **A value can wait for its parameter.** A script may declare a parameter only under a condition. A value from an earlier request whose parameter is not declared is left out of the build, kept for later, and listed in the report. A name in the current request must be declared, also one that is set back to its default, unless that drops a waiting value.
 
-**A stop is final.** The time budget and the cancellation are one object that the script, its queries and the parts share. Once any of them has seen that the evaluation must stop, it stays stopped, even if the clock is right again at the next reading: a value may have been lost by then. As a second safeguard, an evaluation in which a value or a part failed and no error was reported gets the error `E_INTERNAL`.
+**A stop is final.** The time budget and the cancellation are one object that the script, its queries and the parts share. Once any of them has seen that the evaluation must stop, it stays stopped, even if the clock is right again at the next reading: a value may have been lost by then. If the clock fails at the start, the budget counts as spent. As a second safeguard, an evaluation in which a value or a part failed and no error was reported gets the error `E_INTERNAL`.
 
 **`evaluate` builds the parts.** It did not, and said so with `"parts_built": false`; that field, `Evaluation::to_json` and `Evaluation::failures` are gone. The script crate already holds what building needs: the time left, the places of the nodes, and the failures that a query has reported. All parts are built in one evaluation, so that the kernel can work on them in parallel, and one budget of triangles and memory covers them. They are also built if the script has an error, as they can still help, but not once it is cancelled or out of time. A part that fails, or that is empty, is an error at its place in the script.
 
@@ -35,7 +37,7 @@ Plan sections 3.7 and 3.8 ask for a `Session` in the facade crate that builds a 
 - Volumes have six digits, and the error after them covers this rounding.
 - The error of a volume, in JSON too, is that of the integration plus 16 units of `f64::EPSILON` of the value for the rounding of the sums. The kernel leaves that out and puts it at about 1e-15 of the value.
 - Masses have three digits, as densities have no more.
-- At most 100 checks are listed, failed ones first, then undecided ones. The counts are complete.
+- At most 100 checks are listed, failed ones first, then undecided ones. The counts are complete, also in the text.
 - Control characters in names, materials and messages are shown as escapes, and lines that the script prints are marked with `|`, so that no text of a script can pass for a line of the report.
 
 The time is in one field, `time_ms`, which is `null` if the clock failed. Everything else is the same for equal builds.

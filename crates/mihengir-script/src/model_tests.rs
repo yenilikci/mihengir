@@ -791,6 +791,9 @@ fn a_clock_that_is_wrong_once_never_loses_a_part_silently() {
             });
             let evaluation = run_with(source, &Options::new(Arc::clone(&clock) as _));
             if evaluation.is_ok() {
+                // Without a start there is no time limit. A clock that fails
+                // at the start is noticed, one that is only wrong cannot be.
+                assert!(at > 0 || wrong != Duration::MAX);
                 assert_eq!(evaluation.parts.len(), 2, "{at}");
                 assert_eq!(evaluation.checks[0].passed, Some(true), "{at}");
             } else {
@@ -863,8 +866,8 @@ fn kept_values_may_be_unused_and_resets_may_not() {
 
 #[test]
 fn text_of_the_script_stays_on_its_line() {
-    assert_snapshot!(problems("fail('a\\nok  build\\r\\t\\u2028\\u202e é')"), @r"
-    error[E_SCRIPT_FAILED]: a\nok  build\r\t\u{2028}\u{202e} é
+    assert_snapshot!(problems("fail('a\\nok  build\\r\\t\\u2028\\u202e\\u061c é')"), @r"
+    error[E_SCRIPT_FAILED]: a\nok  build\r\t\u{2028}\u{202e}\u{61c} é
      --> part.star:1:1
     ");
 }

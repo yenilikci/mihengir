@@ -164,7 +164,7 @@ pub fn escaped(text: &str) -> String {
     for c in text.chars() {
         // The separators of lines and paragraphs, and what changes the
         // direction of text, are not control characters for Unicode.
-        let is_hidden = matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}');
+        let is_hidden = matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{61c}');
         if c.is_control() || is_hidden {
             line.extend(c.escape_default());
         } else {

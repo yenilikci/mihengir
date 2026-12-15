@@ -80,6 +80,7 @@ fn a_report_shows_the_parts_and_the_checks() {
         "undecided": 0
       },
       "diagnostics": [],
+      "dropped_values": {},
       "nodes": {
         "cached": 0,
         "evaluated": 14,
@@ -234,6 +235,40 @@ fn a_request_with_a_value_that_does_not_fit_changes_nothing() {
 }
 
 #[test]
+fn a_value_that_nothing_has_checked_is_not_kept() {
+    let number = |value| Quantity::new(value, Dimension::NUMBER).unwrap();
+    let text =
+        "n = param('n', 0)\nx = [1][n]\nw = param('w', 4*mm, max=5*mm)\npart('a', box(w, w, w))";
+    let mut session = Session::new();
+    let first = session.build(&source(text).with_param("w", number(3.0)));
+    assert_eq!(effect(&first), (1, vec![("w", 3.0)]));
+    // The report gives a bare number the unit that the script declares.
+    assert_eq!(first.to_json()["source"]["values"]["w"]["unit"], "mm");
+    let stop = request().with_param("n", number(3.0));
+    let stopped = session.build(&stop.with_param("w", number(50.0)));
+    assert_snapshot!(stopped, @r"
+    failed  build #2  0 ms  (0 nodes evaluated, 0 cached)
+    source part.star from build #1, with n = 3, w = 3 mm
+    not kept, as the build stopped before it was checked: w = 50
+    param n = 3  (default 0)
+    checks 0/0 pass
+    error[E_KEY_NOT_FOUND]: Index `3` is out of bound
+     --> part.star:2:5
+    ");
+    assert_eq!(stopped.to_json()["dropped_values"]["w"]["value"], 50.0);
+    let again = session.build(&request().with_param("n", number(0.0)));
+    assert!(again.is_ok(), "{again}");
+    let cancelled = request().with_param("w", number(50.0));
+    cancelled.cancellation.cancel();
+    assert_eq!(effect(&session.build(&cancelled)).1, effect(&again).1);
+    assert!(session.build(&request()).is_ok());
+    // Nor does source that cannot be read keep any.
+    let broken = session.build(&source("x = ").with_param("w", number(1.0)));
+    assert_eq!(effect(&broken).1, []);
+    assert_eq!(broken.dropped_values.len(), 1);
+}
+
+#[test]
 fn a_stopped_build_keeps_the_cache() {
     let mut session = Session::new();
     assert!(session.build(&source(TWO)).is_ok());
@@ -325,6 +360,11 @@ fn a_report_lists_a_limited_number_of_checks() {
         (&false.into(), &"u".into())
     );
     assert_eq!(checks["left_out"], 110);
+    assert!(
+        report
+            .to_string()
+            .contains("checks 0/210 pass, 60 failed, 150 undecided\n")
+    );
     assert!(
         report
             .to_string()

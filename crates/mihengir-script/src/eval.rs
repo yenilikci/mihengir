@@ -148,6 +148,9 @@ pub struct Evaluation {
     /// The names in [`Options::kept_params`] that the script did not declare.
     /// After an early stop, only those that do not occur in the source.
     pub unused_params: Vec<String>,
+    /// The names in [`Options::params`] whose value no call of `param` has
+    /// accepted, because the script stopped before it or refused it.
+    pub unconfirmed_params: Vec<String>,
 }
 
 impl Evaluation {
@@ -173,6 +176,7 @@ impl Evaluation {
             work: Some(Work::default()),
             params_refused: false,
             unused_params: Vec::new(),
+            unconfirmed_params: Vec::new(),
         }
     }
 }
@@ -355,7 +359,12 @@ fn run(
     ));
     let (ast, undefined) = match parse(file, source, limits) {
         Ok(parsed) => parsed,
-        Err(problems) => return Evaluation::failed(problems),
+        Err(problems) => {
+            return Evaluation {
+                unconfirmed_params: options.params.keys().cloned().collect(),
+                ..Evaluation::failed(problems)
+            };
+        }
     };
 
     let mut values = options.kept_params.clone();
@@ -439,8 +448,17 @@ fn run(
         work: state.work(),
         params_refused,
         unused_params,
+        unconfirmed_params: unconfirmed(options, &state.accepted),
         graph: std::mem::take(&mut state.graph),
     }
+}
+
+fn unconfirmed(options: &Options, accepted: &BTreeSet<String>) -> Vec<String> {
+    let names = options.params.keys();
+    names
+        .filter(|name| !accepted.contains(*name))
+        .cloned()
+        .collect()
 }
 
 fn prepare<'a>(eval: &mut Evaluator<'_, 'a, '_>, context: &'a Context) -> starlark::Result<()> {

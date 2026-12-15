@@ -92,8 +92,10 @@ struct Source {
 /// The session keeps the source that was sent last and the values of its
 /// parameters, also if the build fails: a failed expectation is often corrected
 /// with another value. Only a request with a value that does not fit changes
-/// nothing: an unknown name, a wrong unit, or a size out of range. What is in
-/// effect after the build is in [`Report::source`].
+/// nothing: an unknown name, a wrong unit, or a size out of range. If the
+/// build stops before the script has taken a new value, the value is not kept
+/// either, as nothing has checked it. What is in effect after the build is in
+/// [`Report::source`].
 ///
 /// # Untrusted scripts
 ///
@@ -164,10 +166,34 @@ impl Session {
             }
         }
         options.kept_params.clone_from(&source.values);
+        // What a value that is not kept would have replaced.
+        let before = request.source.is_none().then_some(&self.source);
         let evaluation = evaluate(&source.file, &source.text, &options, &mut self.evaluator);
-        source.values.append(&mut options.params);
-        let report = Report::new(self.builds, evaluation, &source.values);
+        let mut dropped = BTreeMap::new();
+        for (name, value) in options.params {
+            if evaluation.unconfirmed_params.contains(&name) {
+                let earlier = before
+                    .and_then(Option::as_ref)
+                    .and_then(|source| source.values.get(&name));
+                if let Some(earlier) = earlier {
+                    source.values.insert(name.clone(), *earlier);
+                }
+                dropped.insert(name, value);
+            } else {
+                source.values.insert(name, value);
+            }
+        }
+        // A bare number has the unit that the script declares.
+        for param in &evaluation.params {
+            if let Some(value) = source.values.get_mut(&param.name)
+                && let Ok(typed) = Quantity::new(value.value(), param.dimension)
+            {
+                *value = typed;
+            }
+        }
+        let mut report = Report::new(self.builds, evaluation, &source.values);
         if !report.refused {
+            report.dropped_values = dropped;
             self.source = Some(source);
         }
         report

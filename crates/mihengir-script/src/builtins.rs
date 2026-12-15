@@ -349,6 +349,7 @@ pub(crate) fn param<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
         min,
         max,
         unit: unit.clone(),
+        dimension,
     });
     if min.is_some_and(|min| value < min) || max.is_some_and(|max| value > max) {
         let what = if outside.is_some() {
@@ -369,7 +370,7 @@ pub(crate) fn param<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
         }
         return Err(diagnostic);
     }
-    Ok(match (outside, call.value("default")) {
+    let result = match (outside, call.value("default")) {
         (None, Some(default)) => default,
         _ if whole => {
             let number = whole_number(&name, value).inspect_err(|_| state.refused = true)?;
@@ -377,7 +378,9 @@ pub(crate) fn param<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
         }
         _ if dimension == Dimension::NUMBER => call.heap.alloc(value),
         _ => call.heap.alloc(Quantity::new(value, dimension)?),
-    })
+    };
+    state.accepted.insert(name);
+    Ok(result)
 }
 
 #[expect(
