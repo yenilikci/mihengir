@@ -331,10 +331,11 @@ pub(crate) fn param<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     }
     let outside = state.overrides.get(&name).copied();
     let value = match outside {
-        Some(value) => like(&name, value, dimension)?,
+        Some(value) => like(&name, value, dimension).inspect_err(|_| state.refused = true)?,
         None => default.value(),
     };
     if whole && value.fract() != 0.0 {
+        state.refused = true;
         return Err(Diagnostic::error(
             codes::TYPE,
             format_args!("the parameter \"{name}\" must be a whole number, like its default"),
@@ -351,6 +352,7 @@ pub(crate) fn param<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     });
     if min.is_some_and(|min| value < min) || max.is_some_and(|max| value > max) {
         let what = if outside.is_some() {
+            state.refused = true;
             "value"
         } else {
             "default"
@@ -369,7 +371,10 @@ pub(crate) fn param<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     }
     Ok(match (outside, call.value("default")) {
         (None, Some(default)) => default,
-        _ if whole => call.heap.alloc(whole_number(&name, value)?),
+        _ if whole => {
+            let number = whole_number(&name, value).inspect_err(|_| state.refused = true)?;
+            call.heap.alloc(number)
+        }
         _ if dimension == Dimension::NUMBER => call.heap.alloc(value),
         _ => call.heap.alloc(Quantity::new(value, dimension)?),
     })

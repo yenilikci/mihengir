@@ -2,11 +2,12 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use mihengir_kernel::model::{Budgets, CancelToken, Clock, Evaluator};
 use mihengir_script::{Diagnostic, Limits, Options, Quantity, codes, evaluate};
 
-pub use report::{PartReport, Report, SolidReport};
+pub use report::{PartReport, Report, SolidReport, SourceReport};
 
 mod report;
 #[cfg(test)]
@@ -15,22 +16,25 @@ mod tests;
 /// What one build changes and what it may use.
 ///
 /// With a source, the build starts from that source and the values in
-/// [`params`](Self::params). Without one, it changes the values of the
-/// session's current source.
+/// [`params`](Self::params) alone. Without one, it changes the values of the
+/// source that was sent last, also if its build failed.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct Request {
     /// The name that diagnostics give the script, and its text.
     pub source: Option<(String, String)>,
-    /// New values of parameters by name; `None` goes back to the default.
+    /// New values of parameters by name; `None` goes back to the default. A
+    /// name that the script does not declare is an error.
     pub params: BTreeMap<String, Option<Quantity>>,
     /// The limits of the script.
     pub limits: Limits,
-    /// The budgets of the geometry; `wall_time` covers the whole build.
+    /// The budgets of the geometry. `wall_time` covers the whole build;
+    /// reading the source and integrating a volume are not interrupted.
     pub budgets: Budgets,
     /// Stops the build from outside.
     pub cancellation: CancelToken,
-    /// The clock for the time budget and the time in the report.
+    /// The clock for the time budget and the time in the report. It returns
+    /// `Duration::MAX` if it does not know the time, which spends the budget.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
@@ -71,21 +75,25 @@ impl Request {
     }
 }
 
-/// What the last good build was made from.
+/// What the session builds.
 #[derive(Clone, Debug)]
-struct Current {
-    build: u64,
+struct Source {
     file: String,
     text: String,
-    params: BTreeMap<String, Quantity>,
+    /// The build that it was sent for.
+    build: u64,
+    /// The values from outside.
+    values: BTreeMap<String, Quantity>,
 }
 
 /// Builds a script and its changes, and keeps the geometry between builds, so
 /// that a small change costs little.
 ///
-/// The session moves on only with a build that is ok. Any other leaves its
-/// source and its values as they were, and [`Report::current_build`] says
-/// which build they are from.
+/// The session keeps the source that was sent last and the values of its
+/// parameters, also if the build fails: a failed expectation is often corrected
+/// with another value. Only a request with a value that does not fit changes
+/// nothing: an unknown name, a wrong unit, or a size out of range. What is in
+/// effect after the build is in [`Report::source`].
 ///
 /// # Untrusted scripts
 ///
@@ -95,7 +103,7 @@ struct Current {
 /// system.
 #[derive(Debug, Default)]
 pub struct Session {
-    current: Option<Current>,
+    source: Option<Source>,
     builds: u64,
     evaluator: Evaluator,
 }
@@ -112,44 +120,56 @@ impl Session {
     pub fn build(&mut self, request: &Request) -> Report {
         let started = request.clock.now();
         self.builds += 1;
-        let next = match (&request.source, &self.current) {
-            (Some((file, text)), _) => Some(Current {
-                build: self.builds,
+        let source = match &request.source {
+            Some((file, text)) => Some(Source {
                 file: file.clone(),
                 text: text.clone(),
-                params: BTreeMap::new(),
-            }),
-            (None, Some(current)) => Some(Current {
                 build: self.builds,
-                ..current.clone()
+                values: BTreeMap::new(),
             }),
-            (None, None) => None,
+            None => self.source.clone(),
         };
-        let mut report = if let Some(mut next) = next {
-            for (name, value) in &request.params {
-                match value {
-                    Some(value) => next.params.insert(name.clone(), *value),
-                    None => next.params.remove(name),
-                };
-            }
-            let mut options = Options::new(Arc::clone(&request.clock));
-            options.limits = request.limits;
-            options.budgets = request.budgets;
-            options.cancellation = request.cancellation.clone();
-            options.params.clone_from(&next.params);
-            let evaluation = evaluate(&next.file, &next.text, &options, &mut self.evaluator);
-            let report = Report::new(self.builds, evaluation);
-            if report.is_ok() {
-                self.current = Some(next);
-            }
-            report
-        } else {
-            let problem = Diagnostic::error(codes::NO_SOURCE, "the session has no script to build")
-                .with_hint("send a source; a change of parameters needs a build that was ok");
-            Report::failed(self.builds, problem)
+        let mut report = match source {
+            Some(source) => self.run(source, request),
+            None => Report::failed(
+                self.builds,
+                Diagnostic::error(codes::NO_SOURCE, "the session has no script to build")
+                    .with_hint("send the source first"),
+            ),
         };
-        report.current_build = self.current.as_ref().map(|current| current.build);
-        report.time = request.clock.now().saturating_sub(started);
+        report.source = self.source.as_ref().map(|source| SourceReport {
+            file: source.file.clone(),
+            build: source.build,
+            values: source.values.clone(),
+        });
+        let ended = request.clock.now();
+        report.time = (started != Duration::MAX && ended != Duration::MAX)
+            .then(|| ended.saturating_sub(started));
+        report
+    }
+
+    /// Builds `source` with the changes of the request, and keeps both unless
+    /// a value does not fit.
+    fn run(&mut self, mut source: Source, request: &Request) -> Report {
+        let mut options = Options::new(Arc::clone(&request.clock));
+        options.limits = request.limits;
+        options.budgets = request.budgets;
+        options.cancellation = request.cancellation.clone();
+        for (name, value) in &request.params {
+            let kept = source.values.remove(name);
+            if let Some(value) = value {
+                options.params.insert(name.clone(), *value);
+            } else if kept.is_none() {
+                options.reset_params.insert(name.clone());
+            }
+        }
+        options.kept_params.clone_from(&source.values);
+        let evaluation = evaluate(&source.file, &source.text, &options, &mut self.evaluator);
+        source.values.append(&mut options.params);
+        let report = Report::new(self.builds, evaluation, &source.values);
+        if !report.refused {
+            self.source = Some(source);
+        }
         report
     }
 }

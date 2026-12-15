@@ -22,7 +22,7 @@ expect(bracket.volume, approx(4.69*cm3, rel=0.01))
 - Do not name a variable like a builtin: after `box = …`, `box(…)` no longer works.
 - `a + b` unites solids, `a - b` cuts, `a & b` intersects. `a + [b, c]` and `a - [b, c]` take a list, which is faster than a loop.
 - Solids never change: `s.move(…)` returns a new one. Below, `s` is any solid. `rotate` turns about the world axes through the origin, so rotate first, then move: `cylinder(h=9*mm, d=3*mm).rotate("x", 90*deg).move(z=5*mm)`.
-- There is no fillet, chamfer, extrude, sketch, mirror, scale or face selection yet.
+- There is no fillet, chamfer, extrude, sketch, mirror, scale or face selection yet, and no `sum` or `round`.
 - Every primitive is centred on the origin in x, y and z: `box(10, 10, 4)` reaches from z = -2 to z = 2.
 - Put one solid on or beside another without arithmetic: `lid.next_to(base, "+z")` moves the lid up or down onto the base, `rib.align(base, x="min")` makes their left faces flush. Place solids before you cut them; both measure their solids, which takes time for complex ones.
 - A cutting tool should reach past the faces it goes through, by 1 mm for example.

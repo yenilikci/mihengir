@@ -1,7 +1,7 @@
 //! What a running script builds: the feature graph, and what it reports.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use mihengir_kernel::boolean::BooleanOp;
@@ -105,6 +105,10 @@ pub struct Check {
 pub(crate) struct Model(Mutex<State>);
 
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each notes one event that can happen on its own"
+)]
 pub(crate) struct State {
     pub(crate) graph: Graph,
     pub(crate) spans: BTreeMap<NodeKey, Span>,
@@ -136,6 +140,11 @@ pub(crate) struct State {
     needed: BTreeSet<NodeKey>,
     /// How many of them were evaluated.
     evaluated: usize,
+    /// Whether a budget stopped the kernel, which does not say what it had
+    /// computed by then.
+    uncounted: bool,
+    /// Whether a value from outside does not fit its parameter.
+    pub(crate) refused: bool,
     /// The part that is being measured, once the script has ended.
     place: Option<Span>,
     /// The nodes whose failure has been reported.
@@ -185,19 +194,70 @@ impl From<PropsError> for Stop {
 /// What stops a query.
 pub(crate) struct QueryLimits {
     pub(crate) budgets: Budgets,
-    pub(crate) cancellation: CancelToken,
-    pub(crate) clock: Arc<dyn Clock + Send + Sync>,
-    /// When the script started.
-    pub(crate) started: Duration,
+    pub(crate) deadline: Arc<Deadline>,
     /// The most that [`State::stored`] may reach.
     pub(crate) storage: usize,
 }
 
-impl QueryLimits {
-    /// What is left of the time budget.
-    pub(crate) fn time_left(&self) -> Duration {
-        let used = self.clock.now().saturating_sub(self.started);
-        self.budgets.wall_time.saturating_sub(used)
+/// Why an evaluation was stopped from outside the script.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cause {
+    Cancelled,
+    Late,
+}
+
+/// The time budget and the cancellation of one evaluation. Once anything has
+/// seen that it must stop, it stays stopped, whatever the clock says later: a
+/// value may have been lost by then.
+pub(crate) struct Deadline {
+    clock: Arc<dyn Clock + Send + Sync>,
+    cancellation: CancelToken,
+    wall_time: Duration,
+    started: Duration,
+    cause: OnceLock<Cause>,
+}
+
+impl Deadline {
+    /// Starts the time budget.
+    pub(crate) fn new(
+        clock: Arc<dyn Clock + Send + Sync>,
+        cancellation: CancelToken,
+        wall_time: Duration,
+    ) -> Self {
+        Self {
+            started: clock.now(),
+            clock,
+            cancellation,
+            wall_time,
+            cause: OnceLock::new(),
+        }
+    }
+
+    /// Asks the caller and the clock for the time left.
+    pub(crate) fn time_left(&self) -> Result<Duration, Cause> {
+        if let Some(cause) = self.cause() {
+            return Err(cause);
+        }
+        if self.cancellation.is_cancelled() {
+            return Err(self.stop(Cause::Cancelled));
+        }
+        let now = self.clock.now();
+        let used = now.saturating_sub(self.started);
+        match self.wall_time.saturating_sub(used) {
+            // `Duration::MAX` is from a clock that does not know the time.
+            left if left.is_zero() || now == Duration::MAX => Err(self.stop(Cause::Late)),
+            left => Ok(left),
+        }
+    }
+
+    /// Why the evaluation must stop, if that has been seen.
+    pub(crate) fn cause(&self) -> Option<Cause> {
+        self.cause.get().copied()
+    }
+
+    /// Returns the first cause.
+    fn stop(&self, cause: Cause) -> Cause {
+        *self.cause.get_or_init(|| cause)
     }
 }
 
@@ -369,18 +429,28 @@ impl State {
     /// stopped it.
     fn evaluate(&mut self, nodes: &[NodeKey]) -> Option<model::Evaluation> {
         let limits = self.limits.as_ref()?;
-        let options = EvalOptions::new(&*limits.clock)
+        let deadline = &limits.deadline;
+        let options = EvalOptions::new(&*deadline.clock)
             .with_budgets(Budgets {
-                wall_time: limits.time_left(),
+                wall_time: deadline.time_left().ok()?,
                 ..limits.budgets
             })
-            .with_cancellation(limits.cancellation.clone());
+            .with_cancellation(deadline.cancellation.clone());
         let evaluation = match self.evaluator.evaluate(&self.graph, nodes, &options) {
             Ok(evaluation) => evaluation,
-            // The check before the next statement, or at the end, reports these.
-            Err(EvalError::Cancelled | EvalError::TimeBudgetExceeded { .. }) => return None,
+            // The check before the next statement, or at the end, reports a
+            // stop from outside.
             Err(error) => {
-                self.report(Diagnostic::error(error.code(), error));
+                self.uncounted = true;
+                match error {
+                    EvalError::Cancelled => {
+                        deadline.stop(Cause::Cancelled);
+                    }
+                    EvalError::TimeBudgetExceeded { .. } => {
+                        deadline.stop(Cause::Late);
+                    }
+                    _ => self.report(Diagnostic::error(error.code(), error)),
+                }
                 return None;
             }
         };
@@ -403,10 +473,8 @@ impl State {
     ) -> Option<T> {
         let limits = self.limits.as_ref()?;
         let check = || {
-            if limits.time_left().is_zero() || limits.cancellation.is_cancelled() {
-                return Err(Stop::Limit);
-            }
-            Ok(())
+            let left = limits.deadline.time_left();
+            left.map(|_| ()).map_err(|_| Stop::Limit)
         };
         match measure(body, &check) {
             Ok(measured) => Some(measured),
@@ -486,7 +554,22 @@ impl State {
         })
     }
 
-    pub(crate) fn work(&self) -> Work {
+    /// The last safeguard: whatever fails must have been reported.
+    pub(crate) fn account_for_failures(&mut self) {
+        let missing = self.parts.iter().any(|part| part.built.is_none());
+        if (missing || self.any_failed) && !self.has_errors() {
+            self.report(Diagnostic::error(
+                codes::INTERNAL,
+                "a value or a part failed, and nothing says why",
+            ));
+        }
+    }
+
+    /// `None` if it is not known.
+    pub(crate) fn work(&self) -> Option<Work> {
+        if self.uncounted {
+            return None;
+        }
         let mut missing = self.failed.clone();
         let mut skipped = 0;
         // The inputs of a node come before it.
@@ -498,11 +581,11 @@ impl State {
                 skipped += 1;
             }
         }
-        Work {
+        Some(Work {
             evaluated: self.evaluated,
             cached: self.needed.len().saturating_sub(self.evaluated + skipped),
             skipped,
-        }
+        })
     }
 
     /// Counts what a part or a check takes besides its struct. `false` if

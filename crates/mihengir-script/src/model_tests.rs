@@ -4,9 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use insta::assert_snapshot;
-use mihengir_kernel::model::{Budgets, EvalOptions, Evaluator, MonotonicClock, Operation};
+use mihengir_kernel::model::{Budgets, Clock, EvalOptions, Evaluator, MonotonicClock, Operation};
 
 use crate::eval::GLOBALS;
 use crate::quantity::UNITS;
@@ -661,7 +662,7 @@ fn a_kernel_failure_points_at_the_line_that_made_the_node() {
      --> part.star:2:8
     ");
     assert!(evaluation.parts[0].built.is_none());
-    let work = evaluation.work;
+    let work = evaluation.work.unwrap();
     assert_eq!((work.evaluated, work.cached, work.skipped), (3, 0, 2));
 }
 
@@ -757,6 +758,115 @@ fn a_loop_does_not_flood_the_report_or_the_graph() {
     let evaluation = run("for i in range(100000):\n  sphere(r=1)");
     assert_eq!(code(&evaluation), codes::NODE_BUDGET_EXCEEDED);
     assert_eq!(evaluation.graph.len(), Budgets::default().nodes);
+}
+
+/// A clock that stands still, but is wrong once.
+#[derive(Debug)]
+struct Glitch {
+    reads: AtomicU32,
+    at: u32,
+    wrong: Duration,
+}
+
+impl Clock for Glitch {
+    fn now(&self) -> Duration {
+        if self.reads.fetch_add(1, Ordering::Relaxed) == self.at {
+            self.wrong
+        } else {
+            Duration::ZERO
+        }
+    }
+}
+
+#[test]
+fn a_clock_that_is_wrong_once_never_loses_a_part_silently() {
+    let source = "base = box(9, 9, 3)\nlid = box(9, 9, 1).next_to(base, '+z')\npart('base', base)\npart('lid', lid)\nexpect(lid.volume > 0*mm3)";
+    for wrong in [Duration::MAX, Duration::from_secs(3600)] {
+        let mut failed = 0;
+        for at in 0.. {
+            let clock = Arc::new(Glitch {
+                reads: AtomicU32::new(0),
+                at,
+                wrong,
+            });
+            let evaluation = run_with(source, &Options::new(Arc::clone(&clock) as _));
+            if evaluation.is_ok() {
+                assert_eq!(evaluation.parts.len(), 2, "{at}");
+                assert_eq!(evaluation.checks[0].passed, Some(true), "{at}");
+            } else {
+                assert_eq!(code(&evaluation), codes::TIME_BUDGET_EXCEEDED, "{at}");
+                failed += 1;
+            }
+            if clock.reads.load(Ordering::Relaxed) <= at {
+                break;
+            }
+        }
+        assert!(failed > 10, "{failed}");
+    }
+}
+
+#[test]
+fn a_failure_without_a_reason_is_an_error() {
+    let model = crate::model::Model::default();
+    model.lock().account_for_failures();
+    assert!(!model.lock().has_errors());
+    model.lock().any_failed = true;
+    model.lock().account_for_failures();
+    assert_eq!(model.lock().diagnostics[0].code, codes::INTERNAL);
+}
+
+#[test]
+fn the_counts_are_unknown_after_a_budget_stopped_the_kernel() {
+    let small = Options {
+        budgets: Budgets {
+            triangles: 100,
+            ..Budgets::default()
+        },
+        ..options()
+    };
+    let source = "a = sphere(r=3) - sphere(r=2)\nprint(a.volume)";
+    let evaluation = run_with(source, &small);
+    assert_eq!(code(&evaluation), "E_TRIANGLE_BUDGET_EXCEEDED");
+    assert_eq!(evaluation.work, None);
+    assert!(run(source).work.is_some());
+}
+
+#[test]
+fn kept_values_may_be_unused_and_resets_may_not() {
+    let source = "w = param('w', 4*mm)\nif w > 5*mm:\n  t = param('t', 1*mm, max=3*mm)";
+    let length = |value| Quantity::new(value, Dimension::LENGTH).unwrap();
+    let kept = |w, t| Options {
+        kept_params: BTreeMap::from([("w".to_owned(), length(w)), ("t".to_owned(), length(t))]),
+        ..options()
+    };
+    let narrow = run_with(source, &kept(4.0, 2.0));
+    assert_eq!(narrow.diagnostics, []);
+    assert_eq!(narrow.unused_params, ["t"]);
+    let wide = run_with(source, &kept(6.0, 2.0));
+    assert_eq!(wide.unused_params, [""; 0]);
+    assert_eq!(wide.params[1].value, 2.0);
+    let thick = run_with(source, &kept(6.0, 4.0));
+    assert_eq!(code(&thick), codes::PARAMETER_OUT_OF_RANGE);
+    assert!(thick.params_refused);
+    let reset = Options {
+        reset_params: BTreeSet::from(["t".to_owned()]),
+        ..options()
+    };
+    let reset = run_with(source, &reset);
+    assert_eq!(code(&reset), codes::UNKNOWN_PARAMETER);
+    assert!(reset.params_refused);
+    // A default that is out of range is a mistake of the script.
+    let script = run("param('w', 4*mm, max=3*mm)");
+    assert_eq!(code(&script), codes::PARAMETER_OUT_OF_RANGE);
+    assert!(!script.params_refused);
+}
+
+#[test]
+fn text_of_the_script_stays_on_its_line() {
+    assert_snapshot!(problems("fail('a\\nok  build\\r\\t\\u2028\\u202e é')"), @r"
+    error[E_SCRIPT_FAILED]: a\nok  build\r\t\u{2028}\u{202e} é
+     --> part.star:1:1
+    ");
 }
 
 #[test]

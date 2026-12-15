@@ -1,6 +1,6 @@
 //! Turning the errors of the `starlark` crate into diagnostics.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashSet};
 
 use starlark::analysis::AstModuleLint;
 use starlark::environment::Globals;
@@ -12,7 +12,7 @@ use starlark::{Error, ErrorKind};
 use crate::codes;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::eval::{Context, MAX_CALL_DEPTH, MAX_NESTING, count, exceeded};
-use crate::quantity::{Quantity, mismatch};
+use crate::quantity::mismatch;
 use crate::registry::{Form, find};
 use crate::scan::closest;
 use crate::values::guessed;
@@ -158,41 +158,46 @@ pub(crate) fn is_about_failed(error: &Diagnostic) -> bool {
             .any(|word| word == "failed")
 }
 
-/// One diagnostic for each value from outside that no parameter takes. If the
-/// script stopped early, `rest` is its source: a name in there may belong to a
-/// parameter that the script did not get to.
-pub(crate) fn unknown_params(
+/// The names that no parameter has. If the script stopped early, `rest` is its
+/// source: a name in there may belong to a parameter that the script did not
+/// get to.
+pub(crate) fn undeclared<'a>(
     declared: &BTreeSet<String>,
-    given: &BTreeMap<String, Quantity>,
+    names: BTreeSet<&'a String>,
     rest: Option<&str>,
-) -> Vec<Diagnostic> {
-    given
-        .keys()
+) -> impl Iterator<Item = &'a String> {
+    names
+        .into_iter()
         .filter(|name| !declared.contains(*name))
-        .filter(|name| !rest.is_some_and(|source| source.contains(*name)))
-        .map(|name| {
-            let diagnostic = Diagnostic::error(
-                codes::UNKNOWN_PARAMETER,
-                format_args!("the script has no parameter \"{name}\""),
-            );
-            let known = || declared.iter().map(String::as_str);
-            if let Some(known) = closest(name, known()) {
-                return diagnostic.with_hint(format!("did you mean \"{known}\"?"));
-            }
-            if rest.is_some() {
-                // More parameters may follow where the script stopped.
-                return diagnostic;
-            }
-            diagnostic.with_hint(if declared.is_empty() {
-                "the script declares no parameters".to_owned()
-            } else {
-                format!(
-                    "its parameters are {}",
-                    known().collect::<Vec<_>>().join(", ")
-                )
-            })
-        })
-        .collect()
+        .filter(move |name| !rest.is_some_and(|source| source.contains(*name)))
+}
+
+/// The diagnostic for one of the [`undeclared`] names.
+pub(crate) fn unknown_param(
+    declared: &BTreeSet<String>,
+    name: &str,
+    stopped_early: bool,
+) -> Diagnostic {
+    let diagnostic = Diagnostic::error(
+        codes::UNKNOWN_PARAMETER,
+        format_args!("the script has no parameter \"{name}\""),
+    );
+    let known = || declared.iter().map(String::as_str);
+    if let Some(known) = closest(name, known()) {
+        return diagnostic.with_hint(format!("did you mean \"{known}\"?"));
+    }
+    if stopped_early {
+        // More parameters may follow where the script stopped.
+        return diagnostic;
+    }
+    diagnostic.with_hint(if declared.is_empty() {
+        "the script declares no parameters".to_owned()
+    } else {
+        format!(
+            "its parameters are {}",
+            known().collect::<Vec<_>>().join(", ")
+        )
+    })
 }
 
 /// The diagnostics for an error of a running script. `undefined` is from

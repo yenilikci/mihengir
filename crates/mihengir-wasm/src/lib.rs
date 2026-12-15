@@ -5,7 +5,6 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
 
 use mihengir::Request;
 use mihengir::kernel::model::Clock;
@@ -26,16 +25,21 @@ pub fn version() -> String {
 ///
 /// Both builds take `now`, a function that returns the time in milliseconds,
 /// such as `() => performance.now()`. Only differences between its values
-/// count. They return the report as JSON; its field `ok` says whether the build
-/// is good.
+/// count. If it throws or returns no number, the time budget counts as spent,
+/// and if the last reading fails, `time_ms` in the report is `null`.
+///
+/// They return the report as JSON; its field `ok` says whether the build is
+/// good.
 ///
 /// `params` is a JSON object with a number for each parameter to set, in
 /// millimetres, degrees or without a unit, and `null` for its default. Both
-/// throw if it is something else, or if `now` returns no time. If `now` fails
-/// later, the time budget counts as spent.
+/// throw if it is something else.
 ///
 /// The budgets are not a security boundary. Run scripts of others in a worker
 /// that you can end.
+///
+/// A panic of the engine is an error of the WebAssembly runtime, after which
+/// this object is unusable. Load the module again and send the source again.
 #[wasm_bindgen]
 #[derive(Debug, Default)]
 pub struct Session {
@@ -55,7 +59,7 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// If `params` or `now` is not as described above.
+    /// If `params` is not as described above.
     pub fn build(
         &mut self,
         file: &str,
@@ -66,11 +70,11 @@ impl Session {
         self.run(Some((file, source)), params, clock::of(now))
     }
 
-    /// Builds the last script that was ok again, with other parameters.
+    /// Builds the script that was sent last again, with other parameters.
     ///
     /// # Errors
     ///
-    /// If `params` or `now` is not as described above.
+    /// If `params` is not as described above.
     pub fn change(&mut self, params: &str, now: Now) -> Result<String, JsError> {
         self.run(None, params, clock::of(now))
     }
@@ -81,9 +85,6 @@ impl Session {
         params: &str,
         clock: Arc<dyn Clock + Send + Sync>,
     ) -> Result<String, JsError> {
-        if clock.now() == Duration::MAX {
-            return Err(JsError::new("`now` must return a time in milliseconds"));
-        }
         let mut request = Request::new(clock);
         request.params = values(params).map_err(|error| JsError::new(&error))?;
         if let Some((file, text)) = source {
@@ -130,13 +131,13 @@ mod clock {
     }
 
     thread_local! {
-        /// The function of the running build. A clock must be `Send`, which a
-        /// JavaScript value is not.
-        static NOW: RefCell<Option<Now>> = const { RefCell::new(None) };
+        /// The function of the running build, and its first value. A clock
+        /// must be `Send`, which a JavaScript value is not.
+        static NOW: RefCell<Option<(Now, Option<f64>)>> = const { RefCell::new(None) };
     }
 
     pub(crate) fn of(now: Now) -> Arc<dyn Clock + Send + Sync> {
-        NOW.set(Some(now));
+        NOW.set(Some((now, None)));
         Arc::new(CallerClock)
     }
 
@@ -144,22 +145,29 @@ mod clock {
 
     impl Clock for CallerClock {
         fn now(&self) -> Duration {
-            NOW.with_borrow(|now| {
-                let now = now.as_ref().expect_throw("the build has a clock");
-                now.call(&JsValue::UNDEFINED)
-                    .ok()
-                    .and_then(|time| time.as_f64())
-                    .and_then(|time| Duration::try_from_secs_f64(time / 1e3).ok())
-                    // Not a time: the budget counts as spent.
-                    .unwrap_or(Duration::MAX)
+            NOW.with_borrow_mut(|now| {
+                let (now, first) = now.as_mut().expect_throw("the build has a clock");
+                let value = now.call(&JsValue::UNDEFINED).ok();
+                since(first, value.and_then(|time| time.as_f64()))
             })
         }
+    }
+
+    /// The time since `first`, which the first good reading sets. A reading
+    /// that is no time gives `Duration::MAX`, which stands for that.
+    pub(super) fn since(first: &mut Option<f64>, reading: Option<f64>) -> Duration {
+        let Some(time) = reading.filter(|time| time.is_finite()) else {
+            return Duration::MAX;
+        };
+        let passed = (time - *first.get_or_insert(time)).max(0.0);
+        Duration::try_from_secs_f64(passed / 1e3).unwrap_or(Duration::MAX)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use mihengir::kernel::model::MonotonicClock;
 
@@ -189,6 +197,17 @@ mod tests {
         assert!(values("{\"w\": \"20\"}").is_err());
         assert!(values("[1]").is_err());
         assert!(values("{\"w\": 1e400}").is_err());
+    }
+
+    #[test]
+    fn only_differences_of_the_time_count() {
+        let mut first = None;
+        let mut since = |reading| super::clock::since(&mut first, reading);
+        assert_eq!(since(None), Duration::MAX);
+        assert_eq!(since(Some(-5000.0)), Duration::ZERO);
+        assert_eq!(since(Some(-3000.0)), Duration::from_secs(2));
+        assert_eq!(since(Some(f64::NAN)), Duration::MAX);
+        assert_eq!(since(Some(-6000.0)), Duration::ZERO);
     }
 
     #[test]

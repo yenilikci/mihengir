@@ -27,7 +27,7 @@ pub mod registry;
 mod scan;
 mod values;
 
-pub use diagnostic::{Diagnostic, Measured, Severity, Span};
+pub use diagnostic::{Diagnostic, Measured, Severity, Span, escaped};
 pub use eval::{
     Evaluation, Limits, MAX_CALL_DEPTH, MAX_NESTING, MAX_RANGE_LENGTH, Options, evaluate,
 };

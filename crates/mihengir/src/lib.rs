@@ -12,7 +12,7 @@ pub use mihengir_io as io;
 pub use mihengir_kernel as kernel;
 pub use mihengir_render as render;
 pub use mihengir_script as script;
-pub use session::{PartReport, Report, Request, Session, SolidReport};
+pub use session::{PartReport, Report, Request, Session, SolidReport, SourceReport};
 
 /// Version of the engine, taken from the crate manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
