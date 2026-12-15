@@ -110,6 +110,20 @@ pub(super) struct Region {
     pub alive: bool,
 }
 
+impl Region {
+    /// Takes `own` as its proxy triangles, which name it. A part narrower than
+    /// the proxies can show has none, and keeps those it had.
+    pub fn cover(&mut self, own: Vec<Piece>) {
+        if own.is_empty() {
+            return;
+        }
+        self.weight = own.iter().map(|piece| piece.area).sum();
+        let centre: DVec3 = own.iter().map(|piece| piece.centre * piece.area).sum();
+        self.centre = centre / self.weight;
+        self.pieces = Rc::new(own);
+    }
+}
+
 /// The vertices, edges and face regions under reconstruction.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Draft {
@@ -527,7 +541,7 @@ pub(super) fn rebuild<E>(
     contacts::separate(&mut draft, &prepared.surfaces, work)?;
     contacts::share(&mut draft, &prepared.surfaces, work)?;
     // Seams, loop order, and the vertices of closed edges.
-    seams::lay_out(&mut draft, prepared)?;
+    seams::lay_out(&mut draft, prepared, work)?;
     let used: BTreeSet<usize> = draft
         .regions
         .iter()
