@@ -20,7 +20,7 @@ Flat sides that end in a round one are among the most common shapes in mechanica
   - it lies on both surfaces within `LINEAR_RESOLUTION` at samples along its whole length between the corners. Its ends are not enough: a chord of a cylinder has both ends on it.
 
   The whole curve of an edge counts, also beyond the edge's own ends, because a result's boundary can continue one operand's edge into the other operand.
-- **Of several such edges, the one nearest to the corners is taken**, and on a tie the one that lies between faces on the same two surfaces. The first one found is not good enough: two edges less than `LINEAR_RESOLUTION` apart can both qualify, and then one operand's corners were joined by the other operand's edge. The corners themselves can still lie up to `LINEAR_RESOLUTION` apart when the operands change places, as everywhere else in the pipeline.
+- **Of several such edges, the one nearest to the corners is taken**, and at exactly the same distance the one that lies between faces on the same two surfaces. Rounding may decide between almost equal distances, which moves the stored curve by at most twice `LINEAR_RESOLUTION`. The first one found is not good enough: two edges less than `LINEAR_RESOLUTION` apart can both qualify, and then one operand's corners were joined by the other operand's edge. The corners themselves can still lie up to `LINEAR_RESOLUTION` apart when the operands change places, as everywhere else in the pipeline.
 - **A near miss gives the exact body or a typed error**, never a body in which the miss is smoothed away. Only what lies within `LINEAR_RESOLUTION` is the same edge.
 - **Nothing is computed from the tangent surfaces.** The curve is one that the modeller gave. If no edge qualifies, the operation is refused as before. `MIN_SPANNING_ANGLE` is unchanged.
 - **The search asks the deadline** once per `EDGES_PER_CHECK` edges, like the search for contacts ([ADR 0027](0027-boundaries-that-touch-themselves.md)).
@@ -39,7 +39,7 @@ Release builds, all results compared with exact volumes.
 | 3 × 10⁻⁶ to 10⁻³ mm | refused | exact, 8 faces: a step at each side |
 | 2 × 10⁻³ mm and more | exact, 6 or 7 faces | exact, 8 faces |
 
-  The change from the same part to a refusal lies at `LINEAR_RESOLUTION`. Just above it, the surfaces cross at an angle too small to place the crossing, or the step is too thin to tell its inside from its outside.
+  The change from the same part to a refusal lies at `LINEAR_RESOLUTION`. Just above it, the surfaces cross at an angle too small to place the crossing, or the step is too thin to tell its inside from its outside. For a radius that is too large or an axis beside the middle, the refusals end between 1.8 × 10⁻³ and 1.9 × 10⁻³ mm on this part; where exactly depends on its size.
 
 - The curved corpora lose six known errors, from 74 to 68, and gain none. No result is wrong, and the pinned output is unchanged.
 

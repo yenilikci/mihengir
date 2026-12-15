@@ -936,8 +936,8 @@ fn chain_edge<E>(
 /// and whether the chain runs along it. Where the surfaces are tangent, as a
 /// side of a box and a cylinder of its width, the proxies cannot tell where
 /// they meet, but such an edge can (ADR 0032). Of several, the one nearest to
-/// the corners counts, then one between faces on these two surfaces, so that
-/// the order of the operands does not choose.
+/// the corners counts. At exactly the same distance it is one between faces on
+/// these two surfaces; between almost equal distances, rounding may decide.
 fn operand_edge<E>(
     prepared: &Prepared,
     draft: &Draft,
