@@ -1557,3 +1557,47 @@ fn crossing_loops_are_rejected() {
         }
     );
 }
+
+/// Two tetrahedra that meet only at a vertex, with their tops as one face.
+/// If one loop bounds both tops, the faces around the vertex form one fan
+/// as at any other vertex, though the solid is pinched there (ADR 0027).
+#[test]
+fn one_loop_may_not_join_parts_that_meet_at_a_vertex() {
+    let points = [
+        p(0.0, 0.0, 0.0),
+        p(4.0, 0.0, 0.0),
+        p(4.0, 3.0, 0.0),
+        p(3.0, 1.0, -2.0),
+        p(-4.0, 0.0, 0.0),
+        p(-4.0, -3.0, 0.0),
+        p(-3.0, -1.0, -2.0),
+    ];
+    let error = |tops: &[&[usize]]| {
+        polyhedron(
+            &points,
+            &[
+                tops,
+                &[&[1, 0, 3]],
+                &[&[2, 1, 3]],
+                &[&[0, 2, 3]],
+                &[&[4, 0, 6]],
+                &[&[5, 4, 6]],
+                &[&[0, 5, 6]],
+            ],
+        )
+        .build()
+        .unwrap_err()
+    };
+    let TopoError::Tessellation(inner) = error(&[&[0, 1, 2, 0, 4, 5]]) else {
+        panic!("the loop joins the parts");
+    };
+    assert!(matches!(
+        *inner,
+        crate::mesh::TessellationError::Mesh(crate::mesh::MeshError::NonManifoldVertex { .. })
+    ));
+    // As two loops, they form a fan each.
+    assert!(matches!(
+        error(&[&[0, 1, 2], &[0, 4, 5]]),
+        TopoError::NonManifoldVertex { .. }
+    ));
+}

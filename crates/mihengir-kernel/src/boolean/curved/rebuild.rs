@@ -26,6 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use glam::DVec3;
 
+use super::contacts;
 use super::prepass::Prepared;
 use super::seams;
 use crate::boolean::engine::{BooleanOp, Operand};
@@ -33,9 +34,11 @@ use crate::boolean::rebuild::{Defect, Rebuilt, Sets};
 use crate::geom::meet::{Constraint, meet, signed_distance};
 use crate::geom::{Curve, IntersectionCurve, ParametricCurve, ParametricSurface, Sense, Surface};
 use crate::math::Point3;
+use crate::math::newton::NewtonSettings;
 use crate::mesh::TriMesh;
 use crate::tol;
 use crate::topo::{BodyBuilder, EdgeId, FaceOrigin, ParamRange, VertexId};
+use crate::work::{Halt, Work};
 
 /// How far apart, in proxy chord deviations, the proxy points an
 /// intersection curve is refined from are kept at least. Not a tolerance:
@@ -118,7 +121,7 @@ impl Draft {
 
     /// [`split`](Self::split) at the vertex `v`, which lies on edge `e` at
     /// `t`.
-    fn split_at(&mut self, e: usize, t: f64, v: usize) {
+    pub fn split_at(&mut self, e: usize, t: f64, v: usize) {
         let edge = &mut self.edges[e];
         let Some(span) = edge.span else {
             let period = edge.curve.domain().period().unwrap_or(0.0);
@@ -190,11 +193,12 @@ struct Chain {
     clippy::too_many_lines,
     reason = "the steps of reconstruction, in order, each commented; the larger ones are functions"
 )]
-pub(super) fn rebuild(
+pub(super) fn rebuild<E>(
     mesh: &TriMesh,
     prepared: &Prepared,
     op: BooleanOp,
-) -> Result<Rebuilt, Defect> {
+    work: &Work<'_, E>,
+) -> Result<Rebuilt, Halt<Defect, E>> {
     if mesh.is_empty() {
         return Ok(Rebuilt {
             body: BodyBuilder::new(),
@@ -279,7 +283,7 @@ pub(super) fn rebuild(
                 g = next_in_triangle(twin[g]);
                 turns += 1;
                 if turns > 3 * count {
-                    return Err(Defect::OpenBoundary);
+                    return Err(Defect::OpenBoundary.into());
                 }
             }
             h = g;
@@ -287,7 +291,7 @@ pub(super) fn rebuild(
                 break;
             }
             if visited[h] {
-                return Err(Defect::OpenBoundary);
+                return Err(Defect::OpenBoundary.into());
             }
         }
         cycles.entry(region_of[start / 3]).or_default().push(cycle);
@@ -395,7 +399,7 @@ pub(super) fn rebuild(
                 let last_half = chain.half_edges[chain.half_edges.len() - 1];
                 let found = if let Some(found) = use_of.get(&twin[last_half]) {
                     if use_of.get(&twin[first_half]) != Some(found) {
-                        return Err(Defect::OpenBoundary);
+                        return Err(Defect::OpenBoundary.into());
                     }
                     found.map(|(e, along)| (e, !along))
                 } else {
@@ -490,7 +494,7 @@ pub(super) fn rebuild(
         });
     }
     // Clean-up of what the offset left.
-    split_at_vertices(&mut draft);
+    split_at_vertices(&mut draft, work)?;
     collapsed_edges += merge_edges(&mut draft);
     for region in draft.regions.iter_mut().filter(|r| r.alive) {
         let had = !region.loops.is_empty();
@@ -501,6 +505,7 @@ pub(super) fn rebuild(
         }
     }
     collapsed_edges += merge_regions(&mut draft);
+    contacts::share(&mut draft, &prepared.surfaces, work)?;
     // Seams, loop order, and the vertices of closed edges.
     seams::lay_out(&mut draft, prepared)?;
     let used: BTreeSet<usize> = draft
@@ -580,20 +585,35 @@ fn reanchor(prepared: &Prepared, surfaces: &[usize], proxy: DVec3) -> Result<DVe
             }
         }
     }
-    if best.0 < tol::MIN_VERTEX_CONDITIONING {
-        return Err(Defect::IllConditionedVertex {
-            conditioning: best.0,
-        });
-    }
-    let [a, b, c] = best
-        .1
-        .map(|i| Constraint::Surface(&prepared.surfaces[surfaces[i]]));
-    let point = meet([a, b, c], proxy).map_err(|_| Defect::IllConditionedVertex {
+    let ill = Defect::IllConditionedVertex {
         conditioning: best.0,
-    })?;
+    };
+    let corner = best.1.map(|i| &prepared.surfaces[surfaces[i]]);
+    let crossing = if best.0 < tol::MIN_VERTEX_CONDITIONING {
+        None
+    } else {
+        meet(corner.map(Constraint::Surface), proxy).ok()
+    };
+    // Newton's residual leaves the point uncertain by the residual over the
+    // conditioning there.
+    let fixed = |&point: &DVec3| {
+        let [a, b, c] = corner.map(|s| signed_distance(s, point).map_or(DVec3::ZERO, |d| d.1));
+        a.dot(b.cross(c)).abs() * resolution >= tol::NEWTON_CONVERGENCE.mm()
+    };
+    let point = match crossing.filter(fixed) {
+        Some(point) => point,
+        // No three of them fix a point: one may touch the curve of two
+        // others instead.
+        None => touch(prepared, surfaces, &normals, proxy)
+            .filter(|&point| off(point).is_ok_and(|d| d <= resolution))
+            .or(crossing)
+            .ok_or(ill)?,
+    };
     // The proxy vertex lies within the reach of each of its faces; where
     // they meet at an angle, the exact corner may lie farther, by up to the
-    // reach over the conditioning, and twice that from both sides.
+    // reach over the conditioning, and twice that from both sides. At a
+    // contact the conditioning at the proxy vertex is the slope that the
+    // curve has there, in proportion to the distance.
     let distance = point.distance(proxy);
     if distance.is_nan() || distance > 2.0 * reach / best.0 + resolution {
         return Err(Defect::FarFromProxy { distance });
@@ -603,6 +623,124 @@ fn reanchor(prepared: &Prepared, surfaces: &[usize], proxy: DVec3) -> Result<DVe
         return Err(Defect::VertexOffPlane { distance });
     }
     Ok(point)
+}
+
+/// The point near `proxy` where the curve of the two of `surfaces` that meet
+/// at the widest angle runs parallel to another, as where a box edge touches
+/// a cylinder (ADR 0027). Where the curve follows the others to the linear
+/// resolution, like a rim that a cone and a cylinder share, no point of it
+/// stands out, and the corner stays where the proxy has it. The caller checks
+/// that the point lies on every surface.
+fn touch(
+    prepared: &Prepared,
+    surfaces: &[usize],
+    normals: &[DVec3],
+    proxy: DVec3,
+) -> Option<DVec3> {
+    let (i, j) = (0..surfaces.len())
+        .flat_map(|i| (i + 1..surfaces.len()).map(move |j| (i, j)))
+        .max_by(|&(a, b), &(c, d)| {
+            let angle = |i: usize, j: usize| normals[i].cross(normals[j]).length();
+            angle(a, b).total_cmp(&angle(c, d))
+        })?;
+    let [si, sj] = [i, j].map(|i| &prepared.surfaces[surfaces[i]]);
+    let along = normals[i].cross(normals[j]).try_normalize()?;
+    // The point of the curve at `s` along it, and the curve's tangent there.
+    let at = |s: f64| -> Option<(DVec3, DVec3)> {
+        let point = meet(
+            [
+                Constraint::Surface(si),
+                Constraint::Surface(sj),
+                Constraint::Plane(proxy + along * s, along),
+            ],
+            proxy + along * s,
+        )
+        .ok()?;
+        let [ni, nj] = [si, sj].map(|s| signed_distance(s, point).ok().map(|d| d.1));
+        Some((point, ni?.cross(nj?).try_normalize()?))
+    };
+    // How far the curve lies from a surface at `s`, and its slope against it.
+    let against = |surface: &Surface, s: f64| -> Option<(f64, f64)> {
+        let (point, tangent) = at(s)?;
+        let (distance, normal) = signed_distance(surface, point).ok()?;
+        Some((distance.abs(), tangent.dot(normal)))
+    };
+    let start = at(0.0)?.0;
+    let others: Vec<&Surface> = (0..surfaces.len())
+        .filter(|&k| k != i && k != j)
+        .map(|k| &prepared.surfaces[surfaces[k]])
+        .collect();
+    let resolution = tol::LINEAR_RESOLUTION.mm();
+    let follows = |s: f64| {
+        others
+            .iter()
+            .all(|o| against(o, s).is_some_and(|(d, _)| d <= resolution))
+    };
+    // A curve bent like the operands' extent leaves a surface that it touches
+    // by the resolution within this distance.
+    let extent = (prepared.hi - prepared.lo).max_element();
+    let leaves = (2.0 * extent * resolution).sqrt();
+    let on_all = follows(0.0);
+    if on_all && follows(2.0 * leaves) && follows(-2.0 * leaves) {
+        return Some(start);
+    }
+    // The surface that the curve runs against most steeply, here or a step
+    // on: the curve may lie in another, which tells nothing.
+    let step = prepared.reach();
+    let mut steepest: Option<(f64, &Surface)> = None;
+    for &other in &others {
+        let slope = against(other, 0.0)?
+            .1
+            .abs()
+            .max(against(other, step)?.1.abs());
+        if steepest.is_none_or(|(most, _)| slope > most) {
+            steepest = Some((slope, other));
+        }
+    }
+    let other = steepest?.1;
+    let contact = parallel(&at, &|s| against(other, s).map(|a| a.1), step);
+    // Near a contact the curve leaves the surface like a parabola, so the
+    // contact lies at twice the distance over the slope. Twice that allows
+    // for a curve that is no parabola.
+    let (distance, slope) = against(other, 0.0)?;
+    let farthest = if on_all {
+        leaves
+    } else {
+        4.0 * distance / slope.abs()
+    };
+    contact
+        .filter(|point| point.distance(start) <= farthest)
+        .or(on_all.then_some(start))
+}
+
+/// The point where the curve `at`, whose slope against a surface is `slope`,
+/// runs parallel to it. Found by the secant method on the slope, which
+/// crosses zero there, while the distance only touches it.
+fn parallel(
+    at: &impl Fn(f64) -> Option<(DVec3, DVec3)>,
+    slope: &impl Fn(f64) -> Option<f64>,
+    step: f64,
+) -> Option<DVec3> {
+    let (mut a, mut b) = (0.0, step);
+    let (mut slope_a, mut slope_b) = (slope(a)?, slope(b)?);
+    for _ in 0..NewtonSettings::GEOMETRIC.max_iterations {
+        let step = slope_b * (b - a) / (slope_b - slope_a);
+        // Equal slopes: the curve does not bend against the surface, or the
+        // last step changed nothing.
+        if !step.is_finite() {
+            break;
+        }
+        (a, slope_a, b) = (b, slope_b, b - step);
+        slope_b = slope(b)?;
+        if step.abs() <= tol::NEWTON_CONVERGENCE.mm() {
+            break;
+        }
+    }
+    if slope_b.abs() < tol::MIN_VERTEX_CONDITIONING {
+        Some(at(b)?.0)
+    } else {
+        None
+    }
 }
 
 /// The edge of `chain` between surfaces `pair`, the first being its own
@@ -728,10 +866,11 @@ fn chain_edge(
             true,
         ),
     };
-    if corners.is_none() && !made && !goes_around(&curve, &points) {
+    let closed = corners.is_none_or(|(from, to)| from == to);
+    if closed && !made && !goes_around(&curve, &points) {
         // A closed chain that does not go around its curve, as around a
-        // sliver the offset leaves between coincident faces, collapses
-        // onto the curve.
+        // sliver the offset leaves between coincident faces, or between two
+        // proxy corners at one contact, collapses onto the curve.
         return Ok(None);
     }
     let edge = match corners {
@@ -960,7 +1099,7 @@ fn on_edge(edge: &Edge, p: DVec3) -> bool {
 
 /// The parameter of `p` on edge `edge`, if it lies there within the
 /// resolution, inside its span.
-fn parameter_on(edge: &Edge, p: DVec3) -> Option<f64> {
+pub(super) fn parameter_on(edge: &Edge, p: DVec3) -> Option<f64> {
     let foot = edge.curve.project(Point3::from_mm_dvec3(p));
     if foot.point.to_mm_dvec3().distance(p) > tol::LINEAR_RESOLUTION.mm() {
         return None;
@@ -984,16 +1123,22 @@ fn quarters(edge: &Edge) -> [DVec3; 3] {
 /// not meet. The offset leaves such overlaps where coplanar faces share a
 /// part of a boundary: a box corner on a cylinder's axis leaves a quarter
 /// arc over the cylinder's whole bottom circle (ADR 0024). The curved
-/// counterpart of the step in the planar reconstruction.
-fn split_at_vertices(draft: &mut Draft) {
+/// counterpart of the step in the planar reconstruction. Goes on while `work`
+/// does.
+fn split_at_vertices<E>(draft: &mut Draft, work: &Work<'_, E>) -> Result<(), Halt<Defect, E>> {
     let mut component = vec![None; draft.edges.len()];
     for region in draft.regions.iter().filter(|r| r.alive) {
         for &(e, _) in region.loops.iter().flatten() {
             component[e] = Some(region.component);
         }
     }
-    let mut e = 0;
+    let (mut e, mut passes) = (0, 0);
     while e < draft.edges.len() {
+        // Every pass compares an edge with all others.
+        passes += 1;
+        if passes % contacts::EDGES_PER_CHECK == 0 {
+            work.check()?;
+        }
         let edge = &draft.edges[e];
         let hit = (0..draft.edges.len())
             .filter(|&f| f != e && component[e].is_some() && component[f] == component[e])
@@ -1030,6 +1175,7 @@ fn split_at_vertices(draft: &mut Draft) {
             None => e += 1,
         }
     }
+    Ok(())
 }
 
 /// Merges edges that coincide: the same end vertices, or none, and each
@@ -1454,4 +1600,114 @@ fn build(draft: &Draft, shells: &[ShellOut], prepared: &Prepared) -> Result<Body
         }
     }
     Ok(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use core::cell::Cell;
+
+    use super::*;
+    use crate::boolean::boolean;
+    use crate::boolean::curved::prepass::prepare;
+    use crate::geom::Circle;
+    use crate::math::{Frame, Length, RigidTransform, UnitVector3, Vector3};
+    use crate::ops::{cone, cuboid, cylinder};
+    use crate::topo::FeatureId;
+
+    /// Splitting compares every edge with all others, so it asks `work`
+    /// whether to go on, and ends where it says no.
+    #[test]
+    fn splitting_stops_when_told() {
+        let z = UnitVector3::new(Vector3::from_mm(0.0, 0.0, 1.0)).unwrap();
+        let x = UnitVector3::new(Vector3::from_mm(1.0, 0.0, 0.0)).unwrap();
+        let frame = Frame::new(Point3::from_mm(0.0, 0.0, 0.0), z, x).unwrap();
+        let circle = Circle::new(frame, Length::from_mm(1.0)).unwrap();
+        let count = 3 * contacts::EDGES_PER_CHECK;
+        let edge = Edge {
+            curve: Curve::Circle(circle),
+            span: None,
+        };
+        let mut draft = Draft {
+            points: Vec::new(),
+            edges: vec![edge; count],
+            regions: vec![Region {
+                surface: 0,
+                positive: true,
+                component: 0,
+                tags: BTreeSet::new(),
+                loops: (0..count).map(|e| vec![(e, true)]).collect(),
+                centre: DVec3::ZERO,
+                weight: 1.0,
+                alive: true,
+            }],
+        };
+        let asked = Cell::new(0);
+        let mut run = |limit: u32| {
+            asked.set(0);
+            let check = || {
+                asked.set(asked.get() + 1);
+                if asked.get() < limit {
+                    Ok(())
+                } else {
+                    Err("stop")
+                }
+            };
+            let work = Work {
+                limit: 0,
+                past_limit: None,
+                check: &check,
+            };
+            (split_at_vertices(&mut draft, &work), asked.get())
+        };
+        assert!(matches!(run(u32::MAX), (Ok(()), 3)));
+        assert!(matches!(run(2), (Err(Halt::Stopped("stop")), 2)));
+    }
+
+    /// The rim that a cone and a cylinder share touches the edge of a box
+    /// there: whichever surface comes first, the contact is found, not the
+    /// rim followed.
+    #[test]
+    fn a_contact_among_four_surfaces_is_found_in_any_order() {
+        let mm = Length::from_mm;
+        let shift = |x, y, z| RigidTransform::translation(Vector3::from_mm(x, y, z));
+        let block = cuboid(FeatureId::new(1), mm(10.0), mm(10.0), mm(10.0)).unwrap();
+        let rod = cylinder(FeatureId::new(2), mm(3.0), mm(5.0)).unwrap();
+        let tip = cone(FeatureId::new(3), mm(3.0), mm(1.0), mm(5.0)).unwrap();
+        let plug = boolean(
+            &rod.transformed(shift(7.0, 5.0, 5.0)),
+            &tip.transformed(shift(7.0, 5.0, 10.0)),
+            BooleanOp::Union,
+        )
+        .unwrap()
+        .into_body();
+        let prepared = prepare(
+            &block,
+            &plug,
+            BooleanOp::Union,
+            true,
+            false,
+            &Work::UNBOUNDED,
+        )
+        .map_err(Halt::into_failed)
+        .unwrap();
+        let contact = DVec3::new(10.0, 5.0, 10.0);
+        let resolution = tol::LINEAR_RESOLUTION.mm();
+        let off = |s: usize, p: DVec3| signed_distance(&prepared.surfaces[s], p).unwrap();
+        let around: Vec<usize> = (0..prepared.surfaces.len())
+            .filter(|&s| off(s, contact).0.abs() <= resolution)
+            .collect();
+        assert_eq!(around.len(), 4);
+        for first in 0..4 {
+            for second in 0..4 {
+                let mut order = around.clone();
+                order.swap(0, first);
+                order.swap(1, second);
+                for proxy in [contact, contact + DVec3::new(0.0, 0.01, 0.0)] {
+                    let normals: Vec<DVec3> = order.iter().map(|&s| off(s, proxy).1).collect();
+                    let found = touch(&prepared, &order, &normals, proxy).unwrap();
+                    assert!(found.distance(contact) <= resolution, "{order:?}: {found}");
+                }
+            }
+        }
+    }
 }

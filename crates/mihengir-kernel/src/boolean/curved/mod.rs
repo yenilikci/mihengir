@@ -19,6 +19,7 @@
 //! An attempt that fails is retried with the operands swapped or turned,
 //! then with the refined proxy, up to [`MAX_ATTEMPTS`].
 
+mod contacts;
 mod exact;
 mod prepass;
 mod rays;
@@ -166,7 +167,8 @@ fn accept<E>(
     (va, vb, area): (Bounded<Volume>, Bounded<Volume>, Area),
     work: &Work<'_, E>,
 ) -> Result<Body, Halt<Rejection, E>> {
-    let rebuilt = rebuild::rebuild(output, prepared, op).map_err(Rejection::Reconstruction)?;
+    let rebuilt = rebuild::rebuild(output, prepared, op, work)
+        .map_err(|halt| halt.map_failed(Rejection::Reconstruction))?;
     let body = rebuilt
         .body
         .build_within(work)

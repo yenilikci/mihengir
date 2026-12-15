@@ -45,8 +45,8 @@ const BISECTIONS: u32 = 64;
 /// A sample of a traced loop: where it lies, and on which use of which
 /// edge, between which parameters.
 #[derive(Clone, Copy, Debug)]
-struct Point {
-    at: [f64; 2],
+pub(super) struct Point {
+    pub at: [f64; 2],
     singular: bool,
     position: usize,
     t: f64,
@@ -55,13 +55,13 @@ struct Point {
 
 /// A loop traced in the parameter plane.
 #[derive(Clone, Debug)]
-struct Traced {
-    points: Vec<Point>,
+pub(super) struct Traced {
+    pub points: Vec<Point>,
     /// How often it winds around each period.
     winds: [i64; 2],
     /// Its signed area, if it bounds a region; `None` if it winds or passes
     /// through two singular points.
-    area: Option<f64>,
+    pub area: Option<f64>,
 }
 
 /// Lays out every live region's loops: the outer loop first, with seams.
@@ -366,7 +366,11 @@ fn rotated(
 }
 
 /// Traces `cycle` in the parameter plane of `surface`.
-fn trace(surface: &Surface, cycle: &[(usize, bool)], draft: &Draft) -> Result<Traced, Defect> {
+pub(super) fn trace(
+    surface: &Surface,
+    cycle: &[(usize, bool)],
+    draft: &Draft,
+) -> Result<Traced, Defect> {
     let periods = periods(surface);
     let mut points: Vec<Point> = Vec::new();
     for (position, &(e, along)) in cycle.iter().enumerate() {
