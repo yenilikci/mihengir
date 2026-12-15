@@ -777,4 +777,73 @@ mod tests {
         assert_eq!(strip(false, [0, 0, 1]), [true, true, false]);
         assert_eq!(strip(true, [0, 1, 0]), [true, false, true]);
     }
+
+    /// Draws a valley of two flat faces that meet in an edge 300 samples
+    /// long, `turn` radians from the x axis. On each side a sliver lies along
+    /// the edge, with its third corner `gap` samples from it. Returns the
+    /// share of the steps along the edge at which it is drawn.
+    fn valley(turn: f64, gap: f64) -> f64 {
+        let (sin, cos) = (libm::sin(turn), libm::cos(turn));
+        // `s` along the edge, `t` across it; both sides rise to the camera.
+        let at = |s: f64, t: f64| {
+            let (x, y) = (200.3 + s * cos - t * sin, 200.6 + s * sin + t * cos);
+            Vertex {
+                x: snap(x * 256.0),
+                y: snap(y * 256.0),
+                depth: 10.0 + 0.01 * s - 0.02 * t.abs(),
+            }
+        };
+        let vertices = [
+            at(-150.0, 0.0),
+            at(150.0, 0.0),
+            at(-37.0, gap),
+            at(0.0, 90.0),
+            at(41.0, -gap),
+            at(0.0, -90.0),
+        ];
+        let triangles = vec![
+            [0, 1, 2],
+            [0, 2, 3],
+            [2, 1, 3],
+            [1, 0, 4],
+            [1, 4, 5],
+            [4, 0, 5],
+        ];
+        // The rendering uses the projected vertices only.
+        let positions = vec![Point3::from_mm(0.0, 0.0, 0.0); vertices.len()];
+        let tags = [0, 0, 0, 1, 1, 1].map(SourceTag::new).to_vec();
+        let mesh = TriMesh::new(positions, triangles, tags).unwrap();
+        let mut target = Target::new(400, 400, BACKGROUND);
+        for (index, t) in (0_u32..).zip(mesh.triangles()) {
+            let corners = t.map(|v| vertices[v as usize]);
+            target
+                .triangle(index, corners, |_| Some(BACKGROUND))
+                .unwrap();
+        }
+        draw_edges(&mut target, &mesh, &vertices);
+        let steps = -140..=140;
+        let drawn = steps.clone().filter(|&s| {
+            let p = at(f64::from(s), 0.0);
+            let (col, row) = (p.x / 256, 399 - p.y / 256);
+            target.edge[usize::try_from(row * 400 + col).unwrap()]
+        });
+        f64::from(u32::try_from(drawn.count()).unwrap()) / 281.0
+    }
+
+    /// The rounding to the grid can put the third corner of a sliver on the
+    /// other side of the edge, and the triangle behind the sliver with it.
+    #[test]
+    fn slivers_on_both_sides_do_not_hide_an_edge() {
+        let mut lost = Vec::new();
+        for gap in [0.0, 0.0005, 0.002, 0.01, 1.0] {
+            for step in 0..40 {
+                let turn = 0.0785 * f64::from(step);
+                let share = valley(turn, gap);
+                if share < 0.95 {
+                    lost.push((gap, step, share));
+                }
+            }
+        }
+        assert!(lost.is_empty(), "{} lost: {lost:?}", lost.len());
+    }
 }

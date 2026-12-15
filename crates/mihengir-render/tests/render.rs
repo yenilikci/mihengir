@@ -235,6 +235,32 @@ fn an_edge_behind_the_face_at_its_end_is_hidden() -> Fallible<()> {
     Ok(())
 }
 
+/// Along an axis the walls of a pocket are seen edge-on, at its rim.
+#[test]
+fn the_rim_of_a_pocket_is_drawn_in_an_axis_view() -> Fallible<()> {
+    let pocket = ops::cuboid(FeatureId::new(2), mm(10.0), mm(10.0), mm(10.0))?;
+    let body = cut(&cuboid(30.0, 20.0, 10.0)?, &moved(&pocket, 10.0, 5.0, 4.0))?;
+    let rim = |image: &Image, t: f64| {
+        [
+            (10.0 + t, 5.0),
+            (10.0 + t, 15.0),
+            (10.0, 5.0 + t),
+            (20.0, 5.0 + t),
+        ]
+        .map(|(x, y)| edge_near(image, p(x, y, 10.0)))
+    };
+    let y = UnitVector3::Y;
+    let from_top = RenderSettings::new().with_view(along(-UnitVector3::Z, y));
+    let from_bottom = RenderSettings::new().with_view(along(UnitVector3::Z, y));
+    let (top, bottom) = (render(&body, &from_top)?, render(&body, &from_bottom)?);
+    for t in [0.5, 2.5, 5.0, 7.5, 9.5] {
+        assert_eq!(rim(&top, t), [true; 4], "at {t}");
+        // The pocket does not go through.
+        assert_eq!(rim(&bottom, t), [false; 4], "at {t}");
+    }
+    Ok(())
+}
+
 /// The tessellation of this disc has a sliver between the screw hole and the
 /// lower rim, so thin that its projection has no area.
 #[test]

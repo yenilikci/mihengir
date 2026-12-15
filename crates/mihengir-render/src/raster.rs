@@ -49,14 +49,18 @@ pub(crate) fn doubled_area([a, b, c]: [Vertex; 3]) -> i64 {
 /// that the rounding of its corners to the fixed-point grid may have changed
 /// the sign of its area.
 pub(crate) fn facing(corners: [Vertex; 3]) -> Option<bool> {
-    let [a, b, c] = corners;
+    let area = doubled_area(corners);
+    (2 * area.abs() > rounding(corners)).then_some(area > 0)
+}
+
+/// Four times the most that the rounding of the corners to the grid can
+/// change the area of a projected triangle.
+fn rounding([a, b, c]: [Vertex; 3]) -> i64 {
     // A corner moves by at most half a step in x and y. That changes twice
     // the area by at most half the opposite side, as |dx| + |dy|, and the
     // moves of two corners together by at most half a step² for each pair.
     let side = |p: Vertex, q: Vertex| (q.x - p.x).abs() + (q.y - p.y).abs();
-    let doubled_bound = side(a, b) + side(b, c) + side(c, a) + 3;
-    let area = doubled_area(corners);
-    (2 * area.abs() > doubled_bound).then_some(area > 0)
+    side(a, b) + side(b, c) + side(c, a) + 3
 }
 
 /// Whether a triangle that faces the camera hides the mesh edge from its
@@ -67,14 +71,30 @@ pub(crate) fn facing(corners: [Vertex; 3]) -> Option<bool> {
 /// leaves `v` between `p` and `q`, and it is nearer along the whole edge if
 /// its plane is nearer at `w`. An edge on the outline of the triangle is
 /// covered as well: a hidden edge may run exactly behind a visible one.
+///
+/// If the edge is so close to the outline that the rounding to the grid may
+/// have put it on this side, the triangle may lie beside the edge on the
+/// surface, behind a sliver. Then its plane must be nearer by more than the
+/// rounding can account for.
 pub(crate) fn hides_from_corner([v, p, q]: [Vertex; 3], w: Vertex) -> bool {
-    let (to_p, to_q) = (edge(v, p, w.x, w.y), edge(q, v, w.x, w.y));
-    if to_p < 0 || to_q < 0 {
+    // The triangles that `w` forms with the sides. Their areas are the
+    // weights of `q`, `p` and `v` in the depth of the plane at `w`.
+    let parts = [([v, p, w], q), ([q, v, w], p), ([p, q, w], v)];
+    if doubled_area(parts[0].0) < 0 || doubled_area(parts[1].0) < 0 {
         return false;
     }
-    let rest = edge(p, q, w.x, w.y);
-    let sum = exact(rest) * v.depth + exact(to_q) * p.depth + exact(to_p) * q.depth;
-    sum / exact(doubled_area([v, p, q])) < w.depth
+    let sum = |weight: fn([Vertex; 3]) -> i64, depth: fn(f64) -> f64| -> f64 {
+        parts
+            .iter()
+            .map(|&(part, corner)| exact(weight(part)) * depth(corner.depth - w.depth))
+            .sum()
+    };
+    let nearer = -sum(doubled_area, |depth| depth);
+    if facing(parts[0].0).is_some() && facing(parts[1].0).is_some() {
+        nearer > 0.0
+    } else {
+        2.0 * nearer > sum(rounding, f64::abs)
+    }
 }
 
 /// `n / SUBSAMPLE`, rounded down.
