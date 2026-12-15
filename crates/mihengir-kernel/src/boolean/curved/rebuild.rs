@@ -85,15 +85,23 @@ impl Edge {
     }
 }
 
+/// A proxy triangle of a region.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Piece {
+    /// The tag of the face it comes from.
+    pub tag: u32,
+    pub centre: DVec3,
+    pub area: f64,
+}
+
 /// A face region of the result.
 #[derive(Clone, Debug)]
 pub(super) struct Region {
     pub surface: usize,
     pub positive: bool,
     pub component: usize,
-    /// The tag and the centre of each of its proxy triangles. Shared, as
-    /// drafts are cloned.
-    pub pieces: Rc<Vec<(u32, DVec3)>>,
+    /// Its proxy triangles. Shared, as drafts are cloned.
+    pub pieces: Rc<Vec<Piece>>,
     /// Loops of edge uses: the edge and whether the loop runs along it.
     pub loops: Vec<Vec<(usize, bool)>>,
     /// The area-weighted centre of its proxy triangles, for naming.
@@ -436,10 +444,14 @@ pub(super) fn rebuild<E>(
         let (mut centre, mut weight) = (DVec3::ZERO, 0.0);
         for t in (0..count).filter(|&t| region_of[t] == region) {
             let [a, b, c] = triangles[t].map(|i| positions[i as usize]);
-            pieces.push((mesh.tags()[t].get(), (a + b + c) / 3.0));
-            let area = (b - a).cross(c - a).length() / 2.0;
-            centre += (a + b + c) / 3.0 * area;
-            weight += area;
+            let piece = Piece {
+                tag: mesh.tags()[t].get(),
+                centre: (a + b + c) / 3.0,
+                area: (b - a).cross(c - a).length() / 2.0,
+            };
+            centre += piece.centre * piece.area;
+            weight += piece.area;
+            pieces.push(piece);
         }
         // A region whose every boundary collapsed is a sliver the offset
         // left; on a closed surface it is the whole surface.
@@ -476,10 +488,14 @@ pub(super) fn rebuild<E>(
         let (mut centre, mut weight) = (DVec3::ZERO, 0.0);
         for t in (0..count).filter(|&t| region_of[t] == region) {
             let [a, b, c] = triangles[t].map(|i| positions[i as usize]);
-            pieces.push((mesh.tags()[t].get(), (a + b + c) / 3.0));
-            let area = (b - a).cross(c - a).length() / 2.0;
-            centre += (a + b + c) / 3.0 * area;
-            weight += area;
+            let piece = Piece {
+                tag: mesh.tags()[t].get(),
+                centre: (a + b + c) / 3.0,
+                area: (b - a).cross(c - a).length() / 2.0,
+            };
+            centre += piece.centre * piece.area;
+            weight += piece.area;
+            pieces.push(piece);
         }
         draft.regions.push(Region {
             surface,
@@ -1565,7 +1581,7 @@ fn origins(
         draft.regions[r]
             .pieces
             .iter()
-            .map(|&(t, _)| (prepared.sources[t as usize].origin, t))
+            .map(|p| (prepared.sources[p.tag as usize].origin, p.tag))
             .min()
     };
     let mut claims: BTreeMap<FaceOrigin, usize> = BTreeMap::new();

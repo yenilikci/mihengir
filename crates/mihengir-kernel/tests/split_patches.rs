@@ -256,6 +256,25 @@ fn each_part_has_the_origin_of_its_own_face() -> Fallible<()> {
     Ok(())
 }
 
+/// The rail is hidden in the arms, and has the smallest feature. As the
+/// second operand it names the fronts, as the first it does not.
+#[test]
+#[ignore = "the order of the operands changes the name of a face that covers a coplanar one (ADR 0011)"]
+fn a_hidden_face_names_the_result_in_either_order() -> Fallible<()> {
+    let arms = union(&[
+        block(2, [-30.0, 0.0, 0.0], [-5.0, 10.0, H])?,
+        moved(&cylinder(FeatureId::new(3), MM(R), MM(H))?, 0.0, H),
+        block(4, [5.0, 0.0, 0.0], [30.0, 10.0, H])?,
+    ])?;
+    let rail = block(1, [-20.0, 0.0, 4.0], [20.0, 3.0, H])?;
+    let names = |parts: [&Body; 2]| -> Fallible<Vec<(u64, u32)>> {
+        let found = centres(&union(&parts.map(Clone::clone))?, at_front)?;
+        Ok(found.into_keys().collect())
+    };
+    assert_eq!(names([&arms, &rail])?, names([&rail, &arms])?);
+    Ok(())
+}
+
 /// The patches of a round face are numbered by the angle of their centres,
 /// and then along the axis. Rounding does not decide, where a patch lies
 /// across the seam or two lie at one angle.
@@ -316,6 +335,60 @@ fn patches_are_numbered_by_place() -> Fallible<()> {
                 found[&(2, 0)][2] < found[&(2, 1)][2],
                 "radius {r}: {found:?}"
             );
+        }
+    }
+    Ok(())
+}
+
+/// A small notch in the rim of a patch adds vertices there, but hardly moves
+/// the centre of the patch, so the numbers stay.
+#[test]
+fn a_notch_does_not_renumber_the_patches() -> Fallible<()> {
+    let z = [0.0, 0.0, 1.0];
+    let angle = 0.08;
+    let bar = turned(&block(1, [-2.0, -30.0, 0.0], [2.0, 30.0, H])?, z, angle)?;
+    for at in [-0.9, -0.6, 0.6, 0.9] {
+        let notch = block(3, [R - 0.1, -0.1, H - 0.1], [R + 1.0, 0.1, H + 1.0])?;
+        let notched = boolean(&rod(R)?, &turned(&notch, z, at)?, BooleanOp::Difference)?;
+        let notched = notched.into_body();
+        for parts in [[&notched, &bar], [&bar, &notched]] {
+            let found = centres(&union(&parts.map(Clone::clone))?, |s, _| {
+                matches!(s, Surface::Cylinder(_))
+            })?;
+            assert!(found[&(2, 0)][0] > 0.0, "notch at {at}: {found:?}");
+            assert!(found[&(2, 1)][0] < 0.0, "notch at {at}: {found:?}");
+        }
+    }
+    Ok(())
+}
+
+/// A patch narrower than the proxies' offset may be refused, but is never
+/// named after another face.
+#[test]
+fn a_narrow_patch_is_not_named_after_another_face() -> Fallible<()> {
+    // Where the rod leaves the front; the second arm ends just past it.
+    let edge = (R * R - H * H).sqrt();
+    for width in [1e-5, 3e-5, 2e-4, 1e-3] {
+        let end = edge + width;
+        let arms = [
+            block(1, [-30.0, 0.0, 0.0], [-5.0, 10.0, H])?,
+            moved(&rod(R)?, 0.0, H),
+            block(3, [5.0, 0.0, 0.0], [end, 10.0, H])?,
+        ];
+        let rail = block(4, [-20.0, 0.0, 4.0], [end, 3.0, H])?;
+        let levers = union(&arms).map(|arms| {
+            let pair = [arms, rail];
+            [union(&pair), union(&[pair[1].clone(), pair[0].clone()])]
+        });
+        for lever in levers.into_iter().flatten() {
+            match lever {
+                Ok(body) => {
+                    let found = centres(&body, at_front)?;
+                    let names: Vec<(u64, u32)> = found.keys().copied().collect();
+                    assert_eq!(names, [(1, 0), (3, 0)], "width {width}: {found:?}");
+                }
+                Err(error) => assert!(width < tol::PROXY_OFFSET.mm(), "width {width}: {error}"),
+            }
         }
     }
     Ok(())

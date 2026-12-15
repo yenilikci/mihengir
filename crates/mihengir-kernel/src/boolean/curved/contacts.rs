@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use glam::DVec3;
 
-use super::rebuild::{Draft, parameter_on};
+use super::rebuild::{Draft, Piece, parameter_on};
 use super::seams::{Traced, trace};
 use crate::boolean::rebuild::Defect;
 use crate::geom::{Curve, ParametricCurve, ParametricSurface, Surface};
@@ -369,7 +369,8 @@ fn between(
 /// Cuts region `r`, whose interior is in several parts, into one face for
 /// each outer loop of `loops`, with the holes inside it and the proxy
 /// triangles that cover it, while `work` goes on. Leaves the region as it is
-/// and says so if there are not several, or a loop winds around the surface.
+/// and says so if there are not several, a loop winds around the surface, or
+/// no triangle shows one of them.
 fn cut<E>(
     draft: &mut Draft,
     r: usize,
@@ -413,36 +414,31 @@ fn cut<E>(
     }
     // The triangles of each part. Those of the strip that is gone lie in none.
     let whole = draft.regions[r].clone();
-    let mut pieces: Vec<Vec<(u32, DVec3)>> = vec![Vec::new(); parts.len()];
-    for (n, &(tag, centre)) in whole.pieces.iter().enumerate() {
+    let mut pieces: Vec<Vec<Piece>> = vec![Vec::new(); parts.len()];
+    for (n, piece) in whole.pieces.iter().enumerate() {
         if n % EDGES_PER_CHECK == 0 {
             work.check()?;
         }
-        let Ok(foot) = surface.project(Point3::from_mm_dvec3(centre)) else {
+        let Ok(foot) = surface.project(Point3::from_mm_dvec3(piece.centre)) else {
             continue;
         };
         let inside = |l: usize| traced[l].0.encloses([foot.u, foot.v]);
         let part = (0..parts.len())
             .find(|&k| inside(parts[k][0]) && !parts[k][1..].iter().any(|&hole| inside(hole)));
         if let Some(k) = part {
-            pieces[k].push((tag, centre));
+            pieces[k].push(*piece);
         }
     }
-    let total: f64 = outer.iter().map(|&o| traced[o].1).sum();
+    // A part narrower than the proxies can show has no source to name it.
+    if pieces.iter().any(Vec::is_empty) {
+        return Ok(false);
+    }
     for (k, (part, own)) in parts.into_iter().zip(pieces).enumerate() {
-        let points = &traced[part[0]].0.points;
         let mut region = whole.clone();
-        if !own.is_empty() {
-            region.pieces = Rc::new(own);
-        }
-        // Only for numbering the faces, as the centre is.
-        let sum = points.iter().fold(DVec3::ZERO, |sum, p| {
-            sum + surface.point(p[0], p[1]).to_mm_dvec3()
-        });
-        #[expect(clippy::cast_precision_loss, reason = "a small count")]
-        let count = points.len() as f64;
-        region.centre = sum / count;
-        region.weight = whole.weight * traced[part[0]].1 / total;
+        region.weight = own.iter().map(|piece| piece.area).sum();
+        let centre: DVec3 = own.iter().map(|piece| piece.centre * piece.area).sum();
+        region.centre = centre / region.weight;
+        region.pieces = Rc::new(own);
         region.loops = part.iter().map(|&l| loops[l].clone()).collect();
         if k == 0 {
             draft.regions[r] = region;
