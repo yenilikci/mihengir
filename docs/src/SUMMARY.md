@@ -13,6 +13,7 @@
 # Reference
 
 - [Reference](reference/README.md)
+  - [Command line](reference/cli.md)
   - [Cheat sheet](reference/cheat-sheet.md)
   - [Builtins](reference/builtins.md)
   - [Examples](reference/examples.md)
@@ -51,3 +52,4 @@
   - [0024 Curved faces cut through their axis](adr/0024-curved-faces-cut-through-their-axis.md)
   - [0025 Names and rules of the builtins](adr/0025-names-and-rules-of-the-builtins.md)
   - [0028 Session and report](adr/0028-session-and-report.md)
+  - [0029 Command-line tool](adr/0029-command-line-tool.md)

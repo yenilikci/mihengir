@@ -1,0 +1,119 @@
+//! Writes a file so that it is there as a whole or not at all.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use crate::run::interrupted;
+use crate::{Exit, Failure, shown};
+
+/// Fails if there is something at `path`, also a link that leads nowhere.
+pub(crate) fn check_free(path: &Path) -> Result<(), Failure> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Err(exists(path)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(failed(path, &error)),
+    }
+}
+
+/// Writes `bytes` to a temporary file in the same folder and then gives it
+/// its name. `replace` allows that the name is taken.
+pub(crate) fn write(
+    path: &Path,
+    bytes: &[u8],
+    replace: bool,
+    is_interrupted: impl Fn() -> bool,
+) -> Result<(), Failure> {
+    let (file, temporary) = create(path).map_err(|error| failed(path, &error))?;
+    let result = fill(file, bytes)
+        .map_err(|error| failed(path, &error))
+        .and_then(|()| {
+            if is_interrupted() {
+                return Err(interrupted());
+            }
+            if replace {
+                fs::rename(&temporary, path).map_err(|error| failed(path, &error))
+            } else {
+                name(&temporary, path)
+            }
+        });
+    // It is gone if it was renamed. Nothing can be done about other errors.
+    let _ = fs::remove_file(&temporary);
+    result
+}
+
+fn create(path: &Path) -> io::Result<(File, PathBuf)> {
+    let mut number = 0;
+    loop {
+        let name = format!(".mihengir-{}-{number}.tmp", std::process::id());
+        let temporary = path.with_file_name(name);
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+        {
+            // Left by a process that was killed, or in use by another system
+            // on a shared disk.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists && number < 100 => {
+                number += 1;
+            }
+            result => return Ok((result?, temporary)),
+        }
+    }
+}
+
+fn fill(mut file: File, bytes: &[u8]) -> io::Result<()> {
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// Gives the file a name that nothing has. A second link fails if the name is
+/// taken, where renaming would replace it.
+fn name(temporary: &Path, path: &Path) -> Result<(), Failure> {
+    match fs::hard_link(temporary, path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(exists(path)),
+        // shortcut: memory cards and USB sticks often have no links. A file
+        // that appears between these two steps is replaced; the standard
+        // library has no rename that would refuse.
+        Err(_) => {
+            check_free(path)?;
+            fs::rename(temporary, path).map_err(|error| failed(path, &error))
+        }
+    }
+}
+
+fn exists(path: &Path) -> Failure {
+    let path = shown(path);
+    Failure::new(
+        Exit::Io,
+        format!("`{path}` exists already; `--force` replaces it"),
+    )
+}
+
+fn failed(path: &Path, error: &io::Error) -> Failure {
+    Failure::new(Exit::Io, format!("cannot write `{}`: {error}", shown(path)))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::write;
+
+    #[test]
+    fn a_file_that_appears_during_the_build_stays() {
+        let folder = std::env::temp_dir().join(format!("mihengir-output-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("a.stl");
+        assert!(write(&path, b"one", false, || true).is_err());
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        write(&path, b"one", false, || false).unwrap();
+        assert!(write(&path, b"two", false, || false).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"one");
+        write(&path, b"two", true, || false).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"two");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+}

@@ -147,6 +147,23 @@ impl Quantity {
         })
     }
 
+    /// Reads a number with an optional unit, as `60*mm`, `60mm` or `60`.
+    /// `None` if the text is something else or the value is not finite.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let number = |text: &str| text.trim().parse::<f64>().ok();
+        let (value, dimension) = match number(text) {
+            Some(value) => (value, Dimension::NUMBER),
+            // Only one unit leaves a number: without `m`, `5mm` is `5m`.
+            None => UNITS.iter().find_map(|&(unit, size, dimension)| {
+                let rest = text.trim().strip_suffix(unit)?.trim_end();
+                let value = number(rest.strip_suffix('*').unwrap_or(rest))?;
+                Some((value * size, dimension))
+            })?,
+        };
+        Self::new(value, dimension).ok()
+    }
+
     /// The value in millimetres and degrees.
     #[must_use]
     pub const fn value(self) -> f64 {
