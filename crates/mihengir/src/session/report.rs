@@ -59,6 +59,9 @@ pub struct Report {
     pub checks: Vec<Check>,
     /// The problems, in the order they were found.
     pub diagnostics: Vec<Diagnostic>,
+    /// The place in [`diagnostics`](Self::diagnostics) of the error that ended
+    /// the script, if it ran and one did.
+    pub ended_by: Option<usize>,
     /// What the script printed.
     pub output: String,
 }
@@ -131,6 +134,7 @@ impl Report {
             refused: evaluation.params_refused,
             stopped: evaluation.stopped,
             engine_error: evaluation.engine_error,
+            ended_by: evaluation.ended_by,
             unused_values: unused
                 .filter_map(|name| values.get(&name).map(|value| (name, *value)))
                 .collect(),
@@ -152,6 +156,7 @@ impl Report {
             refused: false,
             stopped: None,
             engine_error: false,
+            ended_by: None,
             unused_values: BTreeMap::new(),
             dropped_values: BTreeMap::new(),
             time: None,

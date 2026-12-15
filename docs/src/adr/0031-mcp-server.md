@@ -20,7 +20,7 @@ After such an end the result says that the session is lost and the whole source 
 
 **One session for each connection, and one call at a time,** in the order of arrival. A `view` that follows a `build` shows that build.
 
-**An older script never stands in for a newer one.** When a call with a source arrives, the server marks the script of the session as outdated, and removes the mark only when the worker has taken the source over. The mark is in the server, because the worker never hears of a call that was cancelled while it waited. Until then builds with only `params` and views are refused.
+**An older script never stands in for a newer one.** When a call with a source arrives, also under a wrong name of the argument or the tool, the server marks the script of the session as outdated, and removes the mark only when the worker has taken the source over. The mark is in the server, because the worker never hears of a call that was cancelled while it waited. Until then builds with only `params` and views are refused.
 
 **A cancelled build never counts** for any call that the client sends after the cancellation, with a source or only with values. `input.rs` notes every cancelled request before it passes the next message on, and a call looks there for the builds that made the script and its values. `rmcp` tells only a call that still runs, so the moment would make a difference: a build can end just before it is cancelled.
 
@@ -30,7 +30,7 @@ After such an end the result says that the session is lost and the whole source 
 
 **Every answer has a limited length.** A script can print megabytes or name thousands of parts, and the model has to read it all. `brief.rs` shortens the report for this server only, and says what is missing. The report of the CLI stays whole.
 
-**Requests that cannot be read get an answer.** `rmcp` ignores a line that it cannot parse, also if the line has an id, as with half of a surrogate pair in a text or with very deep nesting. `input.rs` reads the lines first and turns such a request into a call that is answered with a JSON-RPC error in its turn. It also holds the limit of 16 MiB for a message, so that the error can name it. The server does not agree to version 2025-03-26, the only one that demands batches of messages, as `rmcp` does not read them.
+**Most requests that cannot be read get an answer.** `rmcp` ignores a line that it cannot parse, also if the line has an id, as with half of a surrogate pair in a text or with very deep nesting. `input.rs` reads the lines first and turns such a request into a call that is answered with a JSON-RPC error in its turn. It also holds the limit of 16 MiB for a message, so that the error can name it. The server does not agree to version 2025-03-26, the only one that demands batches of messages, as `rmcp` does not read them. A client that asks for it is offered 2024-11-05, as it may not know later ones. The answers fit that version, which allows more fields than it names.
 
 **The schemas are written by hand** in `mcp.rs`, and the output schema names only the fields that a client needs to decide what to do. Generated schemas would be several times longer. Tests compare the output schema with real reports, and the page in the book with the schemas.
 
@@ -55,5 +55,6 @@ After such an end the result says that the session is lost and the whole source 
 
 - A cancelled call that is drawing can cost the session, as drawing cannot be interrupted and may take longer than the second of grace.
 - When the client closes the connection, calls that are still running have five seconds to end. That is a fixed time of `rmcp`.
-- Lines without a readable id and method are ignored without an answer, as there is nobody to answer to.
+- Lines that are broken JSON, as with a raw tab in a text or a request that is cut off, are ignored without an answer, also if they have an id. So are lines without an id or a method.
+- A client that uses the id of a cancelled request again gets its build treated as cancelled. The protocol does not allow that.
 - The limits are not a security boundary, as ADR 0023 and ADR 0029 say. A second process protects the connection and not the machine.

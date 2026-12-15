@@ -762,10 +762,30 @@ fn a_loop_does_not_flood_the_report_or_the_graph() {
     // What ended the script is there also after them.
     for (count, length) in [(99, 100), (100, 101), (1000, 102)] {
         let source = format!("for i in range({count}):\n  expect(i, -1)\nx = 1 + 'a'");
-        let ended = run(&source).diagnostics;
+        let evaluation = run(&source);
+        let ended = &evaluation.diagnostics;
         assert_eq!(ended.last().unwrap().code, codes::TYPE);
         assert_eq!(ended.len(), length);
+        assert_eq!(evaluation.ended_by, Some(length - 1));
     }
+    // An error that is left out after it is still counted as one.
+    let late = "part('a', box(1, 1, 1) - box(2, 2, 2))\n";
+    let evaluation = run(&format!(
+        "{late}for i in range(100):\n  expect(i, -1)\nx = 1 + 'a'"
+    ));
+    let last: Vec<_> = evaluation.diagnostics[100..]
+        .iter()
+        .map(|one| one.code)
+        .collect();
+    assert_eq!(last, [codes::TYPE, codes::TOO_MANY_PROBLEMS]);
+    // A limit ends the script as well.
+    let source =
+        "for i in range(1000):\n  expect(i, -1)\nfor i in range(100000):\n  sphere(r=1 + i)";
+    let evaluation = run(source);
+    let end = &evaluation.diagnostics[evaluation.ended_by.unwrap()];
+    assert_eq!(end.code, codes::NODE_BUDGET_EXCEEDED);
+    assert_eq!(evaluation.diagnostics.len(), 102);
+    assert_eq!(run("x = 1").ended_by, None);
     let evaluation = run("for i in range(100000):\n  sphere(r=1)");
     assert_eq!(code(&evaluation), codes::NODE_BUDGET_EXCEEDED);
     assert_eq!(evaluation.graph.len(), Budgets::default().nodes);

@@ -19,10 +19,10 @@ use mihengir::render::{DEFAULT_IMAGE_SIDE, MAX_IMAGE_SIDE};
 use mihengir::script::{cheat_sheet, codes, escaped, reference};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
-    ProgressNotificationParam, ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse,
-    ReadResourceResult, RequestId, Resource, ResourceContents, ResourceTemplate,
-    ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
+    InitializeRequestParams, InitializeResult, ListResourceTemplatesResult, ListResourcesResult,
+    ListToolsResult, PaginatedRequestParams, ProgressNotificationParam, ProtocolVersion,
+    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, RequestId, Resource,
+    ResourceContents, ResourceTemplate, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::async_rw::AsyncRwTransport;
@@ -36,7 +36,7 @@ use tokio::time::{Instant, interval_at};
 use crate::args::LimitArgs;
 use crate::brief::shortened;
 use crate::input::{self, Cancelled, UNREADABLE};
-use crate::worker::{CANCEL, LOST, MESSAGE, MIN_IMAGE_SIDE, Reply, Task, sides};
+use crate::worker::{CANCEL, LOST, MESSAGE, MIN_IMAGE_SIDE, Reply, Task, may_have_source, sides};
 use crate::{Exit, Failure, run};
 
 /// What every model reads before it uses the tools.
@@ -240,13 +240,11 @@ impl Server {
         }
     }
 
-    /// The answer to a request that [`input`] could not read.
-    async fn refuse(&self, arguments: &Value) -> ErrorData {
+    /// Marks the script of the session as outdated if a call that is refused
+    /// brought a new one.
+    async fn refuse(&self, has_source: bool) {
         // In its turn, as the calls before it still have their script.
-        let mut session = self.session.lock().await;
-        session.is_outdated |= arguments["may_send_source"] == true;
-        let reason = arguments["reason"].as_str().unwrap_or("unreadable");
-        ErrorData::invalid_request(shortened(reason, MESSAGE), None)
+        self.session.lock().await.is_outdated |= has_source;
     }
 }
 
@@ -271,6 +269,23 @@ impl ServerHandler for Server {
             .collect()
     }
 
+    /// A client that asks for the version without support gets the one before
+    /// it, as it may not know the later ones.
+    fn initialize(
+        &self,
+        request: InitializeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> impl Future<Output = Result<InitializeResult, ErrorData>> + Send + '_ {
+        context.peer.set_peer_info(request.clone());
+        let mut result = self.negotiate_initialize(&request);
+        if let Ok(result) = &mut result
+            && request.protocol_version == ProtocolVersion::V_2025_03_26
+        {
+            result.protocol_version = ProtocolVersion::V_2024_11_05;
+        }
+        std::future::ready(result)
+    }
+
     fn list_tools(
         &self,
         _: Option<PaginatedRequestParams>,
@@ -288,8 +303,13 @@ impl ServerHandler for Server {
         let task = match &*request.name {
             "build" => Task::Build(arguments),
             "view" => Task::View(arguments),
-            UNREADABLE => return Err(self.refuse(&arguments).await),
+            UNREADABLE => {
+                self.refuse(arguments["may_send_source"] == true).await;
+                let reason = arguments["reason"].as_str().unwrap_or("unreadable");
+                return Err(ErrorData::invalid_request(shortened(reason, MESSAGE), None));
+            }
             name => {
+                self.refuse(may_have_source(&arguments)).await;
                 let message = format!("there is no tool `{}`", escaped(name));
                 return Err(ErrorData::invalid_params(
                     shortened(&message, MESSAGE),

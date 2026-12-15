@@ -341,7 +341,7 @@ impl Arguments {
 
 impl Task {
     pub(crate) fn has_source(&self) -> bool {
-        matches!(self, Self::Build(arguments) if !arguments["source"].is_null())
+        matches!(self, Self::Build(arguments) if may_have_source(arguments))
     }
 
     /// Whether this is a build without any argument.
@@ -349,6 +349,18 @@ impl Task {
         matches!(self, Self::Build(Value::Object(arguments))
             if arguments.values().all(Value::is_null))
     }
+}
+
+/// Whether the arguments bring a script, also under a wrong name: then any text
+/// can be one that is not for something else.
+pub(crate) fn may_have_source(arguments: &Value) -> bool {
+    arguments.as_object().is_some_and(|arguments| {
+        arguments.iter().any(|(name, value)| match name.as_str() {
+            "source" => !value.is_null(),
+            "params" | "part" | "from" | "size" => false,
+            _ => value.is_string(),
+        })
+    })
 }
 
 /// The value of a parameter, or `Some(None)` for its default.

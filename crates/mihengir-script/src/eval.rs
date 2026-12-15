@@ -156,6 +156,9 @@ pub struct Evaluation {
     pub stopped: Option<Stop>,
     /// Whether the engine made a mistake, which may not be shown either.
     pub engine_error: bool,
+    /// The place in [`diagnostics`](Self::diagnostics) of the error that ended
+    /// the script, if it ran and one did.
+    pub ended_by: Option<usize>,
 }
 
 impl Evaluation {
@@ -173,6 +176,7 @@ impl Evaluation {
         Self {
             stopped: diagnostics.iter().find_map(Stop::of),
             engine_error: diagnostics.iter().any(crate::model::is_engine_error),
+            ended_by: None,
             diagnostics,
             output: String::new(),
             steps: 0,
@@ -456,6 +460,7 @@ fn run(
         params_refused,
         stopped: state.stop,
         engine_error: state.engine_error,
+        ended_by: state.ended_by,
         unused_params,
         unconfirmed_params: unconfirmed(options, &state.accepted),
         graph: std::mem::take(&mut state.graph),

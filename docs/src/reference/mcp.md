@@ -18,9 +18,9 @@ Each connection has one session, which keeps the last script, the values of its 
 
 A script whose build failed stays the script of the session, and a build with only `params` builds it again. The line `source` of each report names the build that the script came with.
 
-A build that the session did not take over is different. If its call had a `source` and was refused, because the arguments were wrong, a value did not fit or the request could not be read, the session has no valid script. The same holds after any build that was cancelled, with a `source` or only with `params`, also if it was cancelled after its end. Until a whole source is taken over, a build with only `params` and a `view` are then refused with "send the whole source again, with its params". So the result of an older script or of older values never looks like that of newer ones.
+A build that the session did not take over is different. If its call brought a script and was refused, because the arguments were wrong, a value did not fit or the request could not be read, the session has no valid script. The same holds after any build that was cancelled, with a `source` or only with `params`, also if it was cancelled after its end. Until a whole source is taken over, a build with only `params` and a `view` are then refused with "send the whole source again, with its params". So the result of an older script or of older values never looks like that of newer ones.
 
-A call without a `source` that is refused changes nothing.
+A text in an argument that does not exist, or in a call of a tool that does not exist, counts as a script as well. Any other call that is refused changes nothing.
 
 ## build
 
@@ -35,7 +35,7 @@ Build a script and report on its parts: validity, size, volume, mass, checks and
 
 The result has the report as text and the same content as structured data. The fields are those of `mihengir build --json`, and `left_out`.
 
-A model has to read the whole answer, so its length is limited. The text has at most 4000 characters of what the script prints and 6000 of each other section, with at most 500 in a line. The structured content has at most 30,000 characters. Where something is cut, the text says how much, and `left_out` counts the missing entries of each list. If not all mistakes fit, failed expectations come after the others. The command line always shows everything.
+A model has to read the whole answer, so its length is limited. The text has at most 4000 characters of what the script prints and 6000 of each other section, with at most 500 in a line. The structured content has at most 30,000 characters. Where something is cut, the text says how much, and `left_out` counts the missing entries of each list. If not all mistakes fit, the one that ended the script comes first, then the other errors, then failed expectations. The command line always shows everything.
 
 A build without arguments builds nothing. It answers with an error and the [cheat sheet](cheat-sheet.md), because in some clients a model cannot read resources. To build the last script again, send `"params": {}`.
 
@@ -67,7 +67,7 @@ The result is the image and a line that says which build it shows. A part can al
 
 `--time-limit` and `--memory-limit` hold for each call and have the meaning that [they have for the other commands](cli.md#limits). A model cannot change them.
 
-A message can have 16 MiB. A longer request gets an error that names this limit. The server speaks every version of the protocol that its library knows except 2025-03-26, the only one in which a message can hold several requests. A client that asks for that version is offered a newer one.
+A message can have 16 MiB. A longer request gets an error that names this limit. The server speaks every version of the protocol that its library knows except 2025-03-26, the only one in which a message can hold several requests. A client that asks for that version is offered 2024-11-05.
 
 The building happens in a second process. If a step cannot be interrupted, that process ends about a second after the time limit or the cancellation, and the next call starts a new one. The session is lost then, and the result says so: the next build needs the whole source again, and the numbers of the builds start anew. The same holds after a crash.
 

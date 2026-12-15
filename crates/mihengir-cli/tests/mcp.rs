@@ -282,7 +282,7 @@ fn a_wrong_script_is_a_result_and_a_call_that_cannot_work_is_an_error() {
         ("build", json!({ "params": {} }), "E_NO_SOURCE"),
         (
             "build",
-            json!({ "sauce": "" }),
+            json!({ "sauce": {} }),
             "`build` has no argument `sauce`",
         ),
         (
@@ -634,12 +634,25 @@ fn an_older_script_never_stands_in_for_a_newer_one() {
         json!({ "source": PLATE, "params": { "w": "5deg" } }),
         json!({ "source": PLATE, "params": { "v": 5 } }),
         json!({ "source": PLATE, "size": 5 }),
+        json!({ "script": PLATE }),
+        json!({ "Source": PLATE, "params": {} }),
     ] {
         let result = client.call("build", &arguments);
         assert_eq!(result["isError"], true, "{result}");
         assert_refused(&mut client);
     }
+    // The same with a tool that does not exist.
+    for arguments in [json!({ "source": PLATE }), json!({ "script": PLATE })] {
+        let answer = client.request(
+            "tools/call",
+            &json!({ "name": "Build", "arguments": arguments }),
+        );
+        assert!(answer["error"].is_object(), "{answer}");
+        assert_refused(&mut client);
+    }
     // Without one the script stays.
+    let arguments = json!({ "name": "View", "arguments": { "part": "ball", "from": "top" } });
+    assert!(client.request("tools/call", &arguments)["error"].is_object());
     for arguments in [
         json!({ "parameters": { "w": 5 } }),
         json!({ "params": { "w": [] } }),
@@ -819,7 +832,9 @@ fn unreadable_requests_get_an_error_in_every_version() {
             "clientInfo": { "name": "test", "version": "1" },
         }),
     );
-    assert_eq!(hello["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(hello["result"]["protocolVersion"], "2024-11-05");
+    client.notify("notifications/initialized", &json!({}));
+    assert_eq!(client.build(PLATE)["isError"], false);
 }
 
 /// A model has to read every answer, so no script can make one long.
@@ -877,18 +892,25 @@ fn every_answer_has_a_limited_length() {
     let view = client.call("view", &json!({}));
     assert!(text(&view).chars().count() < 2_100, "{view}");
 
-    // The mistake that ended the script is there, whatever came before.
-    let source = "for i in range(500):\n    expect(i, -1, 'm' * 1000)\nx = 1 + 'a'";
-    let result = client.build(source);
-    check(&result);
-    assert!(text(&result).contains("error[E_TYPE]"), "{}", text(&result));
-    let listed = result["structuredContent"]["diagnostics"]
-        .as_array()
-        .unwrap();
-    assert!(
-        listed.iter().any(|one| one["code"] == "E_TYPE"),
-        "{listed:?}"
-    );
+    // The mistake that ended the script comes first, whatever came before.
+    let fail = "for i in range(500):\n    expect(i, -1, 'm' * 1000)\n";
+    let wrong = "for i in range(500):\n    box(-1 - i, 1, 1)\n";
+    let nodes = "for i in range(100000):\n    sphere(r=1 + i)";
+    for (before, end, code) in [
+        (fail, "x = 1 + 'a'", "E_TYPE"),
+        (wrong, "x = 1 + 'a'", "E_TYPE"),
+        (wrong, nodes, "E_NODE_BUDGET_EXCEEDED"),
+    ] {
+        let result = client.build(&format!("{before}{end}"));
+        check(&result);
+        assert!(
+            text(&result).contains(&format!("error[{code}]")),
+            "{}",
+            text(&result)
+        );
+        let first = &result["structuredContent"]["diagnostics"][0];
+        assert_eq!(first["code"], code, "{first}");
+    }
 
     // Many values from outside, with long names.
     let params: serde_json::Map<_, _> = (0..500)

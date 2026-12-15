@@ -62,13 +62,21 @@ pub(crate) fn shortened(text: &str, limit: usize) -> String {
     short
 }
 
-/// What to show first: what ended the script, then what it measured wrong.
-fn rank(is_error: bool, code: &str) -> u8 {
-    match (is_error, code) {
-        (true, "E_EXPECTATION_FAILED") => 1,
-        (true, _) => 0,
-        (false, _) => 2,
-    }
+/// The diagnostics in the order in which they matter, for a reader who does
+/// not get all of them: what ended the script, the other errors, what it
+/// measured wrong, and the warnings.
+fn by_weight(report: &Report) -> Vec<usize> {
+    let mut places: Vec<_> = (0..report.diagnostics.len()).collect();
+    places.sort_by_key(|place| {
+        let diagnostic = &report.diagnostics[*place];
+        match (diagnostic.severity, diagnostic.code) {
+            _ if report.ended_by == Some(*place) => 0,
+            (Severity::Error, "E_EXPECTATION_FAILED") => 2,
+            (Severity::Error, _) => 1,
+            _ => 3,
+        }
+    });
+    places
 }
 
 fn cut(text: &str, limit: usize) -> String {
@@ -86,17 +94,15 @@ pub(crate) fn text(report: &Report) -> String {
     let full = report.to_string();
     let brief = report.brief().to_string();
     let (head, output) = full.split_once(&brief).unwrap_or((&full, ""));
-    // The mistakes come first if not everything fits.
-    let mut diagnostics: Vec<_> = report.diagnostics.iter().collect();
-    let lines: Vec<_> = diagnostics.iter().map(ToString::to_string).collect();
+    let lines: Vec<_> = report.diagnostics.iter().map(ToString::to_string).collect();
     let all = lines.join("\n");
     let checks = brief.strip_suffix(&all).unwrap_or(&brief);
     let all = if all.chars().count() > SECTION {
-        diagnostics.sort_by_key(|diagnostic| {
-            rank(diagnostic.severity == Severity::Error, diagnostic.code)
-        });
-        let lines: Vec<_> = diagnostics.iter().map(ToString::to_string).collect();
-        lines.join("\n")
+        let places = by_weight(report).into_iter();
+        places
+            .map(|place| lines[place].as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
     } else {
         all
     };
@@ -116,9 +122,15 @@ pub(crate) fn text(report: &Report) -> String {
 /// The report as JSON. `left_out` counts the entries that are missing from
 /// each list.
 pub(crate) fn structured(report: &Report) -> Value {
-    let full = report.to_json();
+    let mut full = report.to_json();
     let mut short = Value::Null;
     for limits in STEPS {
+        if report.diagnostics.len() > limits.entries {
+            let places = by_weight(report).into_iter();
+            full["diagnostics"] = places
+                .map(|place| report.diagnostics[place].to_json())
+                .collect();
+        }
         let mut left_out = Map::new();
         short = reduced(&full, "", limits, &mut left_out);
         short["output"] = cut(&report.output, limits.output).into();
@@ -141,15 +153,7 @@ fn reduced(value: &Value, path: &str, limits: Limits, left_out: &mut Map<String,
         Value::String(text) => cut(text, limits.value).into(),
         Value::Array(list) => {
             leave_out(list.len().saturating_sub(limits.entries));
-            let mut list: Vec<_> = list.iter().collect();
-            if list.len() > limits.entries {
-                // The mistakes come first; other lists have no severity.
-                list.sort_by_key(|entry| {
-                    let code = entry["code"].as_str().unwrap_or_default();
-                    rank(entry["severity"] != "warning", code)
-                });
-            }
-            list.into_iter()
+            list.iter()
                 .take(limits.entries)
                 .map(|value| reduced(value, path, limits, left_out))
                 .collect()

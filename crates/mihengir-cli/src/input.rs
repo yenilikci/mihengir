@@ -3,7 +3,8 @@
 //! The library ignores a line that it cannot read, also if the line has an id
 //! and so asks for an answer. A client would wait for ever. Here such a line
 //! becomes a call of [`UNREADABLE`], which takes the place of the request in
-//! the order of the calls and is answered with an error.
+//! the order of the calls and is answered with an error. Broken JSON is
+//! passed on as it is, and so gets no answer.
 
 use std::collections::HashSet;
 use std::fmt;

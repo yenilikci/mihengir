@@ -187,6 +187,8 @@ pub(crate) struct State {
     pub(crate) stop: Option<Stop>,
     /// Whether a mistake of the engine was found, listed or not.
     pub(crate) engine_error: bool,
+    /// The place in `diagnostics` of what ended the script.
+    pub(crate) ended_by: Option<usize>,
     /// The names of the parameters whose value is in use.
     pub(crate) accepted: BTreeSet<String>,
     /// The bytes that checks and parts take. They lie outside the heap of the
@@ -687,16 +689,29 @@ impl State {
         if diagnostic.span.is_none() {
             diagnostic.span = self.here().map(Box::new);
         }
-        self.stop = self.stop.or_else(|| Stop::of(&diagnostic));
+        let stop = Stop::of(&diagnostic);
+        let is_end = is_end || (self.stop.is_none() && stop.is_some());
+        self.stop = self.stop.or(stop);
         self.engine_error |= is_engine_error(&diagnostic);
-        // Warnings neither fail a run nor take the place of an error.
-        let severity = diagnostic.severity;
-        let alike = self.diagnostics.iter();
-        let alike = alike.filter(|other| other.severity == severity).count();
-        if self.diagnostics.contains(&diagnostic) || (alike > MAX_DIAGNOSTICS && !is_end) {
+        if let Some(known) = self.diagnostics.iter().position(|one| *one == diagnostic) {
+            if is_end {
+                self.ended_by.get_or_insert(known);
+            }
             return;
         }
-        if alike == MAX_DIAGNOSTICS && !is_end {
+        // Warnings neither fail a run nor take the place of an error.
+        let severity = diagnostic.severity;
+        let alike = || {
+            self.diagnostics
+                .iter()
+                .filter(|one| one.severity == severity)
+        };
+        if is_end {
+            self.ended_by.get_or_insert(self.diagnostics.len());
+        } else if alike().count() >= MAX_DIAGNOSTICS {
+            if alike().any(|one| one.code == codes::TOO_MANY_PROBLEMS) {
+                return;
+            }
             let (make, what): (fn(_, _) -> _, _) = match severity {
                 Severity::Error => (Diagnostic::error, "errors"),
                 Severity::Warning => (Diagnostic::warning, "warnings"),
