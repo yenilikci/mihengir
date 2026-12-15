@@ -1,6 +1,6 @@
 //! Turning the errors of the `starlark` crate into diagnostics.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use starlark::analysis::AstModuleLint;
 use starlark::environment::Globals;
@@ -12,8 +12,10 @@ use starlark::{Error, ErrorKind};
 use crate::codes;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::eval::{Context, MAX_CALL_DEPTH, MAX_NESTING, count, exceeded};
-use crate::quantity::mismatch;
+use crate::quantity::{Quantity, mismatch};
+use crate::registry::{Form, find};
 use crate::scan::closest;
+use crate::values::guessed;
 
 /// The most undefined names that one evaluation reports.
 const MAX_UNDEFINED: usize = 20;
@@ -33,6 +35,13 @@ pub(crate) fn nesting(file: &str, source: &str, offset: usize) -> Diagnostic {
         })
         .with_measured("limit", count(MAX_NESTING as u64), Some("levels"))
         .with_hint("split the expression with intermediate names, or use a `for` loop")
+}
+
+/// Whether the place of `error` lies before the byte `offset`.
+pub(crate) fn ends_before(error: &Error, offset: usize) -> bool {
+    error
+        .span()
+        .is_some_and(|span| (span.span.end().get() as usize) < offset)
 }
 
 pub(crate) fn syntax(error: &Error) -> Diagnostic {
@@ -117,6 +126,9 @@ pub(crate) fn undefined_names(
                 format_args!("`{name}` is not defined"),
             )
             .with_span((&lint.location).into());
+            if let Some(hint) = guessed(name, Form::Function) {
+                return diagnostic.with_hint(hint);
+            }
             match closest(name, known.iter().copied()) {
                 Some(known) => diagnostic.with_hint(format!("did you mean `{known}`?")),
                 None => diagnostic,
@@ -129,12 +141,54 @@ pub(crate) fn undefined_names(
 /// own checks give such errors no place in the source and no public type.
 pub(crate) fn limit(
     eval: &Evaluator<'_, '_, '_>,
-    context: &Context<'_>,
+    context: &Context,
     error: &Error,
 ) -> Option<Diagnostic> {
     (matches!(error.kind(), ErrorKind::Other(_)) && error.span().is_none())
         .then(|| exceeded(eval, context))
         .flatten()
+}
+
+/// Whether an error only says that a value which has failed cannot be used.
+pub(crate) fn is_about_failed(error: &Diagnostic) -> bool {
+    error.code != codes::SCRIPT_FAILED
+        && error
+            .message
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| word == "failed")
+}
+
+/// One diagnostic for each value from outside that no parameter takes. If the
+/// script stopped early, `rest` is its source: a name in there may belong to a
+/// parameter that the script did not get to.
+pub(crate) fn unknown_params(
+    declared: &BTreeSet<String>,
+    given: &BTreeMap<String, Quantity>,
+    rest: Option<&str>,
+) -> Vec<Diagnostic> {
+    given
+        .keys()
+        .filter(|name| !declared.contains(*name))
+        .filter(|name| !rest.is_some_and(|source| source.contains(*name)))
+        .map(|name| {
+            let diagnostic = Diagnostic::error(
+                codes::UNKNOWN_PARAMETER,
+                format_args!("the script has no parameter \"{name}\""),
+            );
+            let known = || declared.iter().map(String::as_str);
+            if let Some(known) = closest(name, known()) {
+                return diagnostic.with_hint(format!("did you mean \"{known}\"?"));
+            }
+            diagnostic.with_hint(if declared.is_empty() {
+                "the script declares no parameters".to_owned()
+            } else {
+                format!(
+                    "its parameters are {}",
+                    known().collect::<Vec<_>>().join(", ")
+                )
+            })
+        })
+        .collect()
 }
 
 /// The diagnostics for an error of a running script. `undefined` is from
@@ -184,8 +238,13 @@ fn classify(kind: &ErrorKind) -> Diagnostic {
     // and tests cover the texts.
     let message = cause.to_string();
     if message.starts_with("Local variable") && message.ends_with("referenced before assignment") {
-        return Diagnostic::error(codes::UNDEFINED_NAME, message)
-            .with_hint("a name that a function assigns is local to the whole function");
+        let name = message.split('`').nth(1).unwrap_or_default();
+        let hint = if find(name, &[Form::Function]).is_some() {
+            format!("`{name}` is a builtin; give the variable another name")
+        } else {
+            "the name gets its value only later; a name that a function assigns is local to the whole function".to_owned()
+        };
+        return Diagnostic::error(codes::UNDEFINED_NAME, message).with_hint(hint);
     }
     if message.contains("ivision by zero") || message.contains("odulo by zero") {
         return Diagnostic::error(codes::DIVISION_BY_ZERO, message);

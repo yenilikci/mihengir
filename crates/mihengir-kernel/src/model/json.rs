@@ -1,9 +1,12 @@
 //! The JSON form of a graph (plan section 3.6).
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::marker::PhantomData;
 
-use serde::de::{Deserializer, Error};
-use serde::{Deserialize, Serialize};
+use serde::de::value::{MapDeserializer, SeqDeserializer};
+use serde::de::{self, IntoDeserializer, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::graph::{Graph, GraphError, Operation};
 use super::key::NodeKey;
@@ -19,6 +22,7 @@ pub const JSON_VERSION: u32 = 1;
 #[serde(deny_unknown_fields)]
 pub(super) struct Document {
     version: u32,
+    #[serde(deserialize_with = "nodes")]
     nodes: Vec<Node>,
 }
 
@@ -28,24 +32,88 @@ struct Header {
     version: u32,
 }
 
-/// A finite number.
+/// The value of one field of a [`Node`], read as the type of that field.
 ///
 /// `starlark` turns on the feature `arbitrary_precision` of `serde_json`, and
-/// Cargo turns it on for every crate of the same build. The numbers inside an
-/// internally tagged enum such as [`Node`] then reach serde in a private form
-/// that `f64` does not read. [`serde_json::Number`] reads both forms.
-#[derive(Clone, Copy, Serialize)]
-#[serde(transparent)]
-struct Float(f64);
+/// Cargo turns it on for every crate of the same build. Numbers of unknown
+/// type then arrive as a map with a private key, and the derived code for an
+/// internally tagged enum reads every field as a value of unknown type first.
+/// It would fail on each number, and accept a document that spells out the
+/// private map. So the fields are read here, and passed on to that code.
+enum Field {
+    Text(String),
+    Count(u64),
+    Number(f64),
+    Matrix([[f64; 4]; 3]),
+}
 
-impl<'de> Deserialize<'de> for Float {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        serde_json::Number::deserialize(deserializer)?
-            .as_f64()
-            .filter(|value| value.is_finite())
-            .map(Self)
-            .ok_or_else(|| D::Error::custom("number out of range"))
+impl<E: de::Error> IntoDeserializer<'_, E> for Field {
+    type Deserializer = FieldDeserializer<E>;
+
+    fn into_deserializer(self) -> Self::Deserializer {
+        FieldDeserializer(self, PhantomData)
     }
+}
+
+struct FieldDeserializer<E>(Field, PhantomData<E>);
+
+impl<'de, E: de::Error> Deserializer<'de> for FieldDeserializer<E> {
+    type Error = E;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, E> {
+        match self.0 {
+            Field::Text(text) => visitor.visit_string(text),
+            Field::Count(count) => visitor.visit_u64(count),
+            Field::Number(number) => visitor.visit_f64(number),
+            Field::Matrix(rows) => visitor.visit_seq(SeqDeserializer::new(
+                rows.into_iter().map(|row| row.to_vec()),
+            )),
+        }
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map struct enum identifier ignored_any
+    }
+}
+
+/// Reads the fields of a [`Node`] as [`Field`]s.
+struct Fields;
+
+impl<'de> Visitor<'de> for Fields {
+    type Value = Node;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a node of a graph")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Node, A::Error> {
+        let mut fields = Vec::new();
+        while let Some(name) = map.next_key::<String>()? {
+            let field = match name.as_str() {
+                "op" => Field::Text(map.next_value()?),
+                "feature" | "input" | "first" | "second" => Field::Count(map.next_value()?),
+                "matrix" => Field::Matrix(map.next_value()?),
+                _ => Field::Number(map.next_value()?),
+            };
+            fields.push((name, field));
+        }
+        Node::deserialize(MapDeserializer::new(fields.into_iter()))
+    }
+}
+
+struct Entry(Node);
+
+impl<'de> Deserialize<'de> for Entry {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(Fields).map(Self)
+    }
+}
+
+fn nodes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Node>, D::Error> {
+    let entries = Vec::<Entry>::deserialize(deserializer)?;
+    Ok(entries.into_iter().map(|entry| entry.0).collect())
 }
 
 /// An [`Operation`] whose inputs are positions in the list of nodes.
@@ -54,33 +122,33 @@ impl<'de> Deserialize<'de> for Float {
 enum Node {
     Cuboid {
         feature: u64,
-        x: Float,
-        y: Float,
-        z: Float,
+        x: f64,
+        y: f64,
+        z: f64,
     },
     Cylinder {
         feature: u64,
-        radius: Float,
-        height: Float,
+        radius: f64,
+        height: f64,
     },
     Cone {
         feature: u64,
-        bottom_radius: Float,
-        top_radius: Float,
-        height: Float,
+        bottom_radius: f64,
+        top_radius: f64,
+        height: f64,
     },
     Sphere {
         feature: u64,
-        radius: Float,
+        radius: f64,
     },
     Torus {
         feature: u64,
-        major_radius: Float,
-        minor_radius: Float,
+        major_radius: f64,
+        minor_radius: f64,
     },
     Transform {
         input: usize,
-        matrix: [[Float; 4]; 3],
+        matrix: [[f64; 4]; 3],
     },
     Union {
         first: usize,
@@ -202,9 +270,9 @@ impl Node {
         match *operation {
             Operation::Cuboid { feature, x, y, z } => Self::Cuboid {
                 feature: feature.get(),
-                x: Float(x.mm()),
-                y: Float(y.mm()),
-                z: Float(z.mm()),
+                x: x.mm(),
+                y: y.mm(),
+                z: z.mm(),
             },
             Operation::Cylinder {
                 feature,
@@ -212,8 +280,8 @@ impl Node {
                 height,
             } => Self::Cylinder {
                 feature: feature.get(),
-                radius: Float(radius.mm()),
-                height: Float(height.mm()),
+                radius: radius.mm(),
+                height: height.mm(),
             },
             Operation::Cone {
                 feature,
@@ -222,13 +290,13 @@ impl Node {
                 height,
             } => Self::Cone {
                 feature: feature.get(),
-                bottom_radius: Float(bottom_radius.mm()),
-                top_radius: Float(top_radius.mm()),
-                height: Float(height.mm()),
+                bottom_radius: bottom_radius.mm(),
+                top_radius: top_radius.mm(),
+                height: height.mm(),
             },
             Operation::Sphere { feature, radius } => Self::Sphere {
                 feature: feature.get(),
-                radius: Float(radius.mm()),
+                radius: radius.mm(),
             },
             Operation::Torus {
                 feature,
@@ -236,12 +304,12 @@ impl Node {
                 minor_radius,
             } => Self::Torus {
                 feature: feature.get(),
-                major_radius: Float(major_radius.mm()),
-                minor_radius: Float(minor_radius.mm()),
+                major_radius: major_radius.mm(),
+                minor_radius: minor_radius.mm(),
             },
             Operation::Transform { input, transform } => Self::Transform {
                 input: position(input),
-                matrix: transform.to_rows().map(|row| row.map(Float)),
+                matrix: transform.to_rows(),
             },
             Operation::Boolean { op, first, second } => {
                 let (first, second) = (position(first), position(second));
@@ -258,7 +326,7 @@ impl Node {
         &self,
         key: impl Fn(usize) -> Result<NodeKey, GraphError>,
     ) -> Result<Operation, GraphError> {
-        let mm = |value: Float| Length::from_mm(value.0);
+        let mm = Length::from_mm;
         let boolean = |op, first, second| -> Result<Operation, GraphError> {
             Ok(Operation::Boolean {
                 op,
@@ -308,7 +376,7 @@ impl Node {
             },
             Self::Transform { input, matrix } => Operation::Transform {
                 input: key(input)?,
-                transform: RigidTransform::from_rows(matrix.map(|row| row.map(|value| value.0)))?,
+                transform: RigidTransform::from_rows(matrix)?,
             },
             Self::Union { first, second } => boolean(BooleanOp::Union, first, second)?,
             Self::Difference { first, second } => boolean(BooleanOp::Difference, first, second)?,

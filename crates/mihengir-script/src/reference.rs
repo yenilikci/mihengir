@@ -1,0 +1,151 @@
+//! The cheat sheet and the reference, written from the registry.
+
+use std::fmt::Write as _;
+
+use crate::registry::{BUILTINS, Builtin, Default, Form, Kind, STANDARD};
+
+impl Kind {
+    /// What the parameter takes, as the signature shows it.
+    fn describe(self) -> String {
+        match self {
+            Self::Length => "length".to_owned(),
+            Self::Size => "length > 0".to_owned(),
+            Self::Angle => "angle".to_owned(),
+            Self::Number => "number".to_owned(),
+            Self::Quantity => "number or quantity".to_owned(),
+            Self::Text => "string".to_owned(),
+            Self::Choice(choices) => choices
+                .iter()
+                .map(|choice| format!("\"{choice}\""))
+                .collect::<Vec<_>>()
+                .join(" or "),
+            Self::Solid => "solid".to_owned(),
+            Self::Solids => "list of solids".to_owned(),
+            Self::Any => "any value".to_owned(),
+        }
+    }
+}
+
+impl Builtin {
+    /// The call, as in `cone(h, r1, r2=0)`. An optional parameter without a
+    /// value of its own is shown as `r=None`.
+    #[must_use]
+    pub fn signature(&self) -> String {
+        let parameters = self
+            .parameters
+            .iter()
+            .map(|parameter| match parameter.default {
+                Default::Required => parameter.name.to_owned(),
+                Default::None => format!("{}=None", parameter.name),
+                Default::Zero => format!("{}=0", parameter.name),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        match self.form {
+            Form::Function => format!("{}({parameters})", self.name),
+            Form::Method => format!("s.{}({parameters})", self.name),
+            Form::Attribute => format!("s.{}", self.name),
+        }
+    }
+}
+
+/// The part of the cheat sheet that no registry entry holds.
+const INTRODUCTION: &str = r#"# Cheat sheet
+
+A model is a script in Starlark: Python without `import`, `class`, `while`, `try` and `**`. `def`, comprehensions, and `for` and `if` at the top level work; calls can be nested 64 deep. There is no `pi`, `sin` or `cos`. f-strings take plain names only: `f"{x}"`.
+
+```python
+width = param("width", 40*mm, min=20*mm, max=120*mm)
+t = param("t", 4*mm)
+
+base = box(width, 20*mm, t)
+wall = box(t, 20*mm, 25*mm).align(base, x="min", z="min")
+holes = [cylinder(h=t + 2*mm, d=5.5*mm).move(x=x) for x in (-8*mm, 12*mm)]
+bracket = base + wall - holes
+
+part("bracket", bracket, material="aluminium_6061")
+expect(bracket.volume, approx(4.69*cm3, rel=0.01))
+```
+
+## Rules
+
+- Units: `mm`, `cm`, `m`, `inch`, `deg`, `rad`, `mm2`, `cm2`, `mm3`, `cm3`. Write `5*mm`, `45*deg`. A bare number is in mm or degrees where a builtin takes a length or an angle. `param`, `approx` and `expect` take it as a plain number, so give them the unit: `param("w", 40*mm)`.
+- Quantities calculate: `mm*mm` is an area, `mm/mm` a number, `360*deg/6` an angle. Adding or comparing a quantity and a bare number is an error: write `x + 1*mm`, `x > 0*mm`. `//` and `%` refuse quantities; a count is `int(w / pitch)`.
+- Do not name a variable like a builtin: after `box = …`, `box(…)` no longer works.
+- `a + b` unites solids, `a - b` cuts, `a & b` intersects. `a + [b, c]` and `a - [b, c]` take a list, which is faster than a loop.
+- Solids never change: `s.move(…)` returns a new one. Below, `s` is any solid.
+- Every primitive is centred on the origin in x, y and z: `box(10, 10, 4)` reaches from z = -2 to z = 2.
+- Put one solid on or beside another without arithmetic: `lid.next_to(base, "+z")` moves the lid up or down onto the base, `rib.align(base, x="min")` makes their left faces flush. Place solids before you cut them; both measure their solids, which takes time for complex ones.
+- A cutting tool should reach past the faces it goes through, by 1 mm for example.
+- End with at least one `part`. A failed `expect` is reported and the script goes on.
+- Compare measured values with `expect(x, approx(…))`, never `x == approx(…)`. Near zero use `abs`; `rel` of zero allows nothing. `expect((a & b).volume, 0*mm3)` checks that two solids do not overlap.
+"#;
+
+/// The language on one page: enough to write a script, and short enough for
+/// the prompt of a model.
+#[must_use]
+pub fn cheat_sheet() -> String {
+    let mut text = INTRODUCTION.to_owned();
+    for (form, title) in [
+        (Form::Function, "Functions"),
+        (Form::Method, "Methods of a solid"),
+        (Form::Attribute, "Attributes of a solid"),
+    ] {
+        let _ = write!(text, "\n## {title}\n\n");
+        for builtin in BUILTINS.iter().filter(|builtin| builtin.form == form) {
+            let _ = writeln!(
+                text,
+                "- `{}`: {} `{}`",
+                builtin.signature(),
+                builtin.description,
+                builtin.example
+            );
+        }
+    }
+    let _ = write!(
+        text,
+        "\nStandard functions: {}.\n",
+        STANDARD
+            .iter()
+            .map(|name| format!("`{name}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    text
+}
+
+/// Every builtin with its parameters and what they take.
+#[must_use]
+pub fn reference() -> String {
+    let mut text = "# Builtins\n\nWhat a script can call, besides the standard functions of \
+                    Starlark. `s` is any solid. The [cheat sheet](cheat-sheet.md) has the \
+                    language on one page.\n"
+        .to_owned();
+    for builtin in BUILTINS {
+        let _ = write!(
+            text,
+            "\n## `{}`\n\n{} Returns: {}.\n",
+            builtin.signature(),
+            builtin.description,
+            builtin.returns
+        );
+        if !builtin.parameters.is_empty() {
+            text.push_str("\n| Parameter | Takes | Default |\n|---|---|---|\n");
+        }
+        for parameter in builtin.parameters {
+            let _ = writeln!(
+                text,
+                "| `{}` | {} | {} |",
+                parameter.name,
+                parameter.kind.describe(),
+                match parameter.default {
+                    Default::Required => "required",
+                    Default::None => "none",
+                    Default::Zero => "0",
+                }
+            );
+        }
+        let _ = write!(text, "\n```python\n{}\n```\n", builtin.example);
+    }
+    text
+}
