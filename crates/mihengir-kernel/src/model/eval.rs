@@ -549,7 +549,7 @@ fn compute_batch(
             }
         }
         waiting = again;
-        booleans = (booleans / 4).min(waiting.len()).max(1);
+        booleans = booleans.div_ceil(4).min(waiting.len()).max(1);
         group = booleans;
     }
     (outcomes, None)
