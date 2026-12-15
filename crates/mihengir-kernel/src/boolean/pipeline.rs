@@ -272,8 +272,10 @@ pub fn boolean(first: &Body, second: &Body, op: BooleanOp) -> Result<BooleanResu
 ///
 /// The limit on triangles holds for the tessellations that verify a result,
 /// not for the proxies. The question whether to go on is asked before every
-/// attempt and during every tessellation, but not inside the engine or the
-/// reconstruction. An attempt that `work` ends is not a rejected one: it
+/// attempt, during every tessellation and while the triangles of a result are
+/// compared, but not inside the engine, the reconstruction, steps 1 to 12 of
+/// [`Body::check`], the integration of volumes, the exact faces made for
+/// classification or the membership test. An attempt that `work` ends is not a rejected one: it
 /// ends the boolean.
 pub(crate) fn boolean_within<E>(
     first: &Body,

@@ -132,7 +132,9 @@ pub enum EvalError {
         limit: u64,
     },
     /// The bodies and proxies need more memory than [`Budgets::memory`].
-    #[error("the evaluation needs at least an estimated {measured}; the budget is {limit}")]
+    #[error(
+        "the evaluation needs at least an estimated {measured}; the budget is {limit}; hint: raise the memory budget, or combine fewer or smaller curved solids"
+    )]
     MemoryBudgetExceeded {
         /// The estimate when the budget was passed.
         measured: ByteCount,
@@ -301,9 +303,10 @@ impl Evaluator {
     /// of its booleans and the bodies it copies are counted against the
     /// budgets. Counting an operand gives up at three times the budget, and
     /// the time budget and cancellation interrupt it. The same holds for
-    /// the check of a boolean's result, but not for primitives, the mesh
-    /// engine and the reconstruction. On a platform without threads, rayon
-    /// runs everything on the calling thread.
+    /// the tessellations of a boolean's result and the comparison of their
+    /// triangles. The rest of a node is not interrupted; see
+    /// [`Budgets::wall_time`]. On a platform without threads, rayon runs
+    /// everything on the calling thread.
     ///
     /// A node that fails takes down only the nodes built from it. The rest
     /// is evaluated, and every failure is in [`Evaluation::failures`].
@@ -438,51 +441,20 @@ impl Evaluator {
         let needed = held.saturating_add(copies).saturating_add(working);
         spend_memory(stats, needed, budgets)?;
 
-        let jobs: Vec<_> = jobs.into_iter().zip(counted).collect();
-        // As for the counts: the checks of the results share the limit while
-        // the booleans run side by side, and a boolean whose check needs
-        // more than its share runs again alone.
-        let booleans = jobs
-            .iter()
-            .filter(|(_, count)| matches!(count, Ok(1..)))
-            .count();
-        let share = limit.triangles / u32::try_from(booleans.max(1)).unwrap_or(u32::MAX);
-        let computed: Vec<Result<State, Ended>> = jobs
-            .par_iter()
-            .map(|((_, job), count)| job.compute(count, &limit, share, stop))
-            .collect();
-        let computed: Vec<(usize, Result<State, EvalError>)> = jobs
-            .iter()
-            .zip(computed)
-            .map(|(((index, job), count), mut result)| {
-                if matches!(result, Err(Ended::PastLimit)) && share < limit.triangles {
-                    result = job.compute(count, &limit, limit.triangles, stop);
-                }
-                let result = result.map_err(|ended| match ended {
-                    Ended::Stopped(error) => error,
-                    Ended::PastLimit => limit.error(budgets),
-                });
-                (*index, result)
-            })
-            .collect();
-        let mut stopped = None;
-        for (index, result) in computed {
-            match result {
-                Ok(outcome) => {
-                    if let State::Known {
-                        record,
-                        body: Some(body),
-                    } = &outcome
-                    {
-                        self.cache
-                            .insert(nodes[index].key, record.clone(), Arc::clone(body));
-                    }
-                    nodes[index].state = outcome;
-                }
-                Err(error) => {
-                    stopped.get_or_insert(error);
-                }
+        let (outcomes, stopped) = compute_batch(&jobs, &counted, &limit, stop);
+        let indices: Vec<usize> = jobs.iter().map(|(index, _)| *index).collect();
+        drop(jobs);
+        for (index, outcome) in indices.into_iter().zip(outcomes) {
+            let Some(outcome) = outcome else { continue };
+            if let State::Known {
+                record,
+                body: Some(body),
+            } = &outcome
+            {
+                self.cache
+                    .insert(nodes[index].key, record.clone(), Arc::clone(body));
             }
+            nodes[index].state = outcome;
         }
         if let Some(error) = stopped {
             return Err(error);
@@ -526,6 +498,61 @@ fn count_batch(
         }
     }
     Ok(counted)
+}
+
+/// Runs the jobs of a batch, whose proxies were `counted`. Returns the outcomes of
+/// those that finished, and the error that ends the evaluation if one does.
+///
+/// Booleans that run side by side share `limit` for the checks of their
+/// results. Those that need more than their share run again in groups a
+/// quarter as large, and in the end alone, in the order of the graph. Only
+/// there does passing the limit end the evaluation, so the error does not
+/// depend on the threads or on what else is in the batch.
+fn compute_batch(
+    jobs: &[(usize, Job<'_>)],
+    counted: &[Result<u64, BooleanError>],
+    limit: &CountLimit,
+    stop: &Stop<'_>,
+) -> (Vec<Option<State>>, Option<EvalError>) {
+    let mut outcomes: Vec<Option<State>> = jobs.iter().map(|_| None).collect();
+    let mut waiting: Vec<usize> = (0..jobs.len()).collect();
+    let mut booleans = counted
+        .iter()
+        .filter(|count| matches!(count, Ok(1..)))
+        .count()
+        .max(1);
+    // Only booleans can have to run again.
+    let mut group = jobs.len();
+    while !waiting.is_empty() {
+        let share = limit.triangles / u32::try_from(booleans).unwrap_or(u32::MAX);
+        let mut again = Vec::new();
+        for side_by_side in waiting.chunks(group) {
+            let computed: Vec<Result<State, Ended>> = side_by_side
+                .par_iter()
+                .map(|&k| jobs[k].1.compute(&counted[k], limit, share, stop))
+                .collect();
+            let mut stopped = None;
+            for (&k, result) in side_by_side.iter().zip(computed) {
+                match result {
+                    Ok(outcome) => outcomes[k] = Some(outcome),
+                    Err(Ended::PastLimit) if booleans > 1 => again.push(k),
+                    Err(Ended::PastLimit) => {
+                        stopped.get_or_insert(limit.error(&stop.options.budgets));
+                    }
+                    Err(Ended::Stopped(error)) => {
+                        stopped.get_or_insert(error);
+                    }
+                }
+            }
+            if stopped.is_some() {
+                return (outcomes, stopped);
+            }
+        }
+        waiting = again;
+        booleans = (booleans / 4).min(waiting.len()).max(1);
+        group = booleans;
+    }
+    (outcomes, None)
 }
 
 /// Whether the limit of a count was passed.

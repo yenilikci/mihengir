@@ -79,9 +79,12 @@ pub struct Budgets {
     /// The time from the start of the evaluation, by the caller's clock.
     ///
     /// It is checked between nodes, while triangles are counted and while a
-    /// boolean tessellates or checks its result. Primitives, the engine and
-    /// the reconstruction of a boolean are not interrupted. The nodes
-    /// finished by then are in the cache, so a second call gets further.
+    /// boolean tessellates its operands or its result or compares the
+    /// triangles of the result. Not interrupted are primitives and, in a
+    /// boolean, the mesh engine, the reconstruction, the steps of
+    /// [`Body::check`](crate::topo::Body::check) before its tessellation,
+    /// the integration of volumes and the membership test. The nodes finished
+    /// by then are in the cache, so a second call gets further.
     pub wall_time: Duration,
     /// The graph nodes the outputs are built from, the outputs included.
     /// Checked before anything is evaluated.

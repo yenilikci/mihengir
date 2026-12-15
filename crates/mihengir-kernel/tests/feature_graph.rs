@@ -1112,6 +1112,38 @@ fn results_checked_side_by_side_do_not_fail_for_their_share() {
 }
 
 #[test]
+fn the_first_result_past_a_budget_ends_the_evaluation() {
+    let reads_of = |shells: u64| {
+        let mut graph = Graph::new();
+        let outputs: Vec<NodeKey> = (0..shells)
+            .map(|k| thin_shell(&mut graph, 1 + 2 * k))
+            .collect();
+        let clock = CancellingClock {
+            after: u64::MAX,
+            reads: AtomicU64::new(0),
+            token: CancelToken::new(),
+        };
+        let options = EvalOptions::new(&clock).with_budgets(Budgets {
+            triangles: 40_000,
+            ..Budgets::default()
+        });
+        assert_eq!(
+            Evaluator::default()
+                .evaluate(&graph, &outputs, &options)
+                .unwrap_err(),
+            EvalError::TriangleBudgetExceeded {
+                measured: 120_001,
+                limit: 40_000,
+            }
+        );
+        clock.reads.load(Ordering::Relaxed)
+    };
+    // Four shares of the limit and then one shell alone, not four.
+    let (one, four) = (reads_of(1), reads_of(4));
+    assert!(four < 3 * one, "{four} readings, {one} for one shell");
+}
+
+#[test]
 fn a_level_is_counted_in_batches() {
     let mut graph = Graph::new();
     let part = graph.add(cuboid(1, 10.0, 10.0, 10.0)).unwrap();
