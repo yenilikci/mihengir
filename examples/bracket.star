@@ -3,7 +3,7 @@ width = param("width", 40*mm, min=30*mm, max=120*mm)
 t = param("t", 4*mm, min=2*mm, max=10*mm)
 
 base = box(width, 20*mm, t)
-wall = box(t, 20*mm, 25*mm).move(x=(t - width)/2, z=(25*mm - t)/2)
+wall = box(t, 20*mm, 25*mm).align(base, x="min", z="min")
 holes = [cylinder(h=t + 2*mm, d=5.5*mm).move(x=x) for x in (-8*mm, 12*mm)]
 bracket = base + wall - holes
 

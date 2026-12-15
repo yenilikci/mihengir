@@ -183,9 +183,10 @@ fn surface_peaks(surface: &Surface, direction: DVec3) -> Vec<(f64, Option<DVec3>
                 };
                 let across = axis.any_orthonormal_vector();
                 let other = axis.cross(across);
-                let radius = extent(across)
-                    .max(extent(-across))
-                    .hypot(extent(other).max(extent(-other)));
+                let radius = libm::hypot(
+                    extent(across).max(extent(-across)),
+                    extent(other).max(extent(-other)),
+                );
                 let rise = axis.dot(direction);
                 let height = (extent(axis) * rise).max(-extent(-axis) * rise);
                 let value =
@@ -204,7 +205,7 @@ fn curve_reach(curve: &Curve, start: f64, end: f64, direction: DVec3) -> Reach {
     reach.add(along(end));
     // The parameter in (start, end) where a·cos t + b·sin t is largest.
     let mut turn = |a: f64, b: f64| {
-        let t = start + (b.atan2(a) - start).rem_euclid(core::f64::consts::TAU);
+        let t = start + (libm::atan2(b, a) - start).rem_euclid(core::f64::consts::TAU);
         if t < end {
             reach.add(along(t));
         }

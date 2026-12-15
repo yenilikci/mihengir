@@ -260,6 +260,7 @@ fn every_undefined_name_is_reported_with_a_close_name() {
       hint: did you mean `width`?
     error[E_UNDEFINED_NAME]: `math` is not defined
      --> part.star:3:5
+      hint: there is no `math`; turn solids with `s.rotate(axis, angle)`
     error[E_UNDEFINED_NAME]: `lenn` is not defined
      --> part.star:3:15
       hint: did you mean `len`?

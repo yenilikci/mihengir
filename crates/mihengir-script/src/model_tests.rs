@@ -8,7 +8,7 @@ use mihengir_kernel::model::{Budgets, EvalOptions, Evaluator, MonotonicClock, Op
 
 use crate::eval::GLOBALS;
 use crate::quantity::UNITS;
-use crate::registry::{BUILTINS, Form, PLANNED, STANDARD};
+use crate::registry::{BUILTINS, Form, GUESSES, PLANNED, STANDARD};
 use crate::tests::{code, interrupted, options, output, problems, run, run_with, texts, value};
 use crate::{Dimension, Evaluation, Options, Quantity, codes, evaluate};
 
@@ -129,9 +129,6 @@ fn a_planned_name_says_what_to_do_instead() {
     error[E_NOT_AVAILABLE]: `fillet` is not available yet
      --> part.star:4:1
       hint: leave the edges sharp
-    error[E_NOT_AVAILABLE]: `bbox` is not available yet
-     --> part.star:5:1
-      hint: work with the dimensions and positions you chose
     ");
 }
 
@@ -144,6 +141,7 @@ fn primitives_are_centred_on_the_origin() {
         ("box(10, 20*mm, 3*cm)", 6000.0),
         ("cylinder(h=10, r=2)", 40.0 * pi),
         ("cylinder(10, d=4)", 40.0 * pi),
+        ("cylinder(d=4*mm, h=10*mm)", 40.0 * pi),
         ("sphere(d=4)", 32.0 / 3.0 * pi),
         ("torus(10, 2)", 80.0 * pi * pi),
     ] {
@@ -246,6 +244,108 @@ fn solids_turn_and_move() {
                 assert!([-1.0, 0.0, 1.0].contains(entry), "{axis} {angle}: {rows:?}");
             }
         }
+    }
+}
+
+#[test]
+fn solids_are_placed_by_their_boxes() {
+    let center = |solid: &str| {
+        let script = format!(
+            "base = box(20, 10, 4).move(x=5, y=1, z=-3)\nc = ({solid}).bbox.center\nprint([c.x, c.y, c.z])"
+        );
+        output(&script).trim_end().to_owned()
+    };
+    for (solid, expected) in [
+        // The base reaches from (-5, -4, -5) to (15, 6, -1).
+        (
+            "cylinder(h=6, r=1).next_to(base, '+z')",
+            "[0 mm, 0 mm, 2 mm]",
+        ),
+        (
+            "cylinder(h=6, r=1).next_to(base, '-z', gap=1)",
+            "[0 mm, 0 mm, -9 mm]",
+        ),
+        (
+            "sphere(d=2).move(z=7).next_to(base, '+x')",
+            "[16 mm, 0 mm, 7 mm]",
+        ),
+        (
+            "sphere(d=2).next_to(base, '-y', -0.5)",
+            "[0 mm, -4.5 mm, 0 mm]",
+        ),
+        ("box(2, 2, 2).align(base, x='min')", "[-4 mm, 0 mm, 0 mm]"),
+        (
+            "box(2, 2, 2).align(base, x='max', y='center', z='min')",
+            "[14 mm, 1 mm, -4 mm]",
+        ),
+    ] {
+        assert_eq!(center(solid), expected, "{solid}");
+    }
+    assert_eq!(value("torus(10, 2).bbox.size.x"), "24 mm");
+    assert_snapshot!(problems("s = box(1, 1, 1)\nt = s.align(s)\nu = s.align(s, x='left')\nv = s.next_to(s, 'top')\nw = s.next_to(box(0, 1, 1), '+z')\ne = (s - box(2, 2, 2)).bbox"), @r#"
+    error[E_CALL_ARGUMENTS]: `align` needs at least one axis
+     --> part.star:2:5
+      hint: as in s.align(other, x="min")
+    error[E_CALL_ARGUMENTS]: `x` cannot be "left"
+     --> part.star:3:5
+      hint: use one of "min", "center", "max"
+    error[E_CALL_ARGUMENTS]: `side` cannot be "top"
+     --> part.star:4:5
+      hint: use one of "+x", "-x", "+y", "-y", "+z", "-z"
+    error[E_INVALID_DIMENSION]: `x` must be greater than zero
+     --> part.star:5:15
+      x = 0 mm
+    error[E_EMPTY_BODY]: the body is empty
+     --> part.star:6:1
+    "#);
+}
+
+#[test]
+fn guessed_names_get_the_right_one() {
+    assert_snapshot!(problems("s = box(1, 1, 1)\nt = s.at(1, 2, 3)\nu = s.translate(x=1)\nc = s.centre.x\nd = s.centre_of_mass\nv = union(s, s)\nw = s.difference(s)"), @r"
+    error[E_UNKNOWN_ATTRIBUTE]: a solid has no `at`
+     --> part.star:2:1
+      hint: use `s.move(x, y, z)`
+    error[E_UNKNOWN_ATTRIBUTE]: a solid has no `translate`
+     --> part.star:3:1
+      hint: use `s.move(x, y, z)`
+    error[E_UNKNOWN_ATTRIBUTE]: a solid has no `centre`
+     --> part.star:4:1
+      hint: use `s.bbox.center` or `s.center_of_mass`
+    error[E_UNKNOWN_ATTRIBUTE]: a solid has no `centre_of_mass`
+     --> part.star:5:1
+      hint: use `s.center_of_mass`
+    error[E_CALL_ARGUMENTS]: `union` takes at most 1 arguments, not 2
+     --> part.star:6:5
+      hint: pass a list, as in `union([a, b])`
+    error[E_UNKNOWN_ATTRIBUTE]: a solid has no `difference`
+     --> part.star:7:1
+      hint: use `a - b`
+    ");
+    assert_snapshot!(problems("a = cube(1, 1, 1)\nb = difference(a, a)\nc = translate(a, x=1)\nd = cuboid(1, 1, 1)"), @r"
+    error[E_UNDEFINED_NAME]: `cube` is not defined
+     --> part.star:1:5
+      hint: use `box(x, y, z)`
+    error[E_UNDEFINED_NAME]: `difference` is not defined
+     --> part.star:2:5
+      hint: use `a - b`
+    error[E_UNDEFINED_NAME]: `translate` is not defined
+     --> part.star:3:5
+      hint: use `s.move(x, y, z)`
+    error[E_UNDEFINED_NAME]: `cuboid` is not defined
+     --> part.star:4:5
+      hint: use `box(x, y, z)`
+    ");
+    // No guess is the name of something that exists, and each is listed once.
+    for (index, (name, form, _)) in GUESSES.iter().enumerate() {
+        let forms: &[Form] = match form {
+            Form::Function => &[Form::Function],
+            _ => &[Form::Method, Form::Attribute],
+        };
+        assert!(crate::registry::find(name, forms).is_none(), "{name}");
+        let same = |other: &(&str, Form, &str)| other.0 == *name && other.1 == *form;
+        assert!(!PLANNED.iter().any(same), "{name}");
+        assert!(!GUESSES[..index].iter().any(same), "{name}");
     }
 }
 

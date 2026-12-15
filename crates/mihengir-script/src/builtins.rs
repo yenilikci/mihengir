@@ -1,5 +1,6 @@
 //! What each builtin of the registry does. The arguments have been checked.
 
+use glam::DVec3;
 use mihengir_kernel::math::{Angle, Length, RigidTransform, UnitVector3, Vector3};
 use mihengir_kernel::model::{NodeKey, Operation};
 use mihengir_kernel::topo::FeatureId;
@@ -144,6 +145,64 @@ pub(crate) fn rotate<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     Ok(call.alloc_solid(node))
 }
 
+pub(crate) fn next_to<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
+    let Some((own, other)) = both_boxes(call)? else {
+        return Ok(Failed::alloc(call.model, call.heap));
+    };
+    let gap = call.length("gap")?.mm();
+    let side = call.text("side")?;
+    let axis = match side.trim_start_matches(['+', '-']) {
+        "x" => DVec3::X,
+        "y" => DVec3::Y,
+        _ => DVec3::Z,
+    };
+    let offset = if side.starts_with('+') {
+        other.1 - own.0 + DVec3::splat(gap)
+    } else {
+        other.0 - own.1 - DVec3::splat(gap)
+    };
+    let [x, y, z] = (offset * axis).to_array();
+    Ok(call.alloc_solid(translated(call, call.this()?, x, y, z)?))
+}
+
+pub(crate) fn align<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
+    let sides = ["x", "y", "z"].map(|axis| call.optional_text(axis));
+    if sides.iter().all(Option::is_none) {
+        return Err(
+            Diagnostic::error(codes::CALL_ARGUMENTS, "`align` needs at least one axis")
+                .with_hint("as in s.align(other, x=\"min\")"),
+        );
+    }
+    let Some((own, other)) = both_boxes(call)? else {
+        return Ok(Failed::alloc(call.model, call.heap));
+    };
+    let mut offset = [0.0; 3];
+    for (axis, side) in sides.iter().enumerate() {
+        offset[axis] = match side.as_deref() {
+            Some("min") => other.0[axis] - own.0[axis],
+            Some("max") => other.1[axis] - own.1[axis],
+            Some(_) => {
+                f64::midpoint(other.0[axis], other.1[axis])
+                    - f64::midpoint(own.0[axis], own.1[axis])
+            }
+            None => 0.0,
+        };
+    }
+    let [x, y, z] = offset;
+    Ok(call.alloc_solid(translated(call, call.this()?, x, y, z)?))
+}
+
+/// The corners of the boxes of the solid itself and of `other`.
+#[expect(clippy::type_complexity, reason = "two pairs of corners")]
+fn both_boxes(call: &Call<'_, '_>) -> Result<Option<((DVec3, DVec3), (DVec3, DVec3))>> {
+    let corners = |node| {
+        let bounds = call.model.bounds(node)?;
+        Some((bounds.min.to_mm_dvec3(), bounds.max.to_mm_dvec3()))
+    };
+    let (this, other) = (call.this()?, call.solid("other")?);
+    Ok(corners(this).zip(corners(other)))
+}
+
 /// A turn about a main axis. Quarter turns are exact, so that faces which
 /// were parallel to a main plane stay so.
 fn rotation(axis: &str, angle: Angle) -> Result<RigidTransform> {
@@ -205,19 +264,34 @@ pub(crate) fn area<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     Ok(call.heap.alloc(Quantity::new(area, Dimension::AREA)?))
 }
 
-pub(crate) fn center_of_mass<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
-    let Some(properties) = call.model.properties(call.this()?) else {
+pub(crate) fn bbox<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
+    let Some(bounds) = call.model.bounds(call.this()?) else {
         return Ok(Failed::alloc(call.model, call.heap));
     };
-    let [x, y, z] = properties
-        .centre_of_mass
-        .value
-        .to_mm_dvec3()
+    let (min, max) = (bounds.min.to_mm_dvec3(), bounds.max.to_mm_dvec3());
+    Ok(call.heap.alloc(AllocStruct([
+        ("min", point(call, min)?),
+        ("max", point(call, max)?),
+        ("center", point(call, (min + max) / 2.0)?),
+        ("size", point(call, max - min)?),
+    ])))
+}
+
+/// A value with the lengths `x`, `y` and `z`.
+fn point<'v>(call: &Call<'_, 'v>, at: DVec3) -> Result<Value<'v>> {
+    let [x, y, z] = at
         .to_array()
         .map(|value| Quantity::new(value, Dimension::LENGTH));
     Ok(call
         .heap
         .alloc(AllocStruct([("x", x?), ("y", y?), ("z", z?)])))
+}
+
+pub(crate) fn center_of_mass<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
+    let Some(properties) = call.model.properties(call.this()?) else {
+        return Ok(Failed::alloc(call.model, call.heap));
+    };
+    point(call, properties.centre_of_mass.value.to_mm_dvec3())
 }
 
 // Parameters, parts and expectations.

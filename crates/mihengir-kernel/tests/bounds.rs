@@ -77,8 +77,8 @@ fn checked(body: &Body) -> Fallible<(DVec3, DVec3, f64)> {
 }
 
 #[track_caller]
-fn assert_box(body: &Body, min: [f64; 3], max: [f64; 3], error: f64) {
-    let found = checked(body).unwrap();
+fn assert_box(body: &Body, min: [f64; 3], max: [f64; 3], error: f64) -> Fallible {
+    let found = checked(body)?;
     for (found, expected) in [(found.0, min), (found.1, max)] {
         let expected = DVec3::from_array(expected);
         assert!(
@@ -87,33 +87,34 @@ fn assert_box(body: &Body, min: [f64; 3], max: [f64; 3], error: f64) {
         );
     }
     assert!(found.2 <= error, "the error is {}", found.2);
+    Ok(())
 }
 
 #[test]
 fn primitives_have_exact_boxes() -> Fallible {
-    assert_box(&cuboid(1.0, 2.0, 3.0)?, [0.0; 3], [1.0, 2.0, 3.0], 0.0);
+    assert_box(&cuboid(1.0, 2.0, 3.0)?, [0.0; 3], [1.0, 2.0, 3.0], 0.0)?;
     assert_box(
         &cylinder(2.0, 5.0)?,
         [-2.0, -2.0, 0.0],
         [2.0, 2.0, 5.0],
         0.0,
-    );
+    )?;
     assert_box(
         &cone(4.0, 0.0, 6.0)?,
         [-4.0, -4.0, 0.0],
         [4.0, 4.0, 6.0],
         0.0,
-    );
-    assert_box(&torus(5.0, 2.0)?, [-7.0, -7.0, -2.0], [7.0, 7.0, 2.0], 0.0);
-    assert_box(&sphere(3.0)?, [-3.0; 3], [3.0; 3], 0.0);
+    )?;
+    assert_box(&torus(5.0, 2.0)?, [-7.0, -7.0, -2.0], [7.0, 7.0, 2.0], 0.0)?;
+    assert_box(&sphere(3.0)?, [-3.0; 3], [3.0; 3], 0.0)?;
     let placed = moved(&sphere(3.0)?, 10.0, -4.0, 0.5);
-    assert_box(&placed, [7.0, -7.0, -2.5], [13.0, -1.0, 3.5], 0.0);
+    assert_box(&placed, [7.0, -7.0, -2.5], [13.0, -1.0, 3.5], 0.0)?;
     Ok(())
 }
 
 #[test]
 fn turned_cylinders_and_cones_have_exact_boxes() -> Fallible {
-    let (sin, cos) = 30_f64.to_radians().sin_cos();
+    let (sin, cos) = (0.5, 3_f64.sqrt() / 2.0);
     // About y: the axis points to (sin, 0, cos).
     let tilted = turned(&cylinder(2.0, 10.0)?, UnitVector3::Y, 30.0);
     assert_box(
@@ -121,14 +122,14 @@ fn turned_cylinders_and_cones_have_exact_boxes() -> Fallible {
         [-2.0 * cos, -2.0, -2.0 * sin],
         [10.0 * sin + 2.0 * cos, 2.0, 10.0 * cos + 2.0 * sin],
         0.0,
-    );
+    )?;
     let tilted = turned(&cone(2.0, 0.0, 10.0)?, UnitVector3::Y, 30.0);
     assert_box(
         &tilted,
         [-2.0 * cos, -2.0, -2.0 * sin],
         [10.0 * sin, 2.0, 10.0 * cos],
         0.0,
-    );
+    )?;
     // The ring of a torus on its side.
     let tilted = turned(&torus(5.0, 1.0)?, UnitVector3::Y, 30.0);
     assert_box(
@@ -136,7 +137,7 @@ fn turned_cylinders_and_cones_have_exact_boxes() -> Fallible {
         [-5.0 * cos - 1.0, -6.0, -5.0 * sin - 1.0],
         [5.0 * cos + 1.0, 6.0, 5.0 * sin + 1.0],
         0.0,
-    );
+    )?;
     Ok(())
 }
 
@@ -147,25 +148,25 @@ fn trimmed_spheres_and_tori_reach_as_far_as_what_is_left() -> Fallible {
     // Turned first, because a cut through both poles is not supported.
     let ball = turned(&sphere(5.0)?, UnitVector3::Y, 50.0);
     let dome = combine(&ball, &half, BooleanOp::Intersection)?;
-    assert_box(&dome, [0.0, -5.0, -5.0], [5.0; 3], 0.0);
+    assert_box(&dome, [0.0, -5.0, -5.0], [5.0; 3], 0.0)?;
     // A cap that holds the extreme in +z only, where the
     // cut does not follow the sphere's parameters.
     let top = moved(&cuboid(20.0, 20.0, 20.0)?, -10.0, -10.0, 4.0);
     let cap = combine(&ball, &top, BooleanOp::Intersection)?;
-    assert_box(&cap, [-3.0, -3.0, 4.0], [3.0, 3.0, 5.0], 0.0);
+    assert_box(&cap, [-3.0, -3.0, 4.0], [3.0, 3.0, 5.0], 0.0)?;
     let rest = combine(&ball, &top, BooleanOp::Difference)?;
-    assert_box(&rest, [-5.0; 3], [5.0, 5.0, 4.0], 0.0);
+    assert_box(&rest, [-5.0; 3], [5.0, 5.0, 4.0], 0.0)?;
     // A quarter of a ring.
     let corner = moved(&cuboid(20.0, 20.0, 20.0)?, 0.0, 0.0, -10.0);
     let quarter = combine(&torus(6.0, 2.0)?, &corner, BooleanOp::Intersection)?;
-    assert_box(&quarter, [0.0, 0.0, -2.0], [8.0, 8.0, 2.0], 0.0);
+    assert_box(&quarter, [0.0, 0.0, -2.0], [8.0, 8.0, 2.0], 0.0)?;
     // The bore of a ball has no part in the outside.
     let bored = combine(
         &sphere(5.0)?,
         &moved(&cylinder(3.0, 20.0)?, 0.0, 0.0, -10.0),
         BooleanOp::Difference,
     )?;
-    assert_box(&bored, [-5.0, -5.0, -4.0], [5.0, 5.0, 4.0], 0.0);
+    assert_box(&bored, [-5.0, -5.0, -4.0], [5.0, 5.0, 4.0], 0.0)?;
     Ok(())
 }
 
@@ -181,7 +182,7 @@ fn an_intersection_curve_is_bounded_between_its_points() -> Fallible {
         0.0,
     );
     let shared = combine(&post, &bar, BooleanOp::Intersection)?;
-    assert_box(&shared, [-2.0, -2.0, -3.0], [2.0, 2.0, 3.0], 1e-6);
+    assert_box(&shared, [-2.0, -2.0, -3.0], [2.0, 2.0, 3.0], 1e-6)?;
     // Where no surface helps: the bar turned out of the axes.
     let skew = turned(&shared, UnitVector3::X, 35.0);
     let skew = turned(&skew, UnitVector3::Z, 20.0);

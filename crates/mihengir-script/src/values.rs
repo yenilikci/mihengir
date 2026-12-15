@@ -20,7 +20,7 @@ use crate::call::{self, Operand};
 use crate::codes;
 use crate::diagnostic::Diagnostic;
 use crate::model::Model;
-use crate::registry::{BUILTINS, Form, PLANNED, find};
+use crate::registry::{BUILTINS, Form, GUESSES, PLANNED, find};
 
 mod solid {
     #![expect(
@@ -269,8 +269,16 @@ impl<'v> StarlarkValue<'v> for Solid {
                 })
             });
         }
-        let (name, _, hint) = planned(name, Form::Method)?;
-        self.model.report(not_available(name, hint));
+        let diagnostic = if let Some((name, _, hint)) = planned(name, Form::Method) {
+            not_available(name, hint)
+        } else {
+            Diagnostic::error(
+                codes::UNKNOWN_ATTRIBUTE,
+                format_args!("a solid has no `{name}`"),
+            )
+            .with_hint(guessed(name, Form::Method)?)
+        };
+        self.model.report(diagnostic);
         Some(Failed::alloc(&self.model, heap))
     }
 
@@ -295,6 +303,12 @@ pub(crate) fn planned(
     PLANNED
         .iter()
         .find(|planned| planned.0 == name && planned.1 == form)
+}
+
+/// What to write instead of a name that does not exist.
+pub(crate) fn guessed(name: &str, form: Form) -> Option<&'static str> {
+    let guess = |guess: &&(&str, Form, &'static str)| guess.0 == name && guess.1 == form;
+    GUESSES.iter().find(guess).map(|guess| guess.2)
 }
 
 pub(crate) fn not_available(name: &str, hint: &str) -> Diagnostic {

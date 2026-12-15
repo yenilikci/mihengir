@@ -8,8 +8,10 @@ use mihengir_kernel::boolean::BooleanOp;
 use mihengir_kernel::model::{
     self, Budgets, CancelToken, Clock, EvalError, EvalOptions, Evaluator, Graph, NodeKey, Operation,
 };
-use mihengir_kernel::props::{MassProperties, mass_properties};
-use mihengir_kernel::topo::FeatureId;
+use mihengir_kernel::props::{
+    BoundingBox, MassProperties, PropsError, bounding_box, mass_properties,
+};
+use mihengir_kernel::topo::{Body, FeatureId};
 use serde::Serialize;
 use starlark::codemap::FileSpan;
 
@@ -88,6 +90,7 @@ pub(crate) struct State {
     pub(crate) declared: BTreeSet<String>,
     limits: Option<QueryLimits>,
     properties: BTreeMap<NodeKey, MassProperties>,
+    bounds: BTreeMap<NodeKey, BoundingBox>,
     /// The nodes whose failure has been reported.
     failed: BTreeSet<NodeKey>,
     /// Where the opening parentheses of the source are.
@@ -224,13 +227,34 @@ impl Model {
         FeatureId::new(u64::from_le_bytes(id))
     }
 
-    /// The mass properties of a node, evaluated within what is left of the
-    /// budgets. `None` if that failed, which has then been reported.
+    /// The mass properties of a node. `None` if they cannot be computed,
+    /// which has then been reported.
     pub(crate) fn properties(&self, node: NodeKey) -> Option<MassProperties> {
+        let known = self.lock().properties.get(&node).copied();
+        known.or_else(|| {
+            let properties = self.measure(node, mass_properties)?;
+            self.lock().properties.insert(node, properties);
+            Some(properties)
+        })
+    }
+
+    /// The bounding box of a node, as [`Self::properties`].
+    pub(crate) fn bounds(&self, node: NodeKey) -> Option<BoundingBox> {
+        let known = self.lock().bounds.get(&node).copied();
+        known.or_else(|| {
+            let bounds = self.measure(node, bounding_box)?.value;
+            self.lock().bounds.insert(node, bounds);
+            Some(bounds)
+        })
+    }
+
+    /// Evaluates a node within what is left of the budgets and measures it.
+    fn measure<T>(
+        &self,
+        node: NodeKey,
+        measure: impl FnOnce(&Body) -> Result<T, PropsError>,
+    ) -> Option<T> {
         let state = &mut *self.lock();
-        if let Some(properties) = state.properties.get(&node) {
-            return Some(*properties);
-        }
         let limits = state.limits.as_ref()?;
         let options = EvalOptions::new(&*limits.clock)
             .with_budgets(Budgets {
@@ -253,11 +277,8 @@ impl Model {
             }
             return None;
         };
-        match mass_properties(body) {
-            Ok(properties) => {
-                state.properties.insert(node, properties);
-                Some(properties)
-            }
+        match measure(body) {
+            Ok(measured) => Some(measured),
             Err(error) => {
                 state.report(Diagnostic::error(error.code(), error));
                 None

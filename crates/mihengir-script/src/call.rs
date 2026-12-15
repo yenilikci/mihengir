@@ -205,12 +205,18 @@ fn bind<'v>(
             .with_hint(format!("the signature is `{}`", builtin.signature()))
     };
     if positions.len() > parameters.len() {
-        problems.push(wrong(format!(
+        let problem = wrong(format!(
             "`{}` takes at most {} arguments, not {}",
             builtin.name,
             parameters.len(),
             positions.len()
-        )));
+        ));
+        if matches!(parameters, [only] if only.kind == Kind::Solids) {
+            let problem =
+                problem.with_hint(format!("pass a list, as in `{}([a, b])`", builtin.name));
+            return (None, vec![problem]);
+        }
+        problems.push(problem);
     }
     let mut given: BTreeMap<&str, Value<'v>> = parameters
         .iter()

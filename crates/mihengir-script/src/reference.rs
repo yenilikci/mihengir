@@ -59,7 +59,7 @@ width = param("width", 40*mm, min=20*mm, max=120*mm)
 t = param("t", 4*mm)
 
 base = box(width, 20*mm, t)
-wall = box(t, 20*mm, 25*mm).move(x=(t - width)/2, z=(25*mm - t)/2)
+wall = box(t, 20*mm, 25*mm).align(base, x="min", z="min")
 holes = [cylinder(h=t + 2*mm, d=5.5*mm).move(x=x) for x in (-8*mm, 12*mm)]
 bracket = base + wall - holes
 
@@ -74,6 +74,7 @@ expect(bracket.volume, approx(4.69*cm3, rel=0.01))
 - `a + b` unites solids, `a - b` cuts, `a & b` intersects. `a + [b, c]` and `a - [b, c]` take a list, which is faster than a loop.
 - Solids never change: `s.move(…)` returns a new one. Below, `s` is any solid.
 - Every primitive is centred on the origin in x, y and z: `box(10, 10, 4)` reaches from z = -2 to z = 2.
+- Put one solid on or beside another without arithmetic: `lid.next_to(base, "+z")` moves the lid up or down onto the base, `rib.align(base, x="min")` makes their left faces flush. Place solids before you cut them; both measure their solids, which takes time for complex ones.
 - A cutting tool should reach past the faces it goes through, by 1 mm for example.
 - End with at least one `part`. A failed `expect` is reported and the script goes on.
 "#;

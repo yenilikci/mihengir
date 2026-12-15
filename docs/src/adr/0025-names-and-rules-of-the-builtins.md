@@ -15,7 +15,7 @@ Scripts and models learn these names, so changing them later breaks both.
 
 `registry.rs` lists every builtin with its parameters, their types and defaults, a description and an example. One function value binds and checks the arguments of every call from its entry, the globals are made from the list, and the cheat sheet and the reference are written from it. So a builtin that is not registered cannot be called; a test compares the names that a script sees with the registry, the units and Starlark's own functions, and another runs every example.
 
-The names `min_wall`, `clearance`, `extrude`, `bbox`, `align`, `edges`, `face`, `fillet` and `chamfer` are reserved. Using one is `E_NOT_AVAILABLE` with a hint, because models will try them.
+The names `min_wall`, `clearance`, `extrude`, `edges`, `face`, `fillet` and `chamfer` are reserved. Using one is `E_NOT_AVAILABLE` with a hint, because models will try them. Wrong names that they are likely to guess, such as `cube`, `translate`, `at`, `centre`, `difference` or `union(a, b)`, are errors that name the right builtin. There are no aliases: two names for one thing would make scripts harder to read.
 
 ### Names and conventions
 
@@ -25,12 +25,16 @@ The names `min_wall`, `clearance`, `extrude`, `bbox`, `align`, `edges`, `face`, 
 | `+`, `-`, `&`, `union(list)` | `+` and `-` also take a list |
 | `s.move(x=0, y=0, z=0)` | Replaces `at(x, y, z)`: it moves, so a second call adds to the first |
 | `s.rotate(axis, angle)` | New. `"x"`, `"y"` or `"z"`, through the origin |
-| `s.volume`, `s.area`, `s.center_of_mass` | Attributes |
+| `s.align(other, x, y, z)` | As in the sketch, with `"min"`, `"center"` and `"max"` |
+| `s.next_to(other, side, gap=0)` | New. Stacks solids; `side` is `"+x"` to `"-z"` |
+| `s.bbox`, `s.volume`, `s.area`, `s.center_of_mass` | Attributes |
 | `param(name, default, min, max)` | The unit is the one of the default |
 | `part(name, solid, material)`, `expect(actual, expected, message)`, `approx(value, rel, abs)` | As in the sketch |
 
 - **Every primitive is centred on the origin in x, y and z.** The kernel puts the corner of a cuboid and the base of a cylinder there. A script has no selectors yet, so positions are worked out by hand, and one rule for all shapes is easier to get right than three. The builtin adds a transform.
 - **Sizes must be greater than zero**, checked when the builtin is called. What depends on the kernel, such as a cone with equal radii, is checked when the node is evaluated.
+- **`next_to` puts a solid against a side of another.** `lid.next_to(base, "+z")` moves the lid along z until it touches the top of the base, and leaves x and y alone. The side is written as the sketch writes faces. Words such as `above` or `left_of` were rejected: they need a convention for what is left and what is front.
+- **`align` makes the same sides flush**, and moves only along the axes that are given.
 - **A quarter turn is exact.** Its matrix holds only 0, 1 and -1, so faces that can coincide still do after a turn.
 - **A list is united in a balanced tree, then cut once.** An empty list changes nothing.
 - **`approx` needs `rel` or `abs`.** There is no default tolerance, because a hidden one would decide whether a model passes. If both are given, the larger counts.
@@ -57,17 +61,22 @@ A builtin reports its problem and returns a value of type `failed`. Every operat
 
 ### Queries and limits
 
-`s.volume`, `s.area` and `s.center_of_mass` evaluate their node through the evaluator of ADR 0022, with its cache, budgets and cancellation. `Options` holds the script limits, the budgets, the clock and the token. The time budget covers the whole run, script and queries together. The node budget also limits the graph that the script builds. The other budgets hold for each query. A failure of a node is reported once, at the call that made the node, and `Evaluation::failures` does the same for an evaluation that the caller runs on the parts.
+`s.bbox`, `s.volume`, `s.area` and `s.center_of_mass` evaluate their node through the evaluator of ADR 0022, with its cache, budgets and cancellation. `Options` holds the script limits, the budgets, the clock and the token. `align` and `next_to` measure both solids in the same way, so they are the only builtins that place a solid and compute geometry. The time budget covers the whole run, script and queries together. The node budget also limits the graph that the script builds. The other budgets hold for each query. A failure of a node is reported once, at the call that made the node, and `Evaluation::failures` does the same for an evaluation that the caller runs on the parts.
 
 **The limits are not a security boundary.** They stop mistakes, not attacks: ADR 0023 lists what they do not see, and they are checked between statements and operations, never inside one. Whoever runs scripts of others (`Session` in M2.4, the CLI in M2.5 and the MCP server in M2.6) must put the engine in a process of its own with memory and time limits from the operating system, or say that it does not.
 
+### The bounding box
+
+`props::bounding_box` in the kernel returns a box that is never smaller than the body, with an error that says how much larger it can be. Extremes on vertices, lines, circles, ellipses, spheres and tori are exact. For a trimmed sphere or torus, the exact faces of the boolean engine (ADR 0014) tell whether the face holds the extreme; if that is ambiguous, the box includes it. An intersection curve is bounded by its chords and their deviation. No tessellation is needed, so no budget applies beyond those of the evaluation.
+
+`s.bbox` gives the box without its error.
+
 ### The cheat sheet
 
-`docs/src/reference/cheat-sheet.md` is generated and has 4,100 characters, about 1,400 tokens at three characters each. That is an estimate, because the tokenizers of the models are not public. A test keeps the file current and below 6,000 characters. `UPDATE_DOCS=1 cargo test -p mihengir-script documentation` writes it again.
+`docs/src/reference/cheat-sheet.md` is generated and has 5,000 characters, about 1,700 tokens at three characters each. That is an estimate, because the tokenizers of the models are not public. A test keeps the file current and below 6,000 characters. `UPDATE_DOCS=1 cargo test -p mihengir-script documentation` writes it again.
 
 ## Consequences
 
-- `bbox` and `align` wait for a bounding box in the kernel. Until then scripts place solids with half sizes.
 - The `unsafe` exception of ADR 0023 now covers six modules: the four new ones are for the types `solid`, `failed`, `function` and `approx`.
 - The kernel's corner and base conventions stay as they are for Rust callers, so the same numbers give another position there.
 - A new builtin is an entry in the registry and a function in `builtins.rs`.

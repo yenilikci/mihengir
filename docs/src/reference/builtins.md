@@ -109,6 +109,43 @@ A copy turned about the `"x"`, `"y"` or `"z"` axis through the origin, countercl
 s.rotate("x", 90*deg)
 ```
 
+## `s.next_to(other, side, gap=0)`
+
+A copy moved along one axis until it touches `other` on this side of it; `"+z"` is on top. The other two coordinates stay. A negative `gap` makes them overlap. Returns: solid.
+
+| Parameter | Takes | Default |
+|---|---|---|
+| `other` | solid | required |
+| `side` | "+x" or "-x" or "+y" or "-y" or "+z" or "-z" | required |
+| `gap` | length | 0 |
+
+```python
+lid = cylinder(h=3*mm, d=10*mm).next_to(s, "+z")
+```
+
+## `s.align(other, x=None, y=None, z=None)`
+
+A copy moved so that the same side of both boxes, `"min"`, `"center"` or `"max"`, has the same coordinate, for each axis given. Returns: solid.
+
+| Parameter | Takes | Default |
+|---|---|---|
+| `other` | solid | required |
+| `x` | "min" or "center" or "max" | none |
+| `y` | "min" or "center" or "max" | none |
+| `z` | "min" or "center" or "max" | none |
+
+```python
+rib = box(2*mm, 20*mm, 9*mm).align(s, x="min", z="min")
+```
+
+## `s.bbox`
+
+The box around the solid along the axes: `.min`, `.max`, `.center` and `.size`, each with `.x`, `.y` and `.z`. Returns: box with the points `.min`, `.max`, `.center` and `.size`.
+
+```python
+expect(s.bbox.size.x, approx(20*mm, abs=0.01*mm))
+```
+
 ## `s.volume`
 
 The volume. Returns: volume.

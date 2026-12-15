@@ -13,7 +13,9 @@ use crate::codes;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::eval::{Context, MAX_CALL_DEPTH, MAX_NESTING, count, exceeded};
 use crate::quantity::{Quantity, mismatch};
+use crate::registry::Form;
 use crate::scan::closest;
+use crate::values::guessed;
 
 /// The most undefined names that one evaluation reports.
 const MAX_UNDEFINED: usize = 20;
@@ -124,6 +126,9 @@ pub(crate) fn undefined_names(
                 format_args!("`{name}` is not defined"),
             )
             .with_span((&lint.location).into());
+            if let Some(hint) = guessed(name, Form::Function) {
+                return diagnostic.with_hint(hint);
+            }
             match closest(name, known.iter().copied()) {
                 Some(known) => diagnostic.with_hint(format!("did you mean `{known}`?")),
                 None => diagnostic,
