@@ -1,6 +1,6 @@
 //! Near-offset cases of the corpus that the planar pipeline of ADR 0011
-//! answered with a typed error, one for each change of ADR 0015 that makes
-//! it pass. Each must now meet the reference.
+//! answered with a typed error, one for each change of ADR 0015 and ADR
+//! 0016 that makes it pass. Each must now meet the reference.
 //!
 //! In each, the second solid is the first turned or moved by 1e-6 to 1e-4
 //! mm, so that planes of the two operands nearly coincide without
@@ -17,8 +17,14 @@ const GATE: u64 = 0x6D69_6865_6E67_6972;
 /// Runs `op` on case `index` of the gate seed and checks the result
 /// against the reference.
 fn passes(index: u64, op: BooleanOp) -> Result<BooleanResult, String> {
-    let case = case(GATE, index);
-    let fail = |what: &dyn core::fmt::Display| format!("case {index} {op:?}: {what}");
+    passes_with(GATE, index, op)
+}
+
+/// Runs `op` on case `index` of `seed` and checks the result against the
+/// reference.
+fn passes_with(seed: u64, index: u64, op: BooleanOp) -> Result<BooleanResult, String> {
+    let case = case(seed, index);
+    let fail = |what: &dyn core::fmt::Display| format!("seed {seed} case {index} {op:?}: {what}");
     let result = run_one(&case, op).map_err(|e| fail(&e))?;
     judge(&case, op, result.body()).map_err(|e| fail(&e))?;
     Ok(result)
@@ -123,4 +129,39 @@ fn solids_touching_along_a_line_share_its_pieces() -> Result<(), String> {
 #[test]
 fn a_loop_left_without_vertices_leaves_its_face() -> Result<(), String> {
     passes(255, BooleanOp::Difference).map(drop)
+}
+
+/// The clean-up puts a vertex on a face it was not re-anchored on, 1.3e-6
+/// mm off that face's plane: it moves to the least-squares point of all
+/// its planes (ADR 0016).
+#[test]
+fn a_vertex_off_one_of_its_planes_is_refitted() -> Result<(), String> {
+    passes(663, BooleanOp::Union).map(drop)
+}
+
+/// A collapse leaves a vertex on an edge that formed after the split, and
+/// the loop encloses no area: the loops split again (ADR 0016).
+#[test]
+fn a_loop_left_without_area_splits_again() -> Result<(), String> {
+    passes(1247, BooleanOp::Union).map(drop)
+}
+
+/// The vertex that closes such a loop lies 1.4e-6 mm from an end of the
+/// edge, but projects within the resolution of it (ADR 0016).
+#[test]
+fn a_vertex_near_an_end_of_an_edge_splits_it() -> Result<(), String> {
+    passes_with(2, 3179, BooleanOp::Union).map(drop)
+}
+
+/// Two solids nearly touch face to face: an empty wedge opens between
+/// their faces at an edge, and the vertices of each side meet at their own
+/// point (ADR 0016).
+#[test]
+fn solids_that_nearly_touch_leave_an_empty_wedge() -> Result<(), String> {
+    let result = passes(5775, BooleanOp::Union)?;
+    let accepted = result.report().attempts.last();
+    if accepted.is_none_or(|a| a.separated_vertices == 0) {
+        return Err(format!("no vertex was separated: {:?}", result.report()));
+    }
+    Ok(())
 }
