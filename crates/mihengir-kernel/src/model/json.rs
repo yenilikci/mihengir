@@ -21,6 +21,12 @@ pub(super) struct Document {
     nodes: Vec<Node>,
 }
 
+/// The part of a [`Document`] that every version has.
+#[derive(Deserialize)]
+struct Header {
+    version: u32,
+}
+
 /// An [`Operation`] whose inputs are positions in the list of nodes.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -94,24 +100,37 @@ impl Graph {
     ///
     /// `serde_json::to_string(&graph)` writes this form, and reading it
     /// back gives an equal graph, bit for bit. Deserialising a graph with
-    /// `serde` does the same checks as this function but gives the error as
-    /// text.
+    /// `serde` accepts the same documents as this function but gives the
+    /// error as text, and for another version that may be the first node it
+    /// does not know.
     ///
     /// # Errors
     ///
     /// - [`GraphError::InvalidJson`] for text that is not JSON, an unknown
     ///   operation, and a missing, unknown or ill-typed field.
-    /// - [`GraphError::UnsupportedVersion`] for another version.
+    /// - [`GraphError::UnsupportedVersion`] for another version, whatever
+    ///   the rest of the document holds.
     /// - [`GraphError::InvalidReference`] for a reference that is not to an
     ///   earlier node.
     /// - [`GraphError::DuplicateNode`] for a node that repeats another.
     /// - The errors of [`Graph::add`].
     pub fn from_json(json: &str) -> Result<Self, GraphError> {
-        let document: Document =
-            serde_json::from_str(json).map_err(|error| GraphError::InvalidJson {
-                message: error.to_string(),
-            })?;
+        let invalid = |error: serde_json::Error| GraphError::InvalidJson {
+            message: error.to_string(),
+        };
+        // The version first: the nodes of another one may not parse.
+        let header: Header = serde_json::from_str(json).map_err(invalid)?;
+        check_version(header.version)?;
+        let document: Document = serde_json::from_str(json).map_err(invalid)?;
         document.try_into()
+    }
+}
+
+fn check_version(found: u32) -> Result<(), GraphError> {
+    if found == JSON_VERSION {
+        Ok(())
+    } else {
+        Err(GraphError::UnsupportedVersion { found })
     }
 }
 
@@ -138,11 +157,7 @@ impl TryFrom<Document> for Graph {
     type Error = GraphError;
 
     fn try_from(document: Document) -> Result<Self, GraphError> {
-        if document.version != JSON_VERSION {
-            return Err(GraphError::UnsupportedVersion {
-                found: document.version,
-            });
-        }
+        check_version(document.version)?;
         let mut graph = Self::new();
         let mut keys: Vec<NodeKey> = Vec::with_capacity(document.nodes.len());
         for (node, entry) in document.nodes.iter().enumerate() {

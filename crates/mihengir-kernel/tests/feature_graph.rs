@@ -760,6 +760,10 @@ fn json_is_validated() {
             r#"{"version": 2, "nodes": []}"#.to_owned(),
             "E_GRAPH_VERSION",
         ),
+        (
+            r#"{"nodes": [{"op": "fillet", "r": 1}], "version": 2}"#.to_owned(),
+            "E_GRAPH_VERSION",
+        ),
         (nodes(r#"{"op": "teapot"}"#), "E_GRAPH_JSON"),
         (
             nodes(r#"{"op": "sphere", "feature": 1, "radius": 1, "colour": 2}"#),
@@ -856,4 +860,193 @@ fn evaluation_shares_bodies_with_the_cache() {
     let third = evaluate(&mut evaluator, &graph, &[a]);
     assert_eq!(third.stats().evaluated, 1);
     assert_volume(third.body(a).unwrap(), 1.0);
+}
+
+/// A box united with a ball whose proxy alone needs tens of thousands of
+/// triangles.
+fn large_union(graph: &mut Graph, id: u64) -> NodeKey {
+    let block = graph.add(cuboid(id, 10.0, 10.0, 150.0)).unwrap();
+    let ball = graph.add(sphere(id + 1, 50.0)).unwrap();
+    combine(graph, BooleanOp::Union, block, ball)
+}
+
+#[test]
+fn proxies_past_the_budget_end_the_evaluation_before_they_are_made() {
+    let mut graph = Graph::new();
+    let outputs: Vec<NodeKey> = (0..2).map(|i| large_union(&mut graph, 2 * i)).collect();
+    let triangles = Budgets {
+        triangles: 1000,
+        ..Budgets::default()
+    };
+    let memory = Budgets {
+        memory: ByteCount::new(1 << 22),
+        ..Budgets::default()
+    };
+    // Counting gives up at three times the budget.
+    for (budgets, expected) in [
+        (
+            triangles,
+            EvalError::TriangleBudgetExceeded {
+                measured: 3001,
+                limit: 1000,
+            },
+        ),
+        (
+            memory,
+            EvalError::MemoryBudgetExceeded {
+                measured: ByteCount::new(3 * (1 << 22) + 4096),
+                limit: ByteCount::new(1 << 22),
+            },
+        ),
+    ] {
+        let options = EvalOptions::new(&STILL).with_budgets(budgets);
+        let error = Evaluator::default()
+            .evaluate(&graph, &outputs, &options)
+            .unwrap_err();
+        assert_eq!(error, expected);
+    }
+}
+
+#[test]
+fn a_level_is_counted_in_batches() {
+    let mut graph = Graph::new();
+    let part = graph.add(cuboid(1, 10.0, 10.0, 10.0)).unwrap();
+    let tool = graph.add(cuboid(2, 2.0, 2.0, 20.0)).unwrap();
+    let cuts: Vec<NodeKey> = (1..=40)
+        .map(|i| {
+            let tool = moved(&mut graph, tool, 0.1 * f64::from(i), 3.0, -5.0);
+            combine(&mut graph, BooleanOp::Difference, part, tool)
+        })
+        .collect();
+    let batch = evaluate(&mut Evaluator::default(), &graph, &cuts[..16])
+        .stats()
+        .triangles;
+    let options = EvalOptions::new(&STILL).with_budgets(Budgets {
+        triangles: batch / 2,
+        ..Budgets::default()
+    });
+    assert_eq!(
+        Evaluator::default()
+            .evaluate(&graph, &cuts, &options)
+            .unwrap_err(),
+        EvalError::TriangleBudgetExceeded {
+            measured: batch,
+            limit: batch / 2,
+        }
+    );
+}
+
+#[test]
+fn a_count_made_under_a_larger_budget_does_not_hide_a_smaller_one() {
+    let mut graph = Graph::new();
+    let plate = graph.add(cuboid(1, 40.0, 20.0, 4.0)).unwrap();
+    let hole = graph.add(cylinder(2, 2.0, 6.0)).unwrap();
+    let hole = moved(&mut graph, hole, 10.0, 10.0, -1.0);
+    let output = [combine(&mut graph, BooleanOp::Difference, plate, hole)];
+    let needed = evaluate(&mut Evaluator::default(), &graph, &output)
+        .stats()
+        .triangles;
+    for limit in [0, 1, needed / 8, needed / 4, needed / 2, needed - 1, needed] {
+        let options = EvalOptions::new(&STILL).with_budgets(Budgets {
+            triangles: limit,
+            ..Budgets::default()
+        });
+        let mut warm = Evaluator::default();
+        evaluate(&mut warm, &graph, &output);
+        let outcome = |evaluator: &mut Evaluator| {
+            evaluator
+                .evaluate(&graph, &output, &options)
+                .map(|evaluation| answer(&evaluation, &output))
+        };
+        let cold = outcome(&mut Evaluator::default());
+        assert_eq!(cold.is_ok(), limit == needed);
+        assert_eq!(outcome(&mut warm), cold, "limit {limit}");
+    }
+}
+
+#[test]
+fn copies_past_the_memory_budget_are_not_made() {
+    let mut graph = Graph::new();
+    let part = graph.add(cuboid(1, 10.0, 10.0, 10.0)).unwrap();
+    let mut outputs = Vec::new();
+    for i in 1..=200 {
+        outputs.push(moved(&mut graph, part, f64::from(i), 0.0, 0.0));
+    }
+    let mut evaluator = Evaluator::default();
+    let one = evaluate(&mut evaluator, &graph, &[part])
+        .stats()
+        .memory
+        .get();
+    let kept = evaluator.cached_bytes().get();
+    let limit = 10 * one;
+    let options = EvalOptions::new(&STILL).with_budgets(Budgets {
+        memory: ByteCount::new(limit),
+        ..Budgets::default()
+    });
+    let error = evaluator.evaluate(&graph, &outputs, &options).unwrap_err();
+    assert_eq!(error.code(), "E_MEMORY_BUDGET_EXCEEDED");
+    assert_eq!(
+        evaluator.cached_bytes().get(),
+        kept,
+        "no copy of the first batch was made"
+    );
+    // A copy of a body counts, also where a boolean makes it.
+    let far = moved(&mut graph, part, 50.0, 0.0, 0.0);
+    let nothing = combine(&mut graph, BooleanOp::Intersection, part, far);
+    let same = combine(&mut graph, BooleanOp::Difference, part, nothing);
+    let cold = evaluate(&mut Evaluator::default(), &graph, &[same]);
+    let warm = evaluate(&mut evaluator, &graph, &[same]);
+    assert_eq!(warm.stats().memory, cold.stats().memory);
+    assert_volume(cold.body(same).unwrap(), 1000.0);
+}
+
+#[test]
+fn a_motion_out_of_the_model_extent_is_a_failure() {
+    let mut graph = Graph::new();
+    let block = graph.add(cuboid(1, 10.0, 10.0, 10.0)).unwrap();
+    let ball = graph.add(sphere(2, 10.0)).unwrap();
+    let ring = graph
+        .add(Operation::Torus {
+            feature: feature(3),
+            major_radius: mm(5.0),
+            minor_radius: mm(1.0),
+        })
+        .unwrap();
+    let mut outputs = Vec::new();
+    for body in [block, ball, ring] {
+        let near = moved(&mut graph, body, 9e4, -9e4, 0.0);
+        let far = moved(&mut graph, body, 0.0, -2e5, 0.0);
+        let once = moved(&mut graph, body, 1.7e308, 0.0, 0.0);
+        let twice = moved(&mut graph, once, 1.7e308, 0.0, 0.0);
+        outputs.push((near, far, once, twice));
+    }
+    for (near, far, once, twice) in outputs {
+        let evaluation = evaluate(&mut Evaluator::default(), &graph, &[near, far, once, twice]);
+        assert!(evaluation.body(near).is_some());
+        let failed: Vec<(NodeKey, &str)> = evaluation
+            .failures()
+            .iter()
+            .map(|failure| (failure.node, failure.error.code()))
+            .collect();
+        assert_eq!(
+            failed,
+            [(far, "E_OUT_OF_EXTENT"), (once, "E_OUT_OF_EXTENT")]
+        );
+        assert_eq!(evaluation.causes(twice), [once]);
+    }
+}
+
+#[test]
+fn many_failures_with_many_outputs_stay_cheap() {
+    let mut graph = Graph::new();
+    let mut chain = graph.add(sphere(0, -1.0)).unwrap();
+    for id in 1..8192 {
+        let ball = graph.add(sphere(id, -1.0)).unwrap();
+        chain = combine(&mut graph, BooleanOp::Union, chain, ball);
+    }
+    let outputs: Vec<NodeKey> = graph.nodes().map(|(key, _)| key).collect();
+    // Listing the causes of every output here took 33 million keys, 1 GB.
+    let evaluation = evaluate(&mut Evaluator::default(), &graph, &outputs);
+    assert_eq!(evaluation.failures().len(), 8192);
+    assert_eq!(evaluation.causes(chain).len(), 8192);
 }

@@ -61,6 +61,9 @@ pub(super) fn body_bytes(body: &Body) -> u64 {
 pub(super) struct Record {
     /// The proxy triangles of its boolean, zero for other nodes.
     pub triangles: u64,
+    /// The limit the triangles were counted within. Under a smaller one the
+    /// count might have been given up.
+    pub counted_within: u32,
     /// The estimated memory of its body.
     pub body_bytes: u64,
     /// The report of its boolean.
@@ -228,6 +231,7 @@ mod tests {
     fn insert(cache: &mut Cache, id: u64, body_bytes: u64) {
         let record = Record {
             triangles: 0,
+            counted_within: 0,
             body_bytes,
             report: None,
         };

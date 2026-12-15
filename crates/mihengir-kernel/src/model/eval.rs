@@ -10,8 +10,11 @@ use super::cache::{Cache, Record, body_bytes};
 use super::limits::{Budgets, ByteCount, DEFAULT_CACHE_CAPACITY, EvalOptions};
 use super::{Graph, NodeKey, Operation};
 use crate::boolean::{BooleanError, BooleanOp, BooleanReport, boolean, proxy_triangles};
-use crate::math::RigidTransform;
+use crate::geom::Surface;
+use crate::math::{Length, RigidTransform};
+use crate::mesh::{DEFAULT_TRIANGLE_BUDGET, TessellationError};
 use crate::ops::{self, PrimitiveError};
+use crate::tol;
 use crate::topo::Body;
 
 /// The estimated memory a boolean works with, per triangle of its proxies:
@@ -23,12 +26,21 @@ use crate::topo::Body;
 /// counted, reach 6.6 kB (ADR 0022).
 const BYTES_PER_PROXY_TRIANGLE: u64 = 4096;
 
-/// The most nodes computed at the same time.
+/// The number of nodes in a batch, the most computed at the same time.
 ///
 /// The memory estimate may not depend on the number of threads, so it
-/// assumes this many at once, and the evaluator never runs more. Sixteen
-/// keeps the cores of common machines busy.
-const MAX_PARALLEL_NODES: usize = 16;
+/// assumes that a whole batch runs at once. Sixteen keeps the cores of
+/// common machines busy.
+const BATCH_NODES: u32 = 16;
+
+/// How far past the budget the triangles of one operand are counted, as a
+/// multiple of the budget.
+///
+/// The tessellation's own limit also counts triangles outside the trimmed
+/// face and ones that collapse at a pole. There are about as many of either
+/// as of real ones at most, so three times the budget refuses no proxy that
+/// fits.
+const COUNT_MARGIN: u64 = 3;
 
 /// Why a node has no body.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -40,6 +52,15 @@ pub enum NodeError {
     /// A boolean could not be computed or verified.
     #[error(transparent)]
     Boolean(#[from] BooleanError),
+    /// A transform moved its input out of the space a model may take up.
+    #[error("the moved body reaches {reach} from the origin along an axis; the limit is {limit}")]
+    OutOfExtent {
+        /// The largest coordinate of the moved body's vertices and, for
+        /// whole spheres and tori, centres.
+        reach: Length,
+        /// [`tol::MAX_MODEL_EXTENT`].
+        limit: Length,
+    },
 }
 
 impl NodeError {
@@ -50,6 +71,7 @@ impl NodeError {
         match self {
             Self::Primitive(error) => error.code(),
             Self::Boolean(error) => error.code(),
+            Self::OutOfExtent { .. } => "E_OUT_OF_EXTENT",
         }
     }
 }
@@ -101,8 +123,10 @@ pub enum EvalError {
         "the booleans need at least {measured} proxy triangles; the budget is {limit}; hint: combine fewer or smaller curved solids"
     )]
     TriangleBudgetExceeded {
-        /// The triangles of the booleans up to and including those that
-        /// passed the budget; later ones are not counted.
+        /// The triangles of the booleans up to and including the batch that
+        /// passed the budget; later ones are not counted. If a single proxy
+        /// is far larger than the budget, the count at which it was given
+        /// up.
         measured: u64,
         /// The budget.
         limit: u64,
@@ -150,11 +174,22 @@ pub struct EvalStats {
     pub memory: ByteCount,
 }
 
+/// What [`Evaluation::causes`] needs to know about a node.
+#[derive(Clone, Debug)]
+struct Link {
+    key: NodeKey,
+    inputs: [Option<usize>; 2],
+    failed: bool,
+}
+
 /// The result of an evaluation that ran to its end.
 #[derive(Clone, Debug)]
 pub struct Evaluation {
     bodies: BTreeMap<NodeKey, Arc<Body>>,
-    causes: BTreeMap<NodeKey, Vec<NodeKey>>,
+    /// The outputs without a body, by their positions in `links`.
+    missing: BTreeMap<NodeKey, usize>,
+    /// The nodes the outputs are built from; empty if none failed.
+    links: Vec<Link>,
     failures: Vec<NodeFailure>,
     boolean_reports: Vec<(NodeKey, Arc<BooleanReport>)>,
     stats: EvalStats,
@@ -177,9 +212,31 @@ impl Evaluation {
     /// The nodes among [`failures`](Self::failures) that `output` has no
     /// body because of, in the order of the graph: the output itself or
     /// nodes it is built from. Empty if it has a body or was not asked for.
+    ///
+    /// Each call walks the nodes before `output`: the lists of all outputs
+    /// together can be far larger than the graph, so they are not kept.
     #[must_use]
-    pub fn causes(&self, output: NodeKey) -> &[NodeKey] {
-        self.causes.get(&output).map_or(&[], Vec::as_slice)
+    pub fn causes(&self, output: NodeKey) -> Vec<NodeKey> {
+        let Some(&output) = self.missing.get(&output) else {
+            return Vec::new();
+        };
+        let mut reached = vec![false; output + 1];
+        reached[output] = true;
+        let mut causes = Vec::new();
+        for index in (0..=output).rev() {
+            if !reached[index] {
+                continue;
+            }
+            let link = &self.links[index];
+            if link.failed {
+                causes.push(link.key);
+            }
+            for input in link.inputs.into_iter().flatten() {
+                reached[input] = true;
+            }
+        }
+        causes.reverse();
+        causes
     }
 
     /// What each boolean the outputs are built from did to reach its
@@ -238,12 +295,12 @@ impl Evaluator {
     /// Computes the bodies of `outputs`, and of no node they do not need.
     ///
     /// Nodes are grouped by depth: a node comes one level after the deepest
-    /// of its inputs. The nodes of a level are computed in parallel on the
-    /// current rayon thread pool and their results taken in the order of
-    /// the graph. At most 16 nodes run at once, so that the memory estimate
-    /// holds on any number of threads. Before a level's booleans run, the
-    /// triangles of all their proxies are counted against the budget. On a
-    /// platform without threads, rayon runs everything on the calling
+    /// of its inputs. The nodes of a level are taken in the order of the
+    /// graph in batches of 16, and a batch is computed in parallel on the
+    /// current rayon thread pool. Before a batch runs, the proxy triangles
+    /// of its booleans and the bodies it copies are counted against the
+    /// budgets. Counting an operand gives up at three times the budget, so
+    /// that a model that is far too large is refused early. On a platform without threads, rayon runs everything on the calling
     /// thread.
     ///
     /// A node that fails takes down only the nodes built from it. The rest
@@ -269,7 +326,7 @@ impl Evaluator {
         };
         let budgets = &options.budgets;
         let mut nodes = needed(graph, outputs, budgets)?;
-        self.plan(&mut nodes);
+        self.plan(&mut nodes, CountLimit::new(budgets).triangles);
 
         let mut levels: Vec<Vec<usize>> = Vec::new();
         for (index, node) in nodes.iter().enumerate() {
@@ -280,9 +337,12 @@ impl Evaluator {
         }
         let mut stats = EvalStats::default();
         let mut held = 0;
-        for level in &levels {
+        for batch in levels
+            .iter()
+            .flat_map(|level| level.chunks(BATCH_NODES as usize))
+        {
             stop.check()?;
-            self.run_level(&mut nodes, level, &stop, &mut held, &mut stats)?;
+            self.run_batch(&mut nodes, batch, &stop, &mut held, &mut stats)?;
         }
         stop.check()?;
         Ok(finish(nodes, stats))
@@ -290,10 +350,16 @@ impl Evaluator {
 
     /// Decides which nodes to compute, and takes the bodies that are not
     /// from the cache: those of outputs and of inputs of computed nodes.
-    fn plan(&mut self, nodes: &mut [Node]) {
+    ///
+    /// A node whose triangles were counted within more than `count_limit`
+    /// is computed again, since the count may now have to be given up.
+    fn plan(&mut self, nodes: &mut [Node], count_limit: u32) {
         let mut wanted: Vec<bool> = nodes.iter().map(|node| node.output).collect();
         for index in (0..nodes.len()).rev() {
-            let known = self.cache.peek(nodes[index].key);
+            let known = self
+                .cache
+                .peek(nodes[index].key)
+                .filter(|(record, _)| record.counted_within <= count_limit);
             let compute = known.is_none_or(|(_, has_body)| wanted[index] && !has_body);
             if compute {
                 nodes[index].state = State::Pending;
@@ -315,21 +381,28 @@ impl Evaluator {
         }
     }
 
-    /// Computes the pending nodes among `level`.
-    fn run_level(
+    /// Computes the pending nodes among `batch`, nodes of one level.
+    ///
+    /// What is compared with the budgets covers the cached nodes too, and
+    /// batches are cut without regard to the cache, so the outcome does not
+    /// depend on it.
+    fn run_batch(
         &mut self,
         nodes: &mut [Node],
-        level: &[usize],
+        batch: &[usize],
         stop: &Stop<'_>,
         held: &mut u64,
         stats: &mut EvalStats,
     ) -> Result<(), EvalError> {
-        let mut sizes = Vec::new();
+        let budgets = &stop.options.budgets;
+        let limit = CountLimit::new(budgets);
         let mut skipped = Vec::new();
         let mut jobs = Vec::new();
-        for &index in level {
+        // The triangles of each node that has or will have a body.
+        let mut sizes = Vec::new();
+        for &index in batch {
             if let State::Known { record, .. } = &nodes[index].state {
-                sizes.push(record.triangles);
+                sizes.push((index, record.triangles));
                 stats.cached += 1;
             } else if let Some(job) = Job::new(&nodes[index], nodes) {
                 jobs.push((index, job));
@@ -340,51 +413,51 @@ impl Evaluator {
             }
         }
 
-        // First the size of every boolean, then the budgets, then the work.
-        let counted: Vec<Result<Result<u64, BooleanError>, EvalError>> = jobs
-            .par_iter()
-            .map(|(_, job)| {
-                stop.check()?;
-                Ok(job.proxy_triangles())
-            })
-            .collect();
-        let counted = counted.into_iter().collect::<Result<Vec<_>, _>>()?;
-        sizes.extend(counted.iter().flatten());
-        let budgets = &stop.options.budgets;
-        stats.triangles += sizes.iter().sum::<u64>();
+        // First the size of everything, then the budgets, then the work.
+        let counted = count_batch(&jobs, &limit, stop)?;
+        for ((index, _), count) in jobs.iter().zip(&counted) {
+            if let Ok(triangles) = count {
+                sizes.push((*index, *triangles));
+            }
+        }
+        let triangles: u64 = sizes.iter().map(|(_, triangles)| triangles).sum();
+        stats.triangles += triangles;
         if stats.triangles > budgets.triangles {
             return Err(EvalError::TriangleBudgetExceeded {
                 measured: stats.triangles,
                 limit: budgets.triangles,
             });
         }
-        // The most that any nodes of this level can need at the same time.
-        sizes.sort_unstable();
-        let at_once: u64 = sizes.iter().rev().take(MAX_PARALLEL_NODES).sum();
-        let working = at_once.saturating_mul(BYTES_PER_PROXY_TRIANGLE);
-        spend_memory(stats, held.saturating_add(working), budgets)?;
+        let copies: u64 = sizes
+            .iter()
+            .map(|&(index, triangles)| copied_bytes(&nodes[index], triangles, nodes))
+            .sum();
+        let working = triangles.saturating_mul(BYTES_PER_PROXY_TRIANGLE);
+        let needed = held.saturating_add(copies).saturating_add(working);
+        spend_memory(stats, needed, budgets)?;
 
         let jobs: Vec<_> = jobs.into_iter().zip(counted).collect();
-        let mut computed: Vec<Result<State, EvalError>> = Vec::with_capacity(jobs.len());
-        for batch in jobs.chunks(MAX_PARALLEL_NODES) {
-            computed.par_extend(batch.par_iter().map(|((_, job), size)| {
-                stop.check()?;
-                let result = size
-                    .clone()
-                    .map_err(NodeError::from)
-                    .and_then(|triangles| job.run(triangles));
-                Ok(match result {
-                    Ok((record, body)) => State::Known {
-                        record,
-                        body: Some(Arc::new(body)),
-                    },
-                    Err(error) => State::Failed(error),
-                })
-            }));
-        }
-        let indices: Vec<usize> = jobs.into_iter().map(|((index, _), _)| index).collect();
+        let computed: Vec<(usize, Result<State, EvalError>)> = jobs
+            .par_iter()
+            .map(|((index, job), count)| {
+                let result = stop.check().map(|()| {
+                    let result = count
+                        .clone()
+                        .map_err(NodeError::from)
+                        .and_then(|triangles| job.run(triangles, limit.triangles));
+                    match result {
+                        Ok((record, body)) => State::Known {
+                            record,
+                            body: Some(Arc::new(body)),
+                        },
+                        Err(error) => State::Failed(error),
+                    }
+                });
+                (*index, result)
+            })
+            .collect();
         let mut stopped = None;
-        for (index, result) in indices.into_iter().zip(computed) {
+        for (index, result) in computed {
             match result {
                 Ok(outcome) => {
                     if let State::Known {
@@ -408,13 +481,138 @@ impl Evaluator {
         for index in skipped {
             nodes[index].state = State::Skipped;
         }
-        for &index in level {
-            if let State::Known { record, .. } = &nodes[index].state {
-                *held += record.body_bytes;
-            }
+        for &index in batch {
+            *held += nodes[index].body_bytes();
         }
         spend_memory(stats, *held, budgets)
     }
+}
+
+/// Counts the proxy triangles of the jobs of a batch, or ends the evaluation
+/// if one passes `limit`.
+fn count_batch(
+    jobs: &[(usize, Job<'_>)],
+    limit: &CountLimit,
+    stop: &Stop<'_>,
+) -> Result<Vec<Result<u64, BooleanError>>, EvalError> {
+    let count = |job: &Job<'_>, limit| {
+        stop.check()?;
+        Ok(job.proxy_triangles(limit))
+    };
+    // Each count gets a share of the limit while they run side by side.
+    // What does not fit in it is counted again alone, so that the proxies
+    // held while counting do not grow with the batch.
+    let share = limit.triangles / BATCH_NODES;
+    let counted: Vec<Result<_, EvalError>> =
+        jobs.par_iter().map(|(_, job)| count(job, share)).collect();
+    let mut counted = counted.into_iter().collect::<Result<Vec<_>, _>>()?;
+    for ((_, job), counted) in jobs.iter().zip(&mut counted) {
+        if gave_up(counted) {
+            *counted = count(job, limit.triangles)?;
+            // At the default the boolean cannot tessellate the operand
+            // either, which is the failure of this node alone.
+            if gave_up(counted) && limit.triangles < DEFAULT_TRIANGLE_BUDGET {
+                return Err(limit.error(&stop.options.budgets));
+            }
+        }
+    }
+    Ok(counted)
+}
+
+/// Whether the limit of a count was passed.
+const fn gave_up(count: &Result<u64, BooleanError>) -> bool {
+    matches!(
+        count,
+        Err(BooleanError::Tessellation {
+            error: TessellationError::TriangleBudgetExceeded { .. },
+            ..
+        })
+    )
+}
+
+/// How many triangles of one operand are counted before giving up. The same
+/// for a whole evaluation, so that it does not depend on what ran before.
+struct CountLimit {
+    triangles: u32,
+    /// Whether it comes from the memory budget.
+    memory: bool,
+}
+
+impl CountLimit {
+    fn new(budgets: &Budgets) -> Self {
+        let by_memory = budgets.memory.get() / BYTES_PER_PROXY_TRIANGLE;
+        let limit = by_memory
+            .min(budgets.triangles)
+            .saturating_mul(COUNT_MARGIN);
+        Self {
+            // Past the default, the boolean could not tessellate it either.
+            triangles: u32::try_from(limit)
+                .unwrap_or(u32::MAX)
+                .min(DEFAULT_TRIANGLE_BUDGET),
+            memory: by_memory < budgets.triangles,
+        }
+    }
+
+    fn error(&self, budgets: &Budgets) -> EvalError {
+        let measured = u64::from(self.triangles) + 1;
+        if self.memory {
+            EvalError::MemoryBudgetExceeded {
+                measured: ByteCount::new(measured * BYTES_PER_PROXY_TRIANGLE),
+                limit: budgets.memory,
+            }
+        } else {
+            EvalError::TriangleBudgetExceeded {
+                measured,
+                limit: budgets.triangles,
+            }
+        }
+    }
+}
+
+/// The estimated memory of the body that `node` makes by copying its
+/// inputs, known before it runs; zero for a node that computes one.
+/// `triangles` is the count of its proxies.
+fn copied_bytes(node: &Node, triangles: u64, nodes: &[Node]) -> u64 {
+    let [first, second] = node
+        .inputs
+        .map(|input| input.map_or(0, |input| nodes[input].body_bytes()));
+    match node.operation {
+        Operation::Transform { .. } => first,
+        // Without proxies an operand is empty, and the result is a copy.
+        Operation::Boolean { op, .. } if triangles == 0 => match op {
+            BooleanOp::Union => first + second,
+            BooleanOp::Difference => first,
+            BooleanOp::Intersection => 0,
+        },
+        _ => 0,
+    }
+}
+
+/// Checks that a moved body is still within [`tol::MAX_MODEL_EXTENT`], by
+/// its vertices as [`Body::validate`] does, and by the centres of the faces
+/// that have none.
+fn check_extent(body: &Body) -> Result<(), NodeError> {
+    let vertices = body.vertices().map(|(_, vertex)| vertex.point());
+    let centres = body
+        .faces()
+        .filter(|(_, face)| face.loops().is_empty())
+        .filter_map(|(_, face)| match body.surfaces().get(face.surface()) {
+            Some(Surface::Sphere(sphere)) => Some(sphere.frame().origin()),
+            Some(Surface::Torus(torus)) => Some(torus.frame().origin()),
+            _ => None,
+        });
+    let reach = vertices
+        .chain(centres)
+        .flat_map(|point| point.to_mm_dvec3().abs().to_array())
+        // What has overflowed to NaN is out of any extent.
+        .map(|c| if c.is_nan() { f64::INFINITY } else { c })
+        .fold(0.0, f64::max);
+    let limit = tol::MAX_MODEL_EXTENT;
+    if reach > limit.mm() {
+        let reach = Length::from_mm(reach);
+        return Err(NodeError::OutOfExtent { reach, limit });
+    }
+    Ok(())
 }
 
 /// Raises the peak of `stats` to `estimate` and compares it with the budget.
@@ -482,6 +680,14 @@ impl Node {
         self.inputs.into_iter().flatten()
     }
 
+    /// The estimated memory of its body, zero without one.
+    fn body_bytes(&self) -> u64 {
+        match &self.state {
+            State::Known { record, .. } => record.body_bytes,
+            _ => 0,
+        }
+    }
+
     fn body(&self) -> Option<&Body> {
         match &self.state {
             State::Known { body, .. } => body.as_deref(),
@@ -536,18 +742,23 @@ impl<'a> Job<'a> {
         })
     }
 
-    /// The proxy triangles of a boolean; zero for other operations.
-    fn proxy_triangles(&self) -> Result<u64, BooleanError> {
+    /// The proxy triangles of a boolean, counted within `limit`; zero for
+    /// other operations.
+    fn proxy_triangles(&self, limit: u32) -> Result<u64, BooleanError> {
         match self {
-            Self::Boolean(_, first, second) => proxy_triangles(first, second),
+            Self::Boolean(_, first, second) => proxy_triangles(first, second, limit),
             Self::Primitive(_) | Self::Transform(..) => Ok(0),
         }
     }
 
-    fn run(&self, triangles: u64) -> Result<(Record, Body), NodeError> {
+    fn run(&self, triangles: u64, limit: u32) -> Result<(Record, Body), NodeError> {
         let (body, report) = match self {
             Self::Primitive(build) => (build()?, None),
-            Self::Transform(body, transform) => (body.transformed(*transform), None),
+            Self::Transform(body, transform) => {
+                let moved = body.transformed(*transform);
+                check_extent(&moved)?;
+                (moved, None)
+            }
             Self::Boolean(op, first, second) => {
                 let result = boolean(first, second, *op)?;
                 let report = Arc::new(result.report().clone());
@@ -556,6 +767,8 @@ impl<'a> Job<'a> {
         };
         let record = Record {
             triangles,
+            // No proxies, no limit needed.
+            counted_within: if triangles == 0 { 0 } else { limit },
             body_bytes: body_bytes(&body),
             report,
         };
@@ -618,10 +831,18 @@ fn needed(graph: &Graph, outputs: &[NodeKey], budgets: &Budgets) -> Result<Vec<N
 
 /// Collects the results of the nodes, in the order of the graph.
 fn finish(nodes: Vec<Node>, stats: EvalStats) -> Evaluation {
-    let mut causes = BTreeMap::new();
-    for (index, node) in nodes.iter().enumerate() {
-        if matches!(node.state, State::Failed(_) | State::Skipped) && node.output {
-            causes.insert(node.key, causes_of(&nodes, index));
+    let mut missing = BTreeMap::new();
+    let mut links = Vec::new();
+    if nodes.iter().any(|n| matches!(n.state, State::Failed(_))) {
+        for (index, node) in nodes.iter().enumerate() {
+            links.push(Link {
+                key: node.key,
+                inputs: node.inputs,
+                failed: matches!(node.state, State::Failed(_)),
+            });
+            if node.output && !matches!(node.state, State::Known { .. }) {
+                missing.insert(node.key, index);
+            }
         }
     }
     let mut bodies = BTreeMap::new();
@@ -646,30 +867,10 @@ fn finish(nodes: Vec<Node>, stats: EvalStats) -> Evaluation {
     }
     Evaluation {
         bodies,
-        causes,
+        missing,
+        links,
         failures,
         boolean_reports,
         stats,
     }
-}
-
-/// The failed nodes that the node at `output` is built from, itself
-/// included.
-fn causes_of(nodes: &[Node], output: usize) -> Vec<NodeKey> {
-    let mut reached = vec![false; output + 1];
-    reached[output] = true;
-    let mut causes = Vec::new();
-    for index in (0..=output).rev() {
-        if !reached[index] {
-            continue;
-        }
-        if matches!(nodes[index].state, State::Failed(_)) {
-            causes.push(nodes[index].key);
-        }
-        for input in nodes[index].inputs() {
-            reached[input] = true;
-        }
-    }
-    causes.reverse();
-    causes
 }

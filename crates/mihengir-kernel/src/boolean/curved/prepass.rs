@@ -366,6 +366,7 @@ mod tests {
     use super::*;
     use crate::boolean::proxy_triangles;
     use crate::math::{Length, RigidTransform, Vector3};
+    use crate::mesh::DEFAULT_TRIANGLE_BUDGET;
     use crate::ops::{cuboid, cylinder, sphere};
     use crate::topo::FeatureId;
 
@@ -383,7 +384,10 @@ mod tests {
         for tool in tools.map(|tool| tool.transformed(shift)) {
             let prepared = prepare(&plate, &tool, BooleanOp::Difference, true, false)?;
             let expected: usize = prepared.proxies.iter().map(|p| p.triangles().len()).sum();
-            assert_eq!(proxy_triangles(&plate, &tool)?, expected as u64);
+            assert_eq!(
+                proxy_triangles(&plate, &tool, DEFAULT_TRIANGLE_BUDGET)?,
+                expected as u64
+            );
         }
         Ok(())
     }

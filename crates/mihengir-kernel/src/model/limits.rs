@@ -26,6 +26,7 @@ pub const DEFAULT_NODE_BUDGET: usize = 1 << 14;
 /// Booleans handle about 100,000 proxy triangles per second and core
 /// (ADR 0022), so this is what one core does in [`DEFAULT_TIME_BUDGET`].
 /// Unlike time, it is known before a boolean starts.
+/// [`DEFAULT_MEMORY_BUDGET`] allows 2¹⁸ of them in one batch of nodes.
 pub const DEFAULT_TRIANGLE_BUDGET: u64 = 1 << 22;
 
 /// The memory estimate [`Budgets::default`] allows: 1 GiB.
@@ -85,12 +86,17 @@ pub struct Budgets {
     /// Checked before anything is evaluated.
     pub nodes: usize,
     /// The triangles of the proxy meshes of all booleans, as their first
-    /// attempt tessellates both operands. Checked before the booleans they
-    /// belong to run. Retries with refined proxies (ADR 0014) are not
-    /// counted.
+    /// attempt tessellates both operands. Checked for each batch of up to
+    /// 16 nodes before its booleans run. Counting an operand ends at three
+    /// times this budget or the memory budget, which is then passed.
+    /// Retries with refined proxies (ADR 0014) are not counted.
     pub triangles: u64,
     /// The estimated memory of the bodies the evaluation holds and of the
     /// booleans that run at the same time.
+    ///
+    /// Checked for each batch of up to 16 nodes before it runs, with its
+    /// booleans and the bodies it copies, and after it with the bodies it
+    /// made. Counting the triangles is not part of the estimate.
     ///
     /// An estimate from entity and triangle counts, the same on every
     /// platform and for any number of threads; it does not measure the

@@ -15,12 +15,21 @@ use crate::topo::Body;
 /// boolean is then answered without the engine.
 ///
 /// It tessellates the operands as the pre-passes do, which takes about a
-/// fifth of the time of the boolean itself.
+/// fifth of the time of the boolean itself. It gives up at `limit`
+/// triangles per operand, in the sense of
+/// [`TessellationSettings::with_triangle_budget`].
 ///
 /// # Errors
 ///
-/// [`BooleanError::Tessellation`], where the boolean would return it.
-pub(crate) fn proxy_triangles(first: &Body, second: &Body) -> Result<u64, BooleanError> {
+/// [`BooleanError::Tessellation`], where the boolean would return it, or
+/// with [`TessellationError::TriangleBudgetExceeded`] past `limit`.
+///
+/// [`TessellationError::TriangleBudgetExceeded`]: crate::mesh::TessellationError::TriangleBudgetExceeded
+pub(crate) fn proxy_triangles(
+    first: &Body,
+    second: &Body,
+    limit: u32,
+) -> Result<u64, BooleanError> {
     if [first, second].iter().any(|b| b.solids().next().is_none()) {
         return Ok(0);
     }
@@ -46,7 +55,8 @@ pub(crate) fn proxy_triangles(first: &Body, second: &Body) -> Result<u64, Boolea
             }
         }
     } else {
-        let preview = TessellationSettings::new(ChordDeviation::PREVIEW);
+        let preview =
+            TessellationSettings::new(ChordDeviation::PREVIEW).with_triangle_budget(limit);
         for (operand, body) in bodies {
             for p in triangles(operand, body, &preview)?.mesh().positions() {
                 include(p.to_mm_dvec3());
@@ -57,12 +67,12 @@ pub(crate) fn proxy_triangles(first: &Body, second: &Body) -> Result<u64, Boolea
         hi += margin;
     }
     let extent = Length::from_mm((hi - lo).max_element());
-    let settings = TessellationSettings::boolean_proxy(extent).map_err(|error| {
-        BooleanError::Tessellation {
+    let settings = TessellationSettings::boolean_proxy(extent)
+        .map_err(|error| BooleanError::Tessellation {
             operand: Operand::First,
             error,
-        }
-    })?;
+        })?
+        .with_triangle_budget(limit);
     let mut total = 0;
     for (operand, body) in bodies {
         total += triangles(operand, body, &settings)?
@@ -79,6 +89,7 @@ mod tests {
     use super::super::prepass::prepare;
     use super::*;
     use crate::math::{Length, RigidTransform, Vector3};
+    use crate::mesh::DEFAULT_TRIANGLE_BUDGET;
     use crate::ops::cuboid;
     use crate::topo::FeatureId;
 
@@ -93,8 +104,11 @@ mod tests {
             .transformed(RigidTransform::translation(Vector3::from_mm(3.0, 4.0, 0.0)));
         let prepared = prepare(&a, &b, BooleanOp::Difference, true)?;
         let expected: usize = prepared.proxies.iter().map(|p| p.triangles().len()).sum();
-        assert_eq!(proxy_triangles(&a, &b)?, expected as u64);
-        assert_eq!(proxy_triangles(&a, &Body::default())?, 0);
+        assert_eq!(
+            proxy_triangles(&a, &b, DEFAULT_TRIANGLE_BUDGET)?,
+            expected as u64
+        );
+        assert_eq!(proxy_triangles(&a, &Body::default(), 0)?, 0);
         Ok(())
     }
 }
