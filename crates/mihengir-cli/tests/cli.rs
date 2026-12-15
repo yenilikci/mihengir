@@ -328,7 +328,7 @@ fn wrong_usage_gives_2() {
         ),
         (
             &["export", "two.star", "-o", "a.stl"],
-            "`--part`: ball, cube",
+            "more than one part, choose one: ball, cube",
         ),
         (
             &["export", "two.star", "-o", "a.stl", "--part", "x"],

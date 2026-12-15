@@ -62,6 +62,17 @@ pub(crate) enum Command {
         #[command(flatten)]
         limits: LimitArgs,
     },
+    /// Serve the tools `build` and `view` to an MCP client
+    Mcp {
+        #[command(flatten)]
+        limits: LimitArgs,
+    },
+    /// What `mcp` starts to build and draw; its messages are not for people
+    #[command(hide = true)]
+    McpWorker {
+        #[command(flatten)]
+        limits: LimitArgs,
+    },
     /// Draw one part of a script as a PNG image
     View {
         #[command(flatten)]

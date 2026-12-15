@@ -30,7 +30,7 @@ Optional tools used in CI: `cargo-deny` (`cargo deny check`) and `typos` (`typos
 - One logical change per pull request.
 - Kernel changes start with a failing test or corpus case. Every fixed geometry bug adds a regression case.
 - Tolerances live in the kernel's `tol.rs` with a name and a comment. Do not add tolerance literals anywhere else.
-- No `unsafe` code. Every crate forbids it.
+- No `unsafe` code. Every crate forbids it, except that `mihengir-script` only denies it, for one derive of `starlark` ([ADR 0023](docs/src/adr/0023-starlark-front-end.md)).
 - No silent change: a clamp, fallback, no-op or approximation is reported as a diagnostic, never as a quiet success.
 - Public errors are enums with stable codes, not strings.
 - Public items have documentation. `missing_docs` warns, and CI treats warnings as errors.

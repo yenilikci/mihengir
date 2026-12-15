@@ -5,6 +5,9 @@
 //! results in memory. The main thread waits for them a little longer than the
 //! time limit. If it then returns, the process ends with whatever the build is
 //! still doing, and as the build never writes a file, it leaves none behind.
+//!
+//! `check` and `mcp` start processes that work in this way, so they can go on
+//! after a build that does not return.
 
 use std::collections::BTreeMap;
 use std::fmt::Display;
@@ -12,7 +15,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::process;
+use std::process::{self, Command};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
@@ -23,7 +26,7 @@ use mihengir::kernel::mesh::{Tessellation, TessellationSettings, tessellate};
 use mihengir::kernel::model::{Budgets, ByteCount, CancelToken, MonotonicClock};
 use mihengir::kernel::tol::ChordDeviation;
 use mihengir::kernel::topo::Body;
-use mihengir::render::{RenderSettings, View, render};
+use mihengir::render::{RenderSettings, render};
 use mihengir::script::{Limits, Quantity, escaped};
 use mihengir::{Report, Request, Session, io as formats};
 
@@ -64,7 +67,7 @@ pub(crate) struct Target {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Format {
-    Png(View),
+    Png(RenderSettings),
     Stl(ChordDeviation),
     Glb(ChordDeviation),
 }
@@ -79,7 +82,7 @@ pub(crate) struct Product {
     pub(crate) tolerance: f64,
 }
 
-enum Event {
+pub(crate) enum Event {
     Source(io::Result<()>),
     Report(Box<Report>),
     Product(Result<Product, Failure>),
@@ -100,15 +103,22 @@ impl Events {
     /// Takes over Ctrl-C. It works once in a process.
     pub(crate) fn new() -> Result<Self, Failure> {
         let events = Self::detached();
-        let (token, interrupt) = (events.cancellation.clone(), events.sender.clone());
-        on_interrupt(token, move || {
-            // Nobody listens at the end of the command.
-            let _ = interrupt.send(Event::Interrupted);
-        })?;
+        on_interrupt(events.cancellation.clone(), events.interrupter())?;
         Ok(events)
     }
 
-    fn detached() -> Self {
+    /// Ends the build from another thread.
+    pub(crate) fn interrupter(&self) -> impl Fn() + Send + 'static {
+        let (token, sender) = (self.cancellation.clone(), self.sender.clone());
+        move || {
+            token.cancel();
+            // Nobody listens after the end of the build.
+            let _ = sender.send(Event::Interrupted);
+        }
+    }
+
+    /// Without Ctrl-C.
+    pub(crate) fn detached() -> Self {
         let (sender, receiver) = mpsc::channel();
         Self {
             sender,
@@ -183,34 +193,52 @@ pub(crate) fn run(
     job: Job,
 ) -> (Option<Report>, Result<Option<Product>, Failure>) {
     let mut report = None;
-    let result = follow(events, job, &mut report);
+    let name = escaped(&job.name);
+    let wait = Wait {
+        time: job.limits.time_limit,
+        reading_is_limited: job.reading_is_limited,
+        has_target: job.target.is_some(),
+    };
+    let result = follow(events, &name, wait, &mut report, move |sender, token| {
+        work(&job, sender, token);
+    });
     (report, result)
 }
 
-fn follow(
+/// What to wait for, and for how long.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Wait {
+    pub(crate) time: Duration,
+    pub(crate) reading_is_limited: bool,
+    /// Whether a file follows a report that is ok.
+    pub(crate) has_target: bool,
+}
+
+/// Runs `work` on a thread of its own and waits for what it sends.
+pub(crate) fn follow(
     events: &mut Events,
-    job: Job,
+    name: &str,
+    wait: Wait,
     built: &mut Option<Report>,
+    work: impl FnOnce(&Sender<Event>, CancelToken) + Send + 'static,
 ) -> Result<Option<Product>, Failure> {
-    let name = escaped(&job.name);
     // A year is as good as no limit, and the sum cannot overflow.
-    let time = job.limits.time_limit.min(Duration::from_secs(1 << 25));
-    let has_target = job.target.is_some();
+    let time = wait.time.min(Duration::from_secs(1 << 25));
     let sender = events.sender.clone();
     let cancellation = events.cancellation.clone();
-    if job.reading_is_limited {
+    if wait.reading_is_limited {
         events.deadline = Some(Instant::now() + time);
     }
     thread::Builder::new()
         .name("build".to_owned())
         .spawn(move || {
-            let work = AssertUnwindSafe(|| work(&job, &sender, cancellation));
+            let work = AssertUnwindSafe(|| work(&sender, cancellation));
             if catch_unwind(work).is_err() {
                 let _ = sender.send(Event::Panicked);
             }
         })
         .map_err(|error| Failure::new(Exit::Io, format!("cannot start a thread: {error}")))?;
-    collect(events, &name, time, has_target, built)
+    collect(events, name, time, wait.has_target, built)
 }
 
 /// Waits for what the thread sends, within the time limit.
@@ -228,7 +256,10 @@ fn collect(
             Event::Source(Ok(())) => {
                 let limit = Instant::now() + time;
                 end = Some(limit);
-                events.deadline = Some(limit + GRACE);
+                // An interruption has set an earlier one.
+                if !events.is_interrupted() {
+                    events.deadline = Some(limit + GRACE);
+                }
             }
             Event::Source(Err(error)) => {
                 let message = format!("cannot read `{name}`: {error}");
@@ -283,14 +314,25 @@ fn work(job: &Job, sender: &Sender<Event>, cancellation: CancelToken) {
         }
     };
     let _ = sender.send(Event::Source(Ok(())));
-    let memory = u64::from(job.limits.memory_limit) << 20;
-    let mut request =
-        Request::new(Arc::new(MonotonicClock::new())).with_source(job.name.clone(), text);
+    let mut request = request(job.limits, cancellation).with_source(job.name.clone(), text);
     request.params = job
         .params
         .iter()
         .map(|(name, value)| (name.clone(), Some(*value)))
         .collect();
+    let report = Session::new().build(&request);
+    let target = job.target.as_ref().filter(|_| report.is_ok());
+    let _ = sender.send(Event::Report(Box::new(report.clone())));
+    if let Some(target) = target {
+        let _ = sender.send(Event::Product(produce(&report, target, job.limits)));
+    }
+}
+
+/// A request with these limits that changes nothing.
+pub(crate) fn request(given: LimitArgs, cancellation: CancelToken) -> Request {
+    let limits = Limits::default();
+    let memory = bytes(given);
+    let mut request = Request::new(Arc::new(MonotonicClock::new()));
     request.cancellation = cancellation;
     request.limits = Limits {
         heap_bytes: limits
@@ -299,16 +341,16 @@ fn work(job: &Job, sender: &Sender<Event>, cancellation: CancelToken) {
         ..limits
     };
     request.budgets = Budgets {
-        wall_time: job.limits.time_limit,
+        wall_time: given.time_limit,
         memory: ByteCount::new(memory),
         ..Budgets::default()
     };
-    let report = Session::new().build(&request);
-    let target = job.target.as_ref().filter(|_| report.is_ok());
-    let _ = sender.send(Event::Report(Box::new(report.clone())));
-    if let Some(target) = target {
-        let _ = sender.send(Event::Product(produce(&report, target, memory)));
-    }
+    request
+}
+
+/// The memory limit in bytes.
+fn bytes(limits: LimitArgs) -> u64 {
+    u64::from(limits.memory_limit) << 20
 }
 
 /// The text of the script. Of a longer one than scripts may be, it reads only
@@ -328,6 +370,18 @@ fn read(path: &Path, limit: usize) -> io::Result<String> {
     String::from_utf8(bytes).map_err(|_| io::Error::other("it is not UTF-8 text"))
 }
 
+/// This program with one of its hidden commands, which is under the limits.
+pub(crate) fn this_program(command: &str, limits: LimitArgs) -> io::Result<Command> {
+    let mut program = Command::new(std::env::current_exe()?);
+    program
+        .arg(command)
+        .arg("--time-limit")
+        .arg(limits.time_limit.as_secs_f64().to_string())
+        .arg("--memory-limit")
+        .arg(limits.memory_limit.to_string());
+    Ok(program)
+}
+
 pub(crate) fn is_stdin(path: &Path) -> bool {
     path.as_os_str() == "-"
 }
@@ -342,7 +396,12 @@ pub(crate) fn file_name(path: &Path) -> String {
 }
 
 /// Makes the content of the file from the part that was asked for.
-fn produce(report: &Report, target: &Target, memory: u64) -> Result<Product, Failure> {
+pub(crate) fn produce(
+    report: &Report,
+    target: &Target,
+    limits: LimitArgs,
+) -> Result<Product, Failure> {
+    let memory = bytes(limits);
     let names = || {
         let names: Vec<_> = report
             .parts
@@ -355,7 +414,7 @@ fn produce(report: &Report, target: &Target, memory: u64) -> Result<Product, Fai
         (_, []) => return Err(Failure::new(Exit::Failed, "the script names no part")),
         (None, [part]) => part,
         (None, _) => {
-            let message = format!("choose one part with `--part`: {}", names());
+            let message = format!("the script has more than one part, choose one: {}", names());
             return Err(Failure::new(Exit::Usage, message));
         }
         (Some(name), parts) => parts
@@ -367,12 +426,12 @@ fn produce(report: &Report, target: &Target, memory: u64) -> Result<Product, Fai
             })?,
     };
     let Some(solid) = &part.solid else {
-        return Err(Failure::new(Exit::Internal, "the part was not built"));
+        let message = format!("the part `{}` was not built", escaped(&part.name));
+        return Err(Failure::new(Exit::Failed, message));
     };
     let mut bytes = Vec::new();
     let (format, tolerance) = match target.format {
-        Format::Png(view) => {
-            let settings = RenderSettings::new().with_view(view);
+        Format::Png(settings) => {
             let image = u64::from(settings.width()) * u64::from(settings.height());
             let left = memory.saturating_sub(image * BYTES_PER_PIXEL);
             render(&solid.body, &settings.with_triangle_budget(triangles(left)))
