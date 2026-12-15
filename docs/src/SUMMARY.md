@@ -13,6 +13,8 @@
 # Reference
 
 - [Reference](reference/README.md)
+  - [Cheat sheet](reference/cheat-sheet.md)
+  - [Builtins](reference/builtins.md)
 
 # Explanation
 
@@ -46,3 +48,4 @@
   - [0022 Feature graph and evaluator](adr/0022-feature-graph-and-evaluator.md)
   - [0023 Starlark front-end](adr/0023-starlark-front-end.md)
   - [0024 Curved faces cut through their axis](adr/0024-curved-faces-cut-through-their-axis.md)
+  - [0025 Names and rules of the builtins](adr/0025-names-and-rules-of-the-builtins.md)

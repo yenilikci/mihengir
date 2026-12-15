@@ -42,7 +42,7 @@ Every Starlark value type must implement `ProvidesStaticType`, an `unsafe` trait
 - A struct that needs the derive sits in a module of its own with `#![expect(unsafe_code)]`. The module holds the struct and its derives, and no functions.
 - There is no handwritten `unsafe`. A test checks that for every Rust file of the crate, checks what the modules contain, and counts them, so that a new one is a deliberate change.
 
-There are two such modules, for `Quantity` and `Context`. Reopen this, and go back to `forbid`, when `starlark` offers a safe way or marks the derive's output so that the lint skips it.
+There were two such modules, for `Quantity` and `Context`; ADR 0025 adds four. Reopen this, and go back to `forbid`, when `starlark` offers a safe way or marks the derive's output so that the lint skips it.
 
 ### The file extension is `.star`
 
@@ -82,7 +82,7 @@ Starlark's own checks run only every 1000 steps. In 1000 steps a loop can double
 | Nesting of the source | 100 levels | Before parsing, by a count that a test compares with the parsed tree |
 | Length of a `range` | 100,000 | Exactly |
 
-The nesting limit exists because the parser and the compiler recurse. Without it, an expression with a few hundred `+` ends the process in a debug build. The scan reads the tokens of the parser's own lexer, `starlark_syntax::lexer`, so the two cannot disagree on strings, line breaks or f-strings. A bracket, a list element or a statement is as deep as all its own tokens that may nest and its deepest inner bracket together, so the count can be too high: `a*b + c*d` counts three operators, not two. Statements count as well: an indented block is two levels, and each line starts with the levels its statement can need, so an expression at the top of a script has 94 left.
+The nesting limit exists because the parser and the compiler recurse. Without it, an expression with a few hundred `+` ends the process in a debug build. A bracket that is never closed also makes flat source look deep, so the part before that point is parsed, and a syntax error in it is reported instead. The scan reads the tokens of the parser's own lexer, `starlark_syntax::lexer`, so the two cannot disagree on strings, line breaks or f-strings. A bracket, a list element or a statement is as deep as all its own tokens that may nest and its deepest inner bracket together, so the count can be too high: `a*b + c*d` counts three operators, not two. Statements count as well: an indented block is two levels, and each line starts with the levels its statement can need, so an expression at the top of a script has 94 left.
 
 Two tests check the count. One nests every form of expression on its own and with each other one. The other writes 5,000 random sources from the grammar, parses each on a large stack, and fails if the count is lower than the depth of the syntax tree, where each `for` of a comprehension also counts as a level because the compiler nests them. It cannot see brackets that only group, because the tree does not hold them, and it leaves out `load`, `return` and type annotations. It is evidence, not a proof.
 
@@ -103,6 +103,6 @@ A host that runs scripts from people it does not trust must run them in a separa
 
 - A script reports all its undefined names, and all its `load` statements, at once. Builtins can record a diagnostic with `Context::report` and go on, so that one build reports several errors.
 - A new typed error anywhere in the workspace needs an entry in the registry in the same pull request.
-- `starlark` turns on the feature `arbitrary_precision` of `serde_json`, and Cargo turns it on for every crate of the same build. serde then cannot read an `f64` inside an internally tagged or untagged enum, or next to `flatten`. The JSON form of the feature graph (ADR 0022) has such an enum, so it reads its numbers through `serde_json::Number`; the form is unchanged. New types of these kinds that are read from JSON need the same. A test of one crate alone does not show the fault, a test of the workspace does.
+- `starlark` turns on the feature `arbitrary_precision` of `serde_json`, and Cargo turns it on for every crate of the same build. serde then cannot read an `f64` inside an internally tagged or untagged enum, or next to `flatten`. The JSON form of the feature graph (ADR 0022) has such an enum, so it reads each field as its own type first; the form is unchanged. New types of these kinds that are read from JSON need the same. A test of one crate alone does not show the fault, a test of the workspace does.
 - Each `starlark` update needs a review of the hook, the tokens in the nesting scan, the error texts, the four advisories and the `unsafe` exception.
 - M2.3 adds its builtins to the same globals. Each new value type adds one module to the `unsafe` exception and raises the count in the test.

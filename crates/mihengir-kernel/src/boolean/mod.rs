@@ -25,6 +25,7 @@ mod rebuild;
 mod verify;
 
 pub use contracts::ContractViolation;
+pub(crate) use curved::ExactSolid;
 pub use engine::{BooleanError, BooleanOp, MeshBoolean, Operand, mesh_boolean};
 pub(crate) use estimate::proxy_triangles;
 pub use pipeline::{

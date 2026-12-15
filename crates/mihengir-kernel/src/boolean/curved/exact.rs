@@ -14,6 +14,7 @@
 //! Seam edges do not count: they are inside their face.
 
 use std::collections::BTreeSet;
+use std::convert::Infallible;
 
 use glam::DVec3;
 
@@ -173,9 +174,9 @@ pub(super) struct ExactFace {
 
 /// A body as exact faces for classification.
 #[derive(Clone, Debug)]
-pub(super) struct ExactSolid {
-    pub faces: Vec<ExactFace>,
-    pub edges: Vec<ExactEdge>,
+pub(crate) struct ExactSolid {
+    pub(super) faces: Vec<ExactFace>,
+    pub(super) edges: Vec<ExactEdge>,
     pub lo: DVec3,
     pub hi: DVec3,
 }
@@ -183,6 +184,20 @@ pub(super) struct ExactSolid {
 /// A loop that cannot be traced in its face's parameter plane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Untraceable;
+
+/// Why [`ExactSolid::build`] ended early.
+enum Stop<E> {
+    /// The first face that is not usable.
+    Face(FaceId),
+    /// The check said so.
+    Check(E),
+}
+
+impl<E> From<FaceId> for Stop<E> {
+    fn from(face: FaceId) -> Self {
+        Self::Face(face)
+    }
+}
 
 impl ExactSolid {
     /// The faces of `body`, each with the bounding box `boxes` gives for it,
@@ -192,8 +207,25 @@ impl ExactSolid {
     ///
     /// The first face whose loops cannot be traced in its parameter plane.
     pub fn new(body: &Body, boxes: &[(DVec3, DVec3)]) -> Result<Self, FaceId> {
+        match Self::build(body, boxes, true, &|| Ok::<_, Infallible>(())) {
+            Ok(solid) => Ok(solid),
+            Err(Stop::Face(face)) => Err(face),
+            Err(Stop::Check(never)) => match never {},
+        }
+    }
+
+    /// As [`Self::new`], asking `check` before every edge and face whether to
+    /// go on. Unless `strict`, a face whose loops cannot be traced is kept as
+    /// one that [`Self::face_holds`] cannot answer for.
+    fn build<E>(
+        body: &Body,
+        boxes: &[(DVec3, DVec3)],
+        strict: bool,
+        check: &dyn Fn() -> Result<(), E>,
+    ) -> Result<Self, Stop<E>> {
         let mut edges = Vec::new();
         for (_, edge) in body.edges() {
+            check().map_err(Stop::Check)?;
             let range = edge.range();
             let mut lo = DVec3::splat(f64::INFINITY);
             let mut hi = DVec3::splat(f64::NEG_INFINITY);
@@ -224,6 +256,7 @@ impl ExactSolid {
         let mut lo = DVec3::splat(f64::INFINITY);
         let mut hi = DVec3::splat(f64::NEG_INFINITY);
         for (id, face) in body.faces() {
+            check().map_err(Stop::Check)?;
             let surface = body.surfaces().get(face.surface()).ok_or(id)?.clone();
             let mut loops = Vec::new();
             let mut uses: Vec<usize> = Vec::new();
@@ -258,16 +291,16 @@ impl ExactSolid {
                 lo: flo,
                 hi: fhi,
             };
-            exact.traces = exact
-                .loops
-                .iter()
-                .map(|l| exact.trace(l, &edges))
-                .collect::<Result<_, _>>()
-                .map_err(|Untraceable| id)?;
-            exact.whole = exact.traces.first().is_none_or(Option::is_none);
-            if exact.traces.iter().skip(1).any(Option::is_none) {
-                return Err(id);
+            let traces: Result<Vec<_>, _> =
+                exact.loops.iter().map(|l| exact.trace(l, &edges)).collect();
+            let usable = traces.is_ok_and(|traces| {
+                exact.traces = traces;
+                exact.traces.iter().skip(1).all(Option::is_some)
+            });
+            if strict && !usable {
+                return Err(id.into());
             }
+            exact.whole = !usable || exact.traces.first().is_none_or(Option::is_none);
             faces.push(exact);
         }
         Ok(Self {
@@ -276,6 +309,39 @@ impl ExactSolid {
             lo,
             hi,
         })
+    }
+
+    /// The faces of `body` for [`Self::face_holds`] alone, without boxes. It
+    /// has no answer for a face whose loops cannot be traced.
+    ///
+    /// # Errors
+    ///
+    /// That of `check`, which is asked before every edge and face.
+    pub fn trims<E>(body: &Body, check: &dyn Fn() -> Result<(), E>) -> Result<Self, E> {
+        let everywhere = (DVec3::NEG_INFINITY, DVec3::INFINITY);
+        let boxes = vec![everywhere; body.faces().count()];
+        match Self::build(body, &boxes, false, check) {
+            Ok(solid) => Ok(solid),
+            Err(Stop::Check(error)) => Err(error),
+            // A face that refers to something missing: no answer for any.
+            Err(Stop::Face(_)) => Ok(Self {
+                faces: Vec::new(),
+                edges: Vec::new(),
+                lo: everywhere.0,
+                hi: everywhere.1,
+            }),
+        }
+    }
+
+    /// Whether `p`, a point on the surface of the `face`-th face, lies inside
+    /// the face: `None` if it lies within the membership tolerance of an edge,
+    /// or the face's loops do not tell.
+    pub fn face_holds(&self, face: usize, p: DVec3) -> Option<bool> {
+        let face = self.faces.get(face)?;
+        if face.whole && !face.loops.is_empty() {
+            return None;
+        }
+        face.contains(self, p)
     }
 
     /// Whether `p` lies inside the solid: `None` if it lies within the

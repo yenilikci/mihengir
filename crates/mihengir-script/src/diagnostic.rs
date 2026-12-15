@@ -41,6 +41,15 @@ pub struct Span {
     pub end_column: usize,
 }
 
+impl Span {
+    /// Whether `other` lies within this.
+    pub(crate) fn contains(&self, other: &Self) -> bool {
+        self.file == other.file
+            && (self.line, self.column) <= (other.line, other.column)
+            && (other.end_line, other.end_column) <= (self.end_line, self.end_column)
+    }
+}
+
 impl From<&FileSpan> for Span {
     fn from(span: &FileSpan) -> Self {
         let range = span.resolve_span();

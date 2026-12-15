@@ -1118,7 +1118,9 @@ name = "mihengir-script"
 version = "0.0.0"
 dependencies = [
  "allocative",
+ "blake3",
  "getrandom",
+ "glam 0.34.3",
  "insta",
  "mihengir-kernel",
  "proptest",

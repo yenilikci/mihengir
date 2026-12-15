@@ -23,6 +23,7 @@ use starlark::{Error, starlark_simple_value};
 
 use crate::codes;
 use crate::diagnostic::{Diagnostic, Number};
+use crate::values::{Approx, Failed, misplaced_approx};
 
 /// What a quantity measures, as exponents of length and angle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Allocative, StarlarkPagable)]
@@ -286,10 +287,22 @@ impl<'v> StarlarkValue<'v> for Quantity {
     }
 
     fn equals(&self, other: Value<'v>) -> starlark::Result<bool> {
+        if let Some(failed) = Failed::from_value(other) {
+            failed.compared();
+            return Ok(false);
+        }
+        if Approx::from_value(other).is_some() {
+            return Err(Error::new_native(misplaced_approx()));
+        }
         Ok(Self::from_value(other) == Some(self))
     }
 
+    // A value that has failed makes the result fail too, without another
+    // problem.
     fn compare(&self, other: Value<'v>) -> starlark::Result<Ordering> {
+        if let Some(failed) = Failed::from_value(other) {
+            return Ok(failed.compared());
+        }
         let other = self.same_dimension("compare", other, false)?;
         Ok(self.value.total_cmp(&other.value))
     }
@@ -303,6 +316,9 @@ impl<'v> StarlarkValue<'v> for Quantity {
     }
 
     fn add(&self, other: Value<'v>, heap: Heap<'v>) -> Option<starlark::Result<Value<'v>>> {
+        if Failed::from_value(other).is_some() {
+            return Some(Ok(other));
+        }
         Some(
             self.same_dimension("+", other, false)
                 .and_then(|other| finish(self.value + other.value, Some(self.dimension), heap)),
@@ -310,6 +326,9 @@ impl<'v> StarlarkValue<'v> for Quantity {
     }
 
     fn radd(&self, other: Value<'v>, heap: Heap<'v>) -> Option<starlark::Result<Value<'v>>> {
+        if Failed::from_value(other).is_some() {
+            return Some(Ok(other));
+        }
         Some(
             self.same_dimension("+", other, true)
                 .and_then(|other| finish(other.value + self.value, Some(self.dimension), heap)),
@@ -317,11 +336,17 @@ impl<'v> StarlarkValue<'v> for Quantity {
     }
 
     fn sub(&self, other: Value<'v>, heap: Heap<'v>) -> starlark::Result<Value<'v>> {
+        if Failed::from_value(other).is_some() {
+            return Ok(other);
+        }
         let other = self.same_dimension("-", other, false)?;
         finish(self.value - other.value, Some(self.dimension), heap)
     }
 
     fn mul(&self, other: Value<'v>, heap: Heap<'v>) -> Option<starlark::Result<Value<'v>>> {
+        if Failed::from_value(other).is_some() {
+            return Some(Ok(other));
+        }
         let other = match Self::read(other) {
             Ok(other) => other?,
             Err(diagnostic) => return Some(Err(Error::new_native(diagnostic))),
@@ -338,6 +363,9 @@ impl<'v> StarlarkValue<'v> for Quantity {
     }
 
     fn div(&self, other: Value<'v>, heap: Heap<'v>) -> starlark::Result<Value<'v>> {
+        if Failed::from_value(other).is_some() {
+            return Ok(other);
+        }
         let Some(divisor) = Self::read(other).map_err(Error::new_native)? else {
             return starlark::values::ValueError::unsupported_with(self, "/", other);
         };
@@ -356,7 +384,7 @@ impl<'v> StarlarkValue<'v> for Quantity {
 }
 
 /// The unit constants: name, value in millimetres and degrees, dimension.
-const UNITS: &[(&str, f64, Dimension)] = &[
+pub(crate) const UNITS: &[(&str, f64, Dimension)] = &[
     ("mm", 1.0, Dimension::LENGTH),
     ("cm", 10.0, Dimension::LENGTH),
     ("m", 1e3, Dimension::LENGTH),

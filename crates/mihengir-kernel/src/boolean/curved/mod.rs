@@ -28,7 +28,7 @@ mod verify;
 
 use glam::DVec3;
 
-use self::exact::ExactSolid;
+pub(crate) use self::exact::ExactSolid;
 use self::prepass::{Prepared, prepare};
 use self::verify::Solids;
 use super::contracts::check_volume;
