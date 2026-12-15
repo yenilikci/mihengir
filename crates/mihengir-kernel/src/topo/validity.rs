@@ -92,8 +92,10 @@ impl Body {
     /// Steps 1 to 6 make each shell a closed, oriented 2-manifold; steps 7
     /// to 11 compare the topology with the geometry within
     /// [`tol::LINEAR_RESOLUTION`]; steps 12 to 14 place loops, faces and
-    /// shells relative to each other (ADR 0013, ADR 0017). Within a step, entities are
-    /// checked in id order.
+    /// shells relative to each other (ADR 0013, ADR 0017). A body that is
+    /// one whole sphere or torus has no two faces or shells to compare, so
+    /// steps 13 and 14 pass without a tessellation. Within a step, entities
+    /// are checked in id order.
     ///
     /// Not checked here: the orientation of a loop that passes through two
     /// or more singular points of its surface, such as both poles of a
@@ -128,7 +130,28 @@ impl Body {
         let polygons = self.check_loop_orientation()?;
         self.check_shell_orientation()?;
         self.check_loop_layout(&polygons)?;
+        if self.is_one_closed_face() {
+            return Ok(());
+        }
         Proxy::checked(self)?.check_containment(self)
+    }
+
+    /// Whether the body is a single face that covers a whole sphere or
+    /// torus. Such a surface does not meet itself: a [`Torus`] is always a
+    /// ring torus. Steps 13 and 14 compare different faces and different
+    /// shells, so they have nothing to do, and the tessellation they would
+    /// make grows with the body without bound.
+    ///
+    /// [`Torus`]: crate::geom::Torus
+    fn is_one_closed_face(&self) -> bool {
+        let [face] = self.faces.as_slice() else {
+            return false;
+        };
+        face.loops.is_empty()
+            && matches!(
+                self.surfaces.get(face.surface),
+                Some(Surface::Sphere(_) | Surface::Torus(_))
+            )
     }
 
     fn surface_of(&self, face: &Face) -> Result<&Surface, TopoError> {

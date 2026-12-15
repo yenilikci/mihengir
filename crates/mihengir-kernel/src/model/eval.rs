@@ -301,8 +301,8 @@ impl Evaluator {
     /// of its booleans and the bodies it copies are counted against the
     /// budgets. Counting an operand gives up at three times the budget, and
     /// the time budget and cancellation interrupt it. A node that runs is
-    /// not interrupted, and what a large primitive costs is not counted. On
-    /// a platform without threads, rayon runs everything on the calling
+    /// not interrupted, and the check of a boolean's result is not counted.
+    /// On a platform without threads, rayon runs everything on the calling
     /// thread.
     ///
     /// A node that fails takes down only the nodes built from it. The rest

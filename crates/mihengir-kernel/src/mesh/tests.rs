@@ -220,8 +220,15 @@ fn one_round_of_refinement_stops_at_the_budget() {
     for body in [
         ops::sphere(FeatureId::new(1), mm(10.0)).unwrap(),
         ops::torus(FeatureId::new(1), mm(20.0), mm(5.0)).unwrap(),
+        // Trimmed faces: a side that is cut into many rows.
+        ops::cylinder(FeatureId::new(1), mm(20.0), mm(60.0)).unwrap(),
     ] {
-        let (checks, passed) = checks(&body, finest, budget);
+        let settings = if body.faces().count() == 1 {
+            finest
+        } else {
+            finest.with_max_edge(mm(0.3)).unwrap()
+        };
+        let (checks, passed) = checks(&body, settings, budget);
         assert!(passed);
         // Without the bound, one round inserts many times as many
         // vertices. With it, the triangles tested and the vertices inserted

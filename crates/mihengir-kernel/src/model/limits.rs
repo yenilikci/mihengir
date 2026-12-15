@@ -96,8 +96,8 @@ pub struct Budgets {
     ///
     /// Checked for each batch of up to 16 nodes before it runs, with its
     /// booleans and the bodies it copies, and after it with the bodies it
-    /// made. Counting the triangles and checking large
-    /// primitives are not part of the estimate.
+    /// made. Counting the triangles and checking the
+    /// result of a boolean are not part of the estimate.
     ///
     /// An estimate from entity and triangle counts, the same on every
     /// platform and for any number of threads; it does not measure the

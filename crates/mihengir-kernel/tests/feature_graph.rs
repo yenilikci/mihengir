@@ -1117,6 +1117,31 @@ fn a_motion_out_of_the_model_extent_is_a_failure() {
     }
 }
 
+/// The largest whole spheres and tori: checking them by tessellation took
+/// 28 s and 600 MB for a sphere of radius 4 m, outside every budget.
+#[test]
+fn the_largest_closed_primitives_are_built_at_once() {
+    let mut graph = Graph::new();
+    let outputs: Vec<NodeKey> = (0..16)
+        .map(|id| {
+            let operation = if id % 2 == 0 {
+                sphere(id, 9e4)
+            } else {
+                Operation::Torus {
+                    feature: feature(id),
+                    major_radius: mm(6e4),
+                    minor_radius: mm(3e4),
+                }
+            };
+            graph.add(operation).unwrap()
+        })
+        .collect();
+    let evaluation = evaluate(&mut Evaluator::default(), &graph, &outputs);
+    for output in outputs {
+        assert_eq!(evaluation.body(output).unwrap().check(), Ok(()));
+    }
+}
+
 #[test]
 fn a_long_chain_of_motions_keeps_a_body_valid() {
     let mut graph = Graph::new();

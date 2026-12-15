@@ -1,5 +1,6 @@
 //! Tessellation of a body into a closed triangle mesh (plan section 3.1).
 
+use core::cell::Cell;
 use core::f64::consts::TAU;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -313,14 +314,13 @@ pub fn tessellate(
     tessellate_while(body, settings, &|| Ok(()))
 }
 
-/// How many triangles are tested or vertices inserted between two calls of
-/// the check of [`tessellate_while`]: rare enough to cost nothing, and a few
-/// milliseconds of work.
+/// How many triangles are visited or vertices inserted between two calls of
+/// the check of [`tessellate_while`]: rare enough to cost nothing.
 pub(crate) const WORK_PER_CHECK: u32 = 1 << 10;
 
-/// [`tessellate`], which asks `check` every [`WORK_PER_CHECK`] steps of the
-/// refinement and before every face whether to go on, and ends with its
-/// error if not.
+/// [`tessellate`], which asks `check` every [`WORK_PER_CHECK`] steps, before
+/// every face and before the final check of the mesh whether to go on, and
+/// ends with its error if not.
 pub(crate) fn tessellate_while<E: From<TessellationError>>(
     body: &Body,
     settings: &TessellationSettings,
@@ -328,7 +328,7 @@ pub(crate) fn tessellate_while<E: From<TessellationError>>(
 ) -> Result<Tessellation, E> {
     let mut out = Output {
         check,
-        work: 0,
+        work: Cell::new(0),
         settings: *settings,
         positions: body.vertices().map(|(_, v)| v.point()).collect(),
         triangles: Vec::new(),
@@ -363,7 +363,7 @@ pub(crate) fn tessellate_while<E: From<TessellationError>>(
     // its own, until no face shares a diagonal.
     let mut chords: BTreeMap<u32, BTreeSet<(u32, u32)>> = BTreeMap::new();
     loop {
-        let shared = out.shared_diagonals();
+        let shared = out.shared_diagonals()?;
         if shared.is_empty() {
             break;
         }
@@ -383,6 +383,7 @@ pub(crate) fn tessellate_while<E: From<TessellationError>>(
             }
         }
     }
+    check()?;
     let mesh = TriMesh::new(out.positions, out.triangles, out.tags)
         .and_then(|mesh| mesh.check_closed_manifold().map(|()| mesh))
         .map_err(TessellationError::from)?;
@@ -427,11 +428,14 @@ impl HasPosition for PlaneVertex {
 
 type Plane = ConstrainedDelaunayTriangulation<PlaneVertex>;
 
+/// A diagonal between two mesh vertices, with the tag of its face.
+type Diagonal = (u32, (u32, u32));
+
 /// The mesh under construction.
 struct Output<'a, E> {
     check: &'a dyn Fn() -> Result<(), E>,
-    /// The steps of the refinement so far, wrapping.
-    work: u32,
+    /// The steps so far, wrapping.
+    work: Cell<u32>,
     settings: TessellationSettings,
     positions: Vec<Point3>,
     triangles: Vec<[u32; 3]>,
@@ -440,11 +444,11 @@ struct Output<'a, E> {
 }
 
 impl<E: From<TessellationError>> Output<'_, E> {
-    /// Counts a step of the refinement and asks now and then whether to go
+    /// Counts a step of the work and asks now and then whether to go
     /// on.
-    fn step(&mut self) -> Result<(), E> {
-        self.work = self.work.wrapping_add(1);
-        if self.work.is_multiple_of(WORK_PER_CHECK) {
+    fn step(&self) -> Result<(), E> {
+        self.work.set(self.work.get().wrapping_add(1));
+        if self.work.get().is_multiple_of(WORK_PER_CHECK) {
             (self.check)()?;
         }
         Ok(())
@@ -818,18 +822,19 @@ impl<E: From<TessellationError>> Output<'_, E> {
     ) -> Result<(), E> {
         (self.check)()?;
         let rules = Rules::new(&self.settings, surface);
-        let mut face = FacePlane::new(id, surface, loops, &rules)?;
+        let mut face = FacePlane::new(id, surface, loops, &rules, self)?;
         while self.refine(&mut face, &rules, chords)? {}
-        Ok(self.emit(&face, sense)?)
+        self.emit(&face, sense)
     }
 
     /// The diagonals that a face shares with another, as `(face tag, chord)`
     /// with the chord's mesh vertices in increasing order: a directed edge
     /// of more than one triangle that runs inside the face, where its
     /// triangles also use it the other way.
-    fn shared_diagonals(&self) -> Vec<(u32, (u32, u32))> {
+    fn shared_diagonals(&self) -> Result<Vec<Diagonal>, E> {
         let mut uses: BTreeMap<(u32, u32), Vec<u32>> = BTreeMap::new();
         for (&[a, b, c], tag) in self.triangles.iter().zip(&self.tags) {
+            self.step()?;
             for edge in [(a, b), (b, c), (c, a)] {
                 uses.entry(edge).or_default().push(tag.get());
             }
@@ -846,7 +851,7 @@ impl<E: From<TessellationError>> Output<'_, E> {
                 }
             }
         }
-        shared.into_iter().collect()
+        Ok(shared.into_iter().collect())
     }
 
     /// Removes the triangles of the faces tagged `tags`.
@@ -912,6 +917,7 @@ impl<E: From<TessellationError>> Output<'_, E> {
             if !inside[triangle.fix().index()] {
                 continue;
             }
+            self.step()?;
             for edge in triangle.adjacent_edges() {
                 let undirected = edge.as_undirected();
                 let key = undirected.fix().index();
@@ -1049,13 +1055,14 @@ impl<E: From<TessellationError>> Output<'_, E> {
 
     /// Appends the triangles inside the face, wound and with normals as the
     /// face's sense says, dropping the ones collapsed onto a singular point.
-    fn emit(&mut self, face: &FacePlane, sense: Sense) -> Result<(), TessellationError> {
+    fn emit(&mut self, face: &FacePlane, sense: Sense) -> Result<(), E> {
         let inside = interior(&face.plane);
         let tag = SourceTag::new(face.id.get());
         for triangle in face.plane.inner_faces() {
             if !inside[triangle.fix().index()] {
                 continue;
             }
+            self.step()?;
             let corners = triangle.vertices().map(|v| *v.data());
             let [a, b, c] = corners.map(|v| v.index);
             if a == b || b == c || c == a {
@@ -1070,7 +1077,7 @@ impl<E: From<TessellationError>> Output<'_, E> {
                 *normal = match face.surface.normal(vertex.uv[0], vertex.uv[1]) {
                     Ok(n) => Some(if sense == Sense::Same { n } else { -n }),
                     Err(GeomError::SingularPoint { .. }) => None,
-                    Err(error) => return Err(error.into()),
+                    Err(error) => return Err(TessellationError::from(error).into()),
                 };
             }
             self.triangles.push(ordered.map(|v| v.index));
@@ -1125,13 +1132,14 @@ struct FacePlane<'a> {
 
 impl<'a> FacePlane<'a> {
     /// Inserts the boundary of the face bounded by `loops` and constrains its
-    /// segments.
-    fn new(
+    /// segments, within the budget and the check of `out`.
+    fn new<E: From<TessellationError>>(
         id: FaceId,
         surface: &'a Surface,
         loops: &[Vec<Boundary>],
         rules: &Rules,
-    ) -> Result<Self, TessellationError> {
+        out: &Output<'_, E>,
+    ) -> Result<Self, E> {
         let uvs: Vec<[f64; 2]> = loops.iter().flatten().map(|b| b.uv).collect();
         let scale = plane_scale(surface, &uvs, rules);
         let mut face = Self {
@@ -1149,7 +1157,7 @@ impl<'a> FacePlane<'a> {
                 .collect(),
         };
         if !(scale[0] > 0.0 && scale[1] > 0.0) {
-            return Err(face.failed());
+            return Err(face.failed().into());
         }
         for points in loops {
             let mut handles = Vec::with_capacity(points.len());
@@ -1159,21 +1167,23 @@ impl<'a> FacePlane<'a> {
                 let handle = face.plane.insert(vertex).map_err(|_| face.failed())?;
                 if face.plane.num_vertices() == before {
                     // The same parameters twice: the boundary repeats a point.
-                    return Err(face.failed());
+                    return Err(face.failed().into());
                 }
+                out.step()?;
+                out.check_size(&face)?;
                 handles.push(handle);
             }
             for (k, &from) in handles.iter().enumerate() {
                 let to = handles[(k + 1) % handles.len()];
                 let added = face.plane.try_add_constraint(from, to);
                 if added.is_empty() {
-                    return Err(face.failed());
+                    return Err(face.failed().into());
                 }
                 face.constraints += added.len();
             }
         }
         if face.plane.num_constraints() != face.constraints {
-            return Err(face.failed());
+            return Err(face.failed().into());
         }
         Ok(face)
     }
