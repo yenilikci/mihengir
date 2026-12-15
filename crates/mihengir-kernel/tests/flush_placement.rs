@@ -255,6 +255,33 @@ fn a_cylinder_on_a_cylinder() -> Fallible<()> {
     Ok(())
 }
 
+/// A cone and a cylinder that share a rim: the curve of two of the surfaces
+/// there lies in the third, so no point of it is a contact. The corners were
+/// once scattered along the rim, which gave 4,241 edges for 114 corners and
+/// four attempts that failed, the last after half a minute.
+#[test]
+fn a_shared_rim_is_not_a_contact() -> Fallible<()> {
+    let cone = cone(FeatureId::new(1), MM(5.0), MM(10.0), MM(10.0))?;
+    let rod = cylinder(FeatureId::new(2), MM(5.0), MM(10.0))?;
+    let below = moved(&rod, 0.0, 0.0, -10.0);
+    for turn in [0.0, 1.1] {
+        let axis = UnitVector3::new(Vector3::from_mm(0.3, -0.7, 0.4))?;
+        let motion = RigidTransform::rotation(axis, Angle::from_radians(turn));
+        let (cone, below) = (cone.transformed(motion), below.transformed(motion));
+        let union = check(&cone, &below, 0.0).map_err(|e| format!("turned {turn}: {e}"))?;
+        assert_eq!(union.faces().count(), 4, "turned {turn}");
+        // The work, counted: one attempt, and one edge for each corner.
+        let edges = union.edges().count();
+        assert!(edges < 200, "turned {turn}: {edges} edges");
+        let result = boolean(&cone, &below, BooleanOp::Union)?;
+        assert_eq!(result.report().attempts.len(), 1, "turned {turn}");
+    }
+    // The cylinder inside the cone, on the same base.
+    let inside = check(&cone, &rod, PI * 25.0 * 10.0)?;
+    assert_eq!(inside.faces().count(), 3);
+    Ok(())
+}
+
 /// The result is an operand like any other: taking the plate away leaves
 /// the cylinder.
 #[test]

@@ -665,7 +665,14 @@ fn touch(
         Some((point, ni?.cross(nj?).try_normalize()?.dot(nk?)))
     };
     let (mut a, mut b) = (0.0, prepared.reach());
-    let (mut slope_a, (mut point, mut slope_b)) = (at(a)?.1, at(b)?);
+    let (start, mut slope_a) = at(a)?;
+    let (mut point, mut slope_b) = at(b)?;
+    // The curve lies in `sk`, like a rim that a cone and a cylinder share. No
+    // point of it stands out, so the corner stays where the proxy has it: a
+    // step along the curve would only follow rounding and mix up the corners.
+    if slope_a.abs().max(slope_b.abs()) <= tol::ANGULAR_RESOLUTION.radians() {
+        return Some(start);
+    }
     for _ in 0..NewtonSettings::GEOMETRIC.max_iterations {
         let step = slope_b * (b - a) / (slope_b - slope_a);
         // Equal slopes: the curve does not bend against the surface, or the
