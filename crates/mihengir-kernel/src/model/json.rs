@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use serde::de::{Deserializer, Error};
 use serde::{Deserialize, Serialize};
 
 use super::graph::{Graph, GraphError, Operation};
@@ -27,39 +28,59 @@ struct Header {
     version: u32,
 }
 
+/// A finite number.
+///
+/// `starlark` turns on the feature `arbitrary_precision` of `serde_json`, and
+/// Cargo turns it on for every crate of the same build. The numbers inside an
+/// internally tagged enum such as [`Node`] then reach serde in a private form
+/// that `f64` does not read. [`serde_json::Number`] reads both forms.
+#[derive(Clone, Copy, Serialize)]
+#[serde(transparent)]
+struct Float(f64);
+
+impl<'de> Deserialize<'de> for Float {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        serde_json::Number::deserialize(deserializer)?
+            .as_f64()
+            .filter(|value| value.is_finite())
+            .map(Self)
+            .ok_or_else(|| D::Error::custom("number out of range"))
+    }
+}
+
 /// An [`Operation`] whose inputs are positions in the list of nodes.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Node {
     Cuboid {
         feature: u64,
-        x: f64,
-        y: f64,
-        z: f64,
+        x: Float,
+        y: Float,
+        z: Float,
     },
     Cylinder {
         feature: u64,
-        radius: f64,
-        height: f64,
+        radius: Float,
+        height: Float,
     },
     Cone {
         feature: u64,
-        bottom_radius: f64,
-        top_radius: f64,
-        height: f64,
+        bottom_radius: Float,
+        top_radius: Float,
+        height: Float,
     },
     Sphere {
         feature: u64,
-        radius: f64,
+        radius: Float,
     },
     Torus {
         feature: u64,
-        major_radius: f64,
-        minor_radius: f64,
+        major_radius: Float,
+        minor_radius: Float,
     },
     Transform {
         input: usize,
-        matrix: [[f64; 4]; 3],
+        matrix: [[Float; 4]; 3],
     },
     Union {
         first: usize,
@@ -181,9 +202,9 @@ impl Node {
         match *operation {
             Operation::Cuboid { feature, x, y, z } => Self::Cuboid {
                 feature: feature.get(),
-                x: x.mm(),
-                y: y.mm(),
-                z: z.mm(),
+                x: Float(x.mm()),
+                y: Float(y.mm()),
+                z: Float(z.mm()),
             },
             Operation::Cylinder {
                 feature,
@@ -191,8 +212,8 @@ impl Node {
                 height,
             } => Self::Cylinder {
                 feature: feature.get(),
-                radius: radius.mm(),
-                height: height.mm(),
+                radius: Float(radius.mm()),
+                height: Float(height.mm()),
             },
             Operation::Cone {
                 feature,
@@ -201,13 +222,13 @@ impl Node {
                 height,
             } => Self::Cone {
                 feature: feature.get(),
-                bottom_radius: bottom_radius.mm(),
-                top_radius: top_radius.mm(),
-                height: height.mm(),
+                bottom_radius: Float(bottom_radius.mm()),
+                top_radius: Float(top_radius.mm()),
+                height: Float(height.mm()),
             },
             Operation::Sphere { feature, radius } => Self::Sphere {
                 feature: feature.get(),
-                radius: radius.mm(),
+                radius: Float(radius.mm()),
             },
             Operation::Torus {
                 feature,
@@ -215,12 +236,12 @@ impl Node {
                 minor_radius,
             } => Self::Torus {
                 feature: feature.get(),
-                major_radius: major_radius.mm(),
-                minor_radius: minor_radius.mm(),
+                major_radius: Float(major_radius.mm()),
+                minor_radius: Float(minor_radius.mm()),
             },
             Operation::Transform { input, transform } => Self::Transform {
                 input: position(input),
-                matrix: transform.to_rows(),
+                matrix: transform.to_rows().map(|row| row.map(Float)),
             },
             Operation::Boolean { op, first, second } => {
                 let (first, second) = (position(first), position(second));
@@ -237,7 +258,7 @@ impl Node {
         &self,
         key: impl Fn(usize) -> Result<NodeKey, GraphError>,
     ) -> Result<Operation, GraphError> {
-        let mm = Length::from_mm;
+        let mm = |value: Float| Length::from_mm(value.0);
         let boolean = |op, first, second| -> Result<Operation, GraphError> {
             Ok(Operation::Boolean {
                 op,
@@ -287,7 +308,7 @@ impl Node {
             },
             Self::Transform { input, matrix } => Operation::Transform {
                 input: key(input)?,
-                transform: RigidTransform::from_rows(matrix)?,
+                transform: RigidTransform::from_rows(matrix.map(|row| row.map(|value| value.0)))?,
             },
             Self::Union { first, second } => boolean(BooleanOp::Union, first, second)?,
             Self::Difference { first, second } => boolean(BooleanOp::Difference, first, second)?,
