@@ -1,9 +1,11 @@
 ---
 source: crates/mihengir/tests/examples.rs
-expression: check(stringify! (stepped_shaft))
+expression: report
 ---
 ok  build #1  0 ms  (15 nodes evaluated, 0 cached)
 source stepped_shaft.star from build #1, with default parameters
+param shoulder_d = 25 mm  (default 25, min 22, max 60)
+param shoulder_l = 40 mm  (default 40, min 5, max 150)
 shaft (stainless_steel_316)  solid valid  bbox 25 × 25 × 90 mm  vol 32.1923 ±2.6e-5 cm³  mass 258 g
   from (-12.5, -12.5, -15) to (12.5, 12.5, 75) mm
   faces 11: 3 cylinder, 8 plane   edges 21

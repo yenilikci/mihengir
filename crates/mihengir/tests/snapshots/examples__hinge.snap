@@ -1,6 +1,6 @@
 ---
 source: crates/mihengir/tests/examples.rs
-expression: check(stringify! (hinge))
+expression: report
 ---
 ok  build #1  0 ms  (40 nodes evaluated, 0 cached)
 source hinge.star from build #1, with default parameters
@@ -15,4 +15,4 @@ leaf_2 (mild_steel)  solid valid  bbox 34 × 60 × 8 mm  vol 5.36462 ±5.6e-7 cm
 pin (stainless_steel_304)  solid valid  bbox 4 × 60 × 4 mm  vol 0.753982 ±2.5e-7 cm³  mass 5.96 g
   from (-2, -30, -2) to (2, 30, 2) mm
   faces 3: 1 cylinder, 2 plane   edges 3
-checks 2/2 pass
+checks 4/4 pass

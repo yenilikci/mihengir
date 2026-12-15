@@ -1,12 +1,12 @@
 ---
 source: crates/mihengir/tests/examples.rs
-expression: check(stringify! (shaft_collar))
+expression: report
 ---
-ok  build #1  0 ms  (15 nodes evaluated, 0 cached)
+ok  build #1  0 ms  (14 nodes evaluated, 0 cached)
 source shaft_collar.star from build #1, with default parameters
 param shaft = 12 mm  (default 12, min 6, max 16)
 param width = 11 mm  (default 11, min 8, max 20)
 collar (mild_steel)  solid valid  bbox 31.982412 × 32 × 11 mm  vol 7.11138 ±4.2e-6 cm³  mass 55.8 g
   from (-16, -16, -5.5) to (15.982412, 16, 5.5) mm
   faces 8: 4 cylinder, 4 plane   edges 18
-checks 3/3 pass
+checks 4/4 pass

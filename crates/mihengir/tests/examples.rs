@@ -18,12 +18,15 @@
 )]
 
 use std::f64::consts::PI;
+#[cfg(not(target_family = "wasm"))]
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+#[cfg(not(target_family = "wasm"))]
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use mihengir::kernel::model::Clock;
+use mihengir::script::registry::{BUILTINS, Form};
 use mihengir::script::{Param, Quantity};
 use mihengir::{Report, Request, Session};
 
@@ -204,6 +207,7 @@ fn facts(example: &str, value: &dyn Fn(&str) -> f64) -> Vec<Fact> {
         }
         "enclosure" => {
             let (x, y, h, wall) = (value("x"), value("y"), value("height"), value("wall"));
+            let under = h / 2.0 + value("lift");
             let floor = x * y * wall;
             let frame = 2.0 * wall * (x + y - 2.0 * wall) * (h - wall);
             let lip = (x - 2.0 * wall - 0.4) * (y - 2.0 * wall - 0.4) * 3.0;
@@ -217,7 +221,7 @@ fn facts(example: &str, value: &dyn Fn(&str) -> f64) -> Vec<Fact> {
                 fact(
                     "lid",
                     floor + lip,
-                    (x / 2.0, y / 2.0, (h / 2.0 - 3.0, h / 2.0 + wall)),
+                    (x / 2.0, y / 2.0, (under - 3.0, under + wall)),
                     &[("plane", 11)],
                 ),
             ]
@@ -397,13 +401,14 @@ fn facts(example: &str, value: &dyn Fn(&str) -> f64) -> Vec<Fact> {
             )]
         }
         "stepped_shaft" => {
-            let plain = disc(20.0) * 30.0 + disc(25.0) * 40.0 + disc(15.0) * 20.0;
+            let (d, l) = (value("shoulder_d"), value("shoulder_l"));
+            let plain = disc(20.0) * 30.0 + disc(d) * l + disc(15.0) * 20.0;
             // The slot is 6 mm wide, and its floor is 6.5 mm from the axis.
             let slot = strip(10.0, 3.0) - 6.0 * 6.5;
             vec![fact(
                 "shaft",
                 plain - slot * 20.0,
-                (12.5, 12.5, (-15.0, 75.0)),
+                (d / 2.0, d / 2.0, (-15.0, 35.0 + l)),
                 // Four rings and ends, and the floor, walls and end of the slot.
                 &[("cylinder", 3), ("plane", 8)],
             )]
@@ -433,30 +438,6 @@ fn facts(example: &str, value: &dyn Fn(&str) -> f64) -> Vec<Fact> {
         }
         _ => panic!("no facts for {example}.star"),
     }
-}
-
-fn directory() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")
-}
-
-/// The names of the scripts in `examples/`, in order.
-fn on_disk() -> Vec<String> {
-    let files = std::fs::read_dir(directory()).unwrap();
-    let mut names: Vec<String> = files
-        .map(|file| file.unwrap().path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "star")
-        })
-        .map(|path| path.file_stem().unwrap().to_str().unwrap().to_owned())
-        .collect();
-    names.sort();
-    names
-}
-
-fn text(example: &str) -> String {
-    let text = std::fs::read_to_string(directory().join(format!("{example}.star")));
-    text.unwrap().replace("\r\n", "\n")
 }
 
 fn compare(example: &str, report: &Report) {
@@ -503,12 +484,16 @@ fn compare(example: &str, report: &Report) {
 }
 
 /// Builds an example with its default, smallest and largest values.
-fn check(example: &str) -> Report {
-    let request =
-        || Request::new(Arc::new(Stopped)).with_source(format!("{example}.star"), text(example));
+fn check(example: &str, text: &str) -> Report {
+    let request = || Request::new(Arc::new(Stopped)).with_source(format!("{example}.star"), text);
     let report = Session::new().build(&request());
     compare(example, &report);
     let params = &report.params;
+    assert!(!params.is_empty(), "{example} has no parameters");
+    // WebAssembly has no threads, and one size is enough to compare with.
+    if cfg!(target_family = "wasm") {
+        return report;
+    }
     for range in [|p: &Param| p.min, |p: &Param| p.max] {
         let mut request = request();
         for param in params {
@@ -516,20 +501,32 @@ fn check(example: &str) -> Report {
             let value = Quantity::new(value, param.dimension).unwrap();
             request = request.with_param(&param.name, value);
         }
-        if !params.is_empty() {
-            compare(example, &Session::new().build(&request));
-        }
+        compare(example, &Session::new().build(&request));
     }
     report
 }
 
 macro_rules! examples {
     ($($name:ident)*) => {
-        const EXAMPLES: &[&str] = &[$(stringify!($name)),*];
+        /// The name and the text of each script.
+        const EXAMPLES: &[(&str, &str)] = &[$((
+            stringify!($name),
+            include_str!(concat!("../../../examples/", stringify!($name), ".star")),
+        )),*];
 
         $(#[test]
         fn $name() {
-            insta::assert_snapshot!(stringify!($name), check(stringify!($name)));
+            let (_, text) = EXAMPLES.iter().find(|(name, _)| *name == stringify!($name)).unwrap();
+            let report = check(stringify!($name), text);
+            #[cfg(not(target_family = "wasm"))]
+            insta::assert_snapshot!(stringify!($name), report);
+            // Without files: the same snapshot, after its header.
+            #[cfg(target_family = "wasm")]
+            {
+                let file = include_str!(concat!("snapshots/examples__", stringify!($name), ".snap"));
+                let expected = file.splitn(3, "---\n").nth(2).unwrap();
+                assert_eq!(report.to_string().trim_end(), expected.trim_end());
+            }
         })*
     };
 }
@@ -558,39 +555,52 @@ examples! {
     table
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[test]
 fn every_example_has_a_test() {
-    assert_eq!(on_disk(), EXAMPLES);
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let mut scripts: Vec<String> = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .filter_map(|file| file.strip_suffix(".star").map(str::to_owned))
+        .collect();
+    scripts.sort();
+    let tested: Vec<&str> = EXAMPLES.iter().map(|(name, _)| *name).collect();
+    assert_eq!(scripts, tested);
 }
 
 /// Together the examples show everything that a script can call.
 #[test]
 fn the_examples_use_every_builtin() {
-    let all: String = EXAMPLES.iter().map(|example| text(example)).collect();
-    for name in [
-        "box(",
-        "cylinder(",
-        "cone(",
-        "sphere(",
-        "torus(",
-        "union(",
-        "param(",
-        "part(",
-        "expect(",
-        "approx(",
-        ".move(",
-        ".rotate(",
-        ".next_to(",
-        ".align(",
-        ".bbox",
-        ".volume",
-        ".area",
-        ".center_of_mass",
-    ] {
-        assert!(all.contains(name), "no example uses {name}");
+    // Without comments, texts and spaces around names.
+    let code = |text: &str| {
+        let lines = text.lines().map(|line| line.split('#').next().unwrap());
+        let code: Vec<&str> = lines.collect();
+        let code = code.join("\n");
+        let code: Vec<&str> = code.split('"').step_by(2).collect();
+        code.join("\"")
+    };
+    let all: Vec<String> = EXAMPLES.iter().map(|(_, text)| code(text)).collect();
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    for builtin in BUILTINS {
+        let name = builtin.name;
+        let used = all.iter().any(|code| {
+            code.match_indices(name).any(|(at, _)| {
+                let before = code[..at].chars().next_back().unwrap_or(' ');
+                let after = code[at + name.len()..].chars().next().unwrap_or(' ');
+                match builtin.form {
+                    Form::Function => !word(before) && before != '.' && after == '(',
+                    Form::Method => before == '.' && after == '(',
+                    _ => before == '.' && !word(after) && after != '(',
+                }
+            })
+        });
+        assert!(used, "no example uses {name}");
     }
+    assert!(all.iter().any(|code| code.contains("gap=")));
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[test]
 fn the_page_in_the_book_is_current() {
     let mut page = String::from(
@@ -603,8 +613,7 @@ fn the_page_in_the_book_is_current() {
          <!-- Generated from the first line of each script by crates/mihengir/tests/examples.rs. -->\n\n\
          | Script | Part |\n|---|---|\n",
     );
-    for example in EXAMPLES {
-        let text = text(example);
+    for (example, text) in EXAMPLES {
         let line = text.lines().next().and_then(|line| line.strip_prefix("# "));
         let line = line.unwrap_or_else(|| panic!("{example}.star must start with a comment"));
         let url = "https://github.com/yenilikci/mihengir/blob/main/examples";

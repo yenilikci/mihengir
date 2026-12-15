@@ -1,4 +1,6 @@
-# A hinge: two leaves with knuckles that take turns, and a pin.
+# A simplified hinge: two leaves and a pin. The leaves are centred on the pin, so it cannot close, and it has no screw holes.
+PI = 3.141592653589793
+
 width = param("width", 60*mm, min=30*mm, max=120*mm)
 pin_d = param("pin_d", 4*mm, min=2*mm, max=5*mm)
 
@@ -27,5 +29,16 @@ pin = along_y(width, pin_d/2)
 part("leaf_1", leaf_1, material="mild_steel")
 part("leaf_2", leaf_2, material="mild_steel")
 part("pin", pin, material="stainless_steel_304")
+
+# The volume of a leaf whose knuckles have this length together.
+def leaf_volume(knuckles):
+    # How far the knuckle covers the plate, on average over the thickness.
+    covered = knuckle_r - leaf_t*leaf_t/(24*knuckle_r)
+    ring = PI*(knuckle_r*knuckle_r - (pin_d + slack)*(pin_d + slack)/4)
+    with_knuckle = ring + (leaf_l - covered)*leaf_t
+    return knuckles*with_knuckle + (width - knuckles)*(leaf_l - room)*leaf_t
+
+expect(leaf_1.volume, approx(leaf_volume(2*(third - slack)), rel=0.001), "volume of leaf 1")
+expect(leaf_2.volume, approx(leaf_volume(third), rel=0.001), "volume of leaf 2")
 expect((leaf_1 & leaf_2).volume, 0*mm3, "the leaves do not touch")
 expect((pin & (leaf_1 + leaf_2)).volume, 0*mm3, "the pin turns freely")

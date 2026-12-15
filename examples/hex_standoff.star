@@ -2,7 +2,7 @@
 PI = 3.141592653589793
 SQRT3 = 1.7320508075688772
 
-flats = param("flats", 10*mm, min=5.5*mm, max=24*mm)
+flats = param("flats", 10*mm, min=8*mm, max=24*mm)
 length = param("length", 20*mm, min=3*mm, max=60*mm)
 hole = param("hole", 4.3*mm, min=2*mm, max=5*mm)
 

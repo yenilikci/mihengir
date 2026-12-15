@@ -1,6 +1,6 @@
 ---
 source: crates/mihengir/tests/examples.rs
-expression: check(stringify! (enclosure))
+expression: report
 ---
 ok  build #1  0 ms  (14 nodes evaluated, 0 cached)
 source enclosure.star from build #1, with default parameters
@@ -8,6 +8,7 @@ param x = 100 mm  (default 100, min 40, max 200)
 param y = 60 mm  (default 60, min 40, max 120)
 param height = 30 mm  (default 30, min 12, max 80)
 param wall = 2.5 mm  (default 2.5, min 1.2, max 5)
+param lift = 0 mm  (default 0, min 0, max 50)
 base (abs)  solid valid  bbox 100 × 60 × 30 mm  vol 36.3125 ±2.7e-13 cm³  mass 38.1 g
   from (-50, -30, -15) to (50, 30, 15) mm
   faces 11: 11 plane   edges 24
