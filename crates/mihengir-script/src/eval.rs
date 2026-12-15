@@ -282,7 +282,19 @@ fn run(
     }
     let scan = scan(file, source, &DIALECT, MAX_NESTING);
     if let Some(offset) = scan.too_deep_at {
-        return Evaluation::failed(vec![errors::nesting(file, source, offset)]);
+        // A bracket that is not closed makes flat source look deep. Up to
+        // here the source is safe to parse, and ends in the middle of a
+        // statement, so only an error before the end is one of the script.
+        let before = source.get(..offset).unwrap_or_default();
+        let error = AstModule::parse(file, before.to_owned(), &DIALECT).err();
+        return Evaluation::failed(vec![
+            error
+                .filter(|error| errors::ends_before(error, offset))
+                .map_or_else(
+                    || errors::nesting(file, source, offset),
+                    |error| errors::syntax(&error),
+                ),
+        ]);
     }
     let ast = match AstModule::parse(file, source.to_owned(), &DIALECT) {
         Ok(ast) => ast,

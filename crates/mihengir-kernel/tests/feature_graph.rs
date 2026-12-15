@@ -788,6 +788,21 @@ fn json_is_validated() {
             )),
             "E_GRAPH_JSON",
         ),
+        // How `serde_json` passes numbers on in some builds (ADR 0023).
+        (
+            nodes(
+                r#"{"op": "sphere", "feature": 1, "radius": {"$serde_json::private::Number": "40"}}"#,
+            ),
+            "E_GRAPH_JSON",
+        ),
+        (
+            nodes(r#"{"op": "sphere", "feature": 1, "radius": 1, "radius": 2}"#),
+            "E_GRAPH_JSON",
+        ),
+        (
+            nodes(r#"{"op": "sphere", "feature": 1, "radius": 1, "first": {"a": 1}}"#),
+            "E_GRAPH_JSON",
+        ),
         (
             matrix("[[1,0,0,1e400],[0,1,0,0],[0,0,1,0]]"),
             "E_GRAPH_JSON",

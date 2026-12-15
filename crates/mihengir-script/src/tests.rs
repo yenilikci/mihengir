@@ -7,7 +7,8 @@ use starlark::starlark_module;
 use starlark::values::Value;
 use starlark::values::none::NoneType;
 
-use crate::eval::{builtins, evaluate_with};
+use crate::eval::{DIALECT, builtins, evaluate_with};
+use crate::scan::scan;
 use crate::{
     Context, Diagnostic, Dimension, Evaluation, Limits, MAX_CALL_DEPTH, MAX_NESTING, args, codes,
     evaluate,
@@ -752,8 +753,10 @@ fn every_form_of_deep_nesting_is_refused() {
     let missed: Vec<_> = wrapped
         .chain(nested_statements(n))
         .filter(|source| {
-            let evaluation = run(source);
-            evaluation.diagnostics.first().map(|d| d.code) != Some(codes::NESTING_LIMIT)
+            // Some of these forms are not valid inside each other.
+            let refused = matches!(code(&run(source)), codes::NESTING_LIMIT | codes::SYNTAX);
+            let found = scan("part.star", source, &DIALECT, MAX_NESTING);
+            !refused || found.too_deep_at.is_none()
         })
         .map(|source| source[..source.len().min(60)].to_owned())
         .collect();
@@ -814,6 +817,30 @@ fn depth_in_closed_brackets_and_elif_chains_counts() {
             "(".repeat(5),
             ("+1".repeat(40) + ", 2)").repeat(5)
         ),
+    ] {
+        assert_eq!(code(&run(&source)), codes::NESTING_LIMIT, "{source}");
+    }
+}
+
+#[test]
+fn syntax_errors_before_the_deep_part_are_reported_as_such() {
+    let lines = "y = a + b\n".repeat(120);
+    for (source, line) in [
+        (format!("x = [1, 2\n{lines}"), 2),
+        (format!("x = (1, 2))\n{lines}"), 1),
+        (format!("x = 1 1\nx = {}1", "-".repeat(200)), 1),
+        (format!("if 1:\nx = {}1", "-".repeat(200)), 2),
+    ] {
+        let evaluation = run(&source);
+        assert_eq!(code(&evaluation), codes::SYNTAX, "{source}");
+        let span = evaluation.diagnostics[0].span.as_ref().unwrap();
+        assert_eq!(span.line, line, "{source}");
+    }
+    // Deep source without another mistake, in a bracket and in blocks.
+    for source in [
+        format!("y = 1\nx = [{}1]", "-".repeat(200)),
+        format!("x = f\"{{ {}1 }}\"", "-".repeat(200)),
+        format!("if 1:\n  if 1:\n    x = [1,\n{}1]", "-".repeat(200)),
     ] {
         assert_eq!(code(&run(&source)), codes::NESTING_LIMIT, "{source}");
     }

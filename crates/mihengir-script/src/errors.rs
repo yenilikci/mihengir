@@ -35,6 +35,13 @@ pub(crate) fn nesting(file: &str, source: &str, offset: usize) -> Diagnostic {
         .with_hint("split the expression with intermediate names, or use a `for` loop")
 }
 
+/// Whether the place of `error` lies before the byte `offset`.
+pub(crate) fn ends_before(error: &Error, offset: usize) -> bool {
+    error
+        .span()
+        .is_some_and(|span| (span.span.end().get() as usize) < offset)
+}
+
 pub(crate) fn syntax(error: &Error) -> Diagnostic {
     let message = error.kind().to_string();
     let message = message.strip_prefix("Parse error: ").unwrap_or(&message);
