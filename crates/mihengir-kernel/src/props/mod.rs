@@ -187,6 +187,37 @@ pub fn mass_properties(body: &Body) -> Result<MassProperties, PropsError> {
     assemble(&integral)
 }
 
+/// The volume of `body`, integrated over its faces until its error bound is
+/// within [`tol::volume_resolution`] of the body's area: what the volume
+/// contracts of a boolean need, and all a body thinner than
+/// [`mass_properties`] can resolve still has (ADR 0015). Zero, exactly, for
+/// a body without faces.
+///
+/// # Errors
+///
+/// As [`mass_properties`], except that a volume indistinguishable from zero
+/// is not an error.
+pub fn volume(body: &Body) -> Result<Bounded<Volume>, PropsError> {
+    let faces: Vec<FaceId> = body.faces().map(|(id, _)| id).collect();
+    let resolution = |values: &[f64; COMPONENTS]| {
+        tol::volume_resolution(Area::from_mm2(values[AREA].abs())).mm3()
+    };
+    let integral = integrate(
+        body,
+        &faces,
+        |values| {
+            let mut scales = [f64::INFINITY; COMPONENTS];
+            scales[VOLUME] = resolution(values);
+            scales
+        },
+        |integral| integral.error[VOLUME] <= resolution(&integral.value),
+    )?;
+    Ok(Bounded {
+        value: Volume::from_mm3(integral.value[VOLUME]),
+        error: Volume::from_mm3(integral.error[VOLUME]),
+    })
+}
+
 /// The natural size of each integral, which weighs its error bound when the
 /// integration picks a panel to refine: the volume and the area themselves,
 /// the polar moment ∫ |*r*|² d*V* for the second moments, and for the first

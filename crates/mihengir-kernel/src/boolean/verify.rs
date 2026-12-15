@@ -13,13 +13,15 @@
 //!   each operand face piece the operation keeps is shown to bound the
 //!   result.
 //!
-//! A point within [`tol::MEMBERSHIP_TOLERANCE`] of any boundary is
-//! ambiguous; the site then tries the next point along its ray, at twice
-//! the distance. A site where every point is ambiguous lies in a region
+//! A point within [`tol::MEMBERSHIP_TOLERANCE`] of any boundary, including
+//! that of a flat shell the reconstruction dropped, is ambiguous; the site
+//! then tries the next point along its ray, at twice the distance. A point
+//! inside a dropped flat shell may disagree (ADR 0015). A site where every point is ambiguous lies in a region
 //! thinner than about three times the tolerance and is counted as
 //! undecided. A face with no decided site follows the rule of ADR 0011:
 //! it fails, unless it is about as narrow as the samples reach and each of
-//! its longer edges is shared with a decided face.
+//! its longer edges is shared with a decided face or another such narrow
+//! face (ADR 0015).
 
 use glam::{DVec2, DVec3};
 
@@ -66,12 +68,14 @@ pub(super) fn verify(
     first: &PlanarSolid,
     second: &PlanarSolid,
     result: &PlanarSolid,
+    dropped: &[PlanarSolid],
 ) -> Result<Membership, Rejection> {
     let mut test = Test {
         op,
         first,
         second,
         result,
+        dropped,
         tally: Membership::default(),
     };
     let extent = (first.hi - first.lo)
@@ -113,11 +117,11 @@ enum Verdict {
     Decided,
 }
 
-/// Applies the rule for faces without a decided site (ADR 0011): such a
-/// face passes only if it is narrow, about as wide as the samples reach,
-/// and each of its edges longer than that is shared with a decided face of
-/// `solid`, so that what it bounds was checked from beside it. Any other
-/// face without a decided site fails.
+/// Applies the rule for faces without a decided site (ADR 0011, ADR 0015):
+/// such a face passes only if it is narrow, about as wide as the samples
+/// reach, and each of its edges longer than that is shared with a decided
+/// face of `solid` or another narrow one, so that what it bounds was checked
+/// from beside it. Any other face without a decided site fails.
 fn decide(solid: &PlanarSolid, verdicts: &[Verdict]) -> Result<(), Rejection> {
     let undecided = |face: &PlanarFace| Rejection::Undecided {
         point: Point3::from_mm_dvec3(face.loops[0][0]),
@@ -151,6 +155,14 @@ fn decide(solid: &PlanarSolid, verdicts: &[Verdict]) -> Result<(), Rejection> {
         let perimeter: f64 = edges(face).iter().map(|(a, b)| a.distance(*b)).sum();
         area.abs() <= reach * perimeter / 2.0
     };
+    // A narrow face may also lean on another narrow face: slivers side by
+    // side, as where nearly coincident planes cross, check each other's
+    // edges only through the decided faces around them (ADR 0015).
+    for (face, verdict) in solid.faces.iter().zip(verdicts) {
+        if *verdict != Verdict::Decided && narrow(face) {
+            decided.extend(edges(face).into_iter().map(key));
+        }
+    }
     for (face, verdict) in solid.faces.iter().zip(verdicts) {
         let pinned = || {
             edges(face)
@@ -171,6 +183,8 @@ struct Test<'a> {
     first: &'a PlanarSolid,
     second: &'a PlanarSolid,
     result: &'a PlanarSolid,
+    /// The flat shells reconstruction dropped.
+    dropped: &'a [PlanarSolid],
     tally: Membership,
 }
 
@@ -261,7 +275,16 @@ impl Test<'_> {
             BooleanOp::Difference => a && !b,
         };
         if expected == found {
+            return Ok(true);
+        }
+        // A flat shell the reconstruction dropped holds less than the volume
+        // resolution: a point inside one may disagree, and a point within
+        // the tolerance of one is ambiguous (ADR 0015).
+        let dropped: Vec<Option<bool>> = self.dropped.iter().map(|s| s.classify(p)).collect();
+        if dropped.contains(&Some(true)) {
             Ok(true)
+        } else if dropped.contains(&None) {
+            Ok(false)
         } else {
             Err(Rejection::Membership(MembershipFailure {
                 point: Point3::from_mm_dvec3(p),

@@ -196,6 +196,8 @@ pub(super) fn rebuild(
             collapsed_edges: 0,
             collapsed_faces: 0,
             dropped_shells: 0,
+            dropped: Vec::new(),
+            separated_vertices: 0,
         });
     }
     let triangles = mesh.triangles();
@@ -515,6 +517,10 @@ pub(super) fn rebuild(
         collapsed_edges,
         collapsed_faces,
         dropped_shells,
+        // The membership test excuses no region near a dropped curved
+        // shell: it judges such sites as it did before ADR 0015.
+        dropped: Vec::new(),
+        separated_vertices: 0,
     })
 }
 

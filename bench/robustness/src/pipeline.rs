@@ -19,7 +19,7 @@ use glam::DVec3;
 use mihengir_kernel::boolean::{BooleanError, BooleanOp, BooleanResult, Rejection, boolean};
 use mihengir_kernel::geom::{Curve, Line, Plane as Surface, Sense, Surface as AnySurface};
 use mihengir_kernel::math::{Area, Frame, Point3, UnitVector3, Vector3};
-use mihengir_kernel::props::mass_properties;
+use mihengir_kernel::props;
 use mihengir_kernel::tol;
 use mihengir_kernel::topo::{
     Body, BodyBuilder, EdgeId, FaceOrigin, FeatureId, ParamRange, Role, TopoError,
@@ -329,16 +329,10 @@ fn reference(
 ) -> Result<(), String> {
     body.check()
         .map_err(|e| format!("invalid: {}: {e}", e.code()))?;
-    let volume = if body.solids().next().is_none() {
-        0.0
-    } else {
-        mass_properties(body)
-            .map_err(|e| format!("unmeasurable: {}", e.code()))?
-            .volume
-            .value
-            .mm3()
-    };
-    let error = (volume - expected).abs();
+    let measured = props::volume(body).map_err(|e| format!("unmeasurable: {}", e.code()))?;
+    let volume = measured.value.mm3();
+    // The integration's own bound counts against the tolerance.
+    let error = (volume - expected).abs() + measured.error.mm3();
     if error > tolerance {
         return Err(format!(
             "volume {volume}, expected {expected}, error {error} above tolerance {tolerance}"
