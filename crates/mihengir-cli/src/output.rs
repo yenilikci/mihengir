@@ -16,6 +16,35 @@ pub(crate) fn check_free(path: &Path) -> Result<(), Failure> {
     }
 }
 
+/// Fails if `path` is the script itself, also through a link.
+pub(crate) fn check_other(path: &Path, script: &Path) -> Result<(), Failure> {
+    // Whatever cannot be found is not the same, or fails later.
+    let is_same = match (fs::canonicalize(path), fs::canonicalize(script)) {
+        (Ok(path), Ok(script)) => path == script || is_same_file(&path, &script),
+        _ => false,
+    };
+    if is_same {
+        let message = format!("the output file `{}` is the script", shown(path));
+        return Err(Failure::new(Exit::Usage, message));
+    }
+    Ok(())
+}
+
+/// Whether two names are hard links to one file.
+#[cfg(unix)]
+fn is_same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let id = |path| fs::metadata(path).map(|data| (data.dev(), data.ino())).ok();
+    id(a).is_some() && id(a) == id(b)
+}
+
+/// The standard library does not say on this system. Nothing is lost, as only
+/// the one name gets the new content.
+#[cfg(not(unix))]
+fn is_same_file(_: &Path, _: &Path) -> bool {
+    false
+}
+
 /// Writes `bytes` to a temporary file in the same folder and then gives it
 /// its name. `replace` allows that the name is taken.
 pub(crate) fn write(

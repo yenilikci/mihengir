@@ -15,11 +15,15 @@ Plan section 3.8 names the commands of the `mihengir` binary and asks for `--jso
 
 **`check` runs each script in a process of its own**, by starting the same program with the hidden command `check-one`. A step that does not return can only be ended with its process. On threads, it would go on taking time and memory from the scripts after it. It also means that a script that runs out of memory or stack does not end the check. A failure of one script never stops the others; only Ctrl-C does.
 
-**Exit codes**: 0 for success, 1 if the script, an expectation or the geometry failed, 2 for wrong usage, 3 for input and output, 4 for a limit or an interruption, and 101 for a panic, which is what Rust uses. A higher code is more serious, and `check` gives the highest of its scripts: 1 says that the script is wrong, 3 and 4 that it is not known whether it is, and 101 that the engine is. A build with errors that also passed a limit gives 4, because its report is not complete. Two kinds of limit give 1: text that is too long and nesting that is too deep are properties of the script, and more time or memory does not help.
+**Exit codes**: 0 for success, 1 if the script, an expectation or the geometry failed, 2 for wrong usage, 3 for input and output, 4 for a limit or an interruption, and 101 for a panic, which is what Rust uses. A higher code is more serious, and `check` gives the highest of its scripts: 1 says that the script is wrong, 3 and 4 that it is not known whether it is, and 101 that the engine is. A build with errors that also passed a limit gives 4, because its report is not complete. A parameter value that does not fit gives 2, as an unknown part does. If a result cannot be printed, the more serious of the two codes counts. The cause of a stop is a field of the report of its own, because the list of errors has a limit and can leave it out. Two kinds of limit give 1: text that is too long and nesting that is too deep are properties of the script, and more time or memory does not help.
 
 **Reports go to the standard output, also of failed builds.** The standard error has only what the report does not know.
 
-**The build runs on a thread and the main thread has the last word.** The build stops at its limits by itself. If it has not ended one second after the time limit or after Ctrl-C, the main thread ends the process. The build makes files in memory only, and the main thread writes them when it has the whole content, so ending the process leaves no part of a file. The other choice was a child process that the parent kills. It gives the same promise for time, and is needed only to limit memory too, which the standard library cannot do.
+**The build runs on a thread and the main thread has the last word.** The build stops at its limits by itself. If it has not ended one second after the time limit or after Ctrl-C, the main thread ends the process. The build makes files in memory only, and the main thread writes them when it has the whole content, so ending the process leaves no part of a file. A file that is ready only in the second of grace is refused, so the limit is the one that was given. The other choice was a child process that the parent kills. It gives the same promise for time, and is needed only to limit memory too, which the standard library cannot do.
+
+**The memory limit covers the mesh and the file too.** It gives the number of triangles they may have, as the kernel does for its own meshes: 1 KiB for each, about twice what exports took, and 128 bytes for each pixel of an image.
+
+**The second Ctrl-C ends the process at once.** The first one asks the build to stop, and has no effect while a result is being written.
 
 **A file appears as a whole or not at all.** It is written to a temporary file in the same folder, which then gets its name. Without `--force` the name is given as a hard link, because that fails if the name is taken, where a rename would replace the file. File systems without hard links get a check and a rename, with a short gap between the two.
 
@@ -35,5 +39,6 @@ Plan section 3.8 names the commands of the `mihengir` binary and asks for `--jso
 
 - The process ends in time also for scripts that keep one step busy. It does not cap its memory: one step can allocate until the operating system ends the process, with an exit code of its own. Scripts of others still need a sandbox, and the page about the command line says so.
 - If the process has to be ended inside the build, there is no report, only a message and code 4.
-- Reading the script and writing the file are outside the time limit.
+- Writing the file is outside the time limit, and so is reading the script, as a person can be typing it. `check` refuses everything but regular files and the standard input, which has to arrive within the limit, so nothing there can wait for ever.
+- The stated tolerance of a mesh includes the rounding of its coordinates to 32 bits, so it can be a little larger than the one asked for.
 - Ctrl-C is tested on Linux and macOS. Sending it on Windows takes `unsafe` code, so it is not tested there.

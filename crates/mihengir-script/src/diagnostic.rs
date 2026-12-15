@@ -156,16 +156,29 @@ impl Diagnostic {
     }
 }
 
+/// Whether a character is not visible as such and can change how the text
+/// around it looks: control characters, the separators of lines and
+/// paragraphs, and what changes the direction of text.
+#[must_use]
+pub fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{61c}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+        )
+}
+
 /// `text` on one line: line breaks and other control characters are shown as
 /// escapes, so that a name from a script cannot pass for more than a name.
 #[must_use]
 pub fn escaped(text: &str) -> String {
     let mut line = String::with_capacity(text.len());
     for c in text.chars() {
-        // The separators of lines and paragraphs, and what changes the
-        // direction of text, are not control characters for Unicode.
-        let is_hidden = matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{61c}');
-        if c.is_control() || is_hidden {
+        if is_hidden(c) {
             line.extend(c.escape_default());
         } else {
             line.push(c);

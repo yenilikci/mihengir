@@ -4,6 +4,8 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::process::Child;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -19,6 +21,9 @@ const TWO: &str = "part('ball', sphere(r=3))\npart('cube', box(1, 2, 3))\n";
 /// takes far longer than any time limit here.
 const ENDLESS: &str =
     "x = 3\nfor i in range(23):\n    x = x * x\nprint(len(str(x)))\npart('a', box(1, 1, 1))\n";
+
+/// Its mesh takes about a second in a debug build, and 10,000 triangles.
+const RING: &str = "part('ring', torus(30, 10))";
 
 /// A new folder, with a name that is easy to get wrong.
 struct Folder(PathBuf);
@@ -61,6 +66,24 @@ impl Folder {
         // Fails if the binary has read enough before the end.
         let _ = child.stdin.take().unwrap().write_all(input);
         text(&child.wait_with_output().unwrap())
+    }
+
+    /// Starts a command that reads `script` from the standard input, and
+    /// returns when it does. The script is longer than a pipe holds, so that
+    /// writing it has to wait for the reader.
+    #[cfg(unix)]
+    fn start(&self, mut command: Command, script: &str) -> Child {
+        let mut child = command
+            .current_dir(&self.0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let padding = "#".repeat(900_000);
+        let mut input = child.stdin.take().unwrap();
+        write!(input, "{padding}\n{script}").unwrap();
+        child.stdin = Some(input);
+        child
     }
 
     fn names(&self) -> Vec<String> {
@@ -111,11 +134,6 @@ fn a_failed_script_gives_1_and_its_report_on_the_standard_output() {
             &["build", "cube.star", "-p", "a=30"][..],
             "E_EXPECTATION_FAILED",
         ),
-        (
-            &["build", "cube.star", "-p", "a=60"],
-            "E_PARAMETER_OUT_OF_RANGE",
-        ),
-        (&["build", "cube.star", "-p", "b=60"], "E_UNKNOWN_PARAMETER"),
         (
             &["view", "cube.star", "-p", "a=30", "-o", "a.png"],
             "E_EXPECTATION_FAILED",
@@ -171,7 +189,7 @@ fn view_and_export_write_whole_files() {
     for (command, name, start, tolerance) in [
         ("view", "küp 1.png", &b"\x89PNG"[..], 0.05),
         ("export", "küp 1.stl", b"", 0.005),
-        ("export", "küp 1.GLB", b"glTF", 0.005),
+        ("export", "küp 1.GLB", b"glTF", 0.005_001),
     ] {
         let (code, report, errors) = folder.run(&[command, "cube.star", "-o", name]);
         assert_eq!((code, errors.as_str()), (0, ""), "{report}");
@@ -362,29 +380,242 @@ fn the_process_ends_although_a_step_does_not() {
 #[test]
 fn an_interruption_gives_4() {
     let folder = Folder::new("interrupted");
-    folder.put("endless.star", ENDLESS);
-    for args in [
-        &["export", "endless.star", "-o", "a.stl"][..],
-        // Waits for input that does not come.
-        &["build", "-"],
+    for (args, ends) in [
+        (&["export", "-", "-o", "a.stl"][..], true),
+        // Waits for the end of the input.
+        (&["build", "-"], false),
         // Only the first process gets the signal.
-        &["check", "endless.star", "cube.star"],
+        (&["check", "-", "cube.star"], true),
     ] {
-        let mut child = folder
-            .command(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
-        std::thread::sleep(Duration::from_secs(2));
+        let mut child = folder.start(folder.command(args), ENDLESS);
+        if ends {
+            drop(child.stdin.take());
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        let input = child.stdin.take();
         let started = Instant::now();
         let pid = child.id().to_string();
         let sent = Command::new("kill").args(["-INT", &pid]).status();
         assert!(sent.unwrap().success());
-        assert_eq!(child.wait().unwrap().code(), Some(4));
+        assert_eq!(child.wait().unwrap().code(), Some(4), "{args:?}");
         assert!(started.elapsed() < Duration::from_secs(6));
+        drop(input);
     }
-    assert_eq!(folder.names(), ["cube.star", "endless.star"]);
+    assert_eq!(folder.names(), ["cube.star"]);
+}
+
+#[test]
+fn a_parameter_that_does_not_fit_gives_2_and_the_report() {
+    let folder = Folder::new("parameters");
+    for (value, code) in [
+        ("a=60", "E_PARAMETER_OUT_OF_RANGE"),
+        ("b=60", "E_UNKNOWN_PARAMETER"),
+        ("a=5deg", "E_DIMENSION_MISMATCH"),
+    ] {
+        for args in [
+            &["build", "cube.star", "-p", value][..],
+            &["export", "cube.star", "-p", value, "-o", "a.stl"],
+        ] {
+            let (exit, report, _) = folder.run(args);
+            assert_eq!(exit, 2, "{report}");
+            assert!(report.contains(code), "{report}");
+        }
+    }
+    assert_eq!(folder.names(), ["cube.star"]);
+}
+
+#[test]
+fn a_file_that_is_made_too_late_is_not_written() {
+    let folder = Folder::new("late");
+    folder.put("ring.star", RING);
+    let args = ["export", "ring.star", "-o", "a.stl", "--time-limit"];
+    let started = Instant::now();
+    let (code, _, errors) = folder.run(&[&args[..], &["100"]].concat());
+    assert_eq!(code, 0, "{errors}");
+    fs::remove_file(folder.0.join("a.stl")).unwrap();
+    // Nearly all of the time goes into the mesh. It is ready after this limit,
+    // and before the process would be ended.
+    let limit = (started.elapsed().as_secs_f64() * 0.4).to_string();
+    let (code, report, errors) = folder.run(&[&args[..], &[&limit]].concat());
+    assert_eq!(code, 4, "{report}");
+    assert!(errors.contains("time limit passed"), "{errors}");
+    assert_eq!(folder.names(), ["cube.star", "ring.star"]);
+}
+
+#[test]
+fn the_memory_limit_holds_for_meshes_and_images() {
+    let folder = Folder::new("memory");
+    folder.put("ring.star", RING);
+    for args in [
+        ["export", "ring.star", "-o", "a.stl", "--memory-limit", "4"],
+        ["export", "ring.star", "-o", "a.glb", "--memory-limit", "4"],
+        ["view", "ring.star", "-o", "a.png", "--memory-limit", "33"],
+        ["view", "cube.star", "-o", "a.png", "--memory-limit", "32"],
+    ] {
+        let (code, report, errors) = folder.run(&args);
+        assert_eq!(code, 4, "{args:?}: {report}{errors}");
+        assert!(report.starts_with("ok "), "{report}");
+        assert!(
+            errors.contains("needs more memory than the limit"),
+            "{errors}"
+        );
+    }
+    assert_eq!(folder.names(), ["cube.star", "ring.star"]);
+}
+
+#[test]
+fn a_limit_counts_after_more_errors_than_a_report_lists() {
+    let folder = Folder::new("many errors");
+    let many = "for i in range(200):\n  expect(i, -1, str(i))\n";
+    folder.put("many.star", many);
+    assert_eq!(folder.run(&["build", "many.star"]).0, 1);
+    let endless = "for i in range(99999):\n  for j in range(99999):\n    pass\n";
+    folder.put("many.star", &format!("{many}{endless}"));
+    let (code, report, _) = folder.run(&["build", "many.star"]);
+    assert_eq!(code, 4, "{report}");
+    assert!(!report.contains("E_STEP_BUDGET_EXCEEDED"), "{report}");
+    assert!(report.contains("\nstopped early: steps\n"), "{report}");
+    let json = folder.run(&["check", "many.star", "--json"]).1;
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["files"][0]["stopped"], "steps");
+    assert_eq!(json["exit_code"], 4);
+}
+
+#[test]
+fn the_tolerance_includes_the_rounding_of_the_file() {
+    let folder = Folder::new("rounding");
+    folder.put("far.star", "part('a', box(0.3, 1, 1).move(x=99999*mm))");
+    for name in ["a.stl", "a.glb"] {
+        let json = folder.run(&["export", "far.star", "-o", name, "--json"]).1;
+        let json: Value = serde_json::from_str(&json).unwrap();
+        let tolerance = json["written"]["tolerance_mm"].as_f64().unwrap();
+        assert!((0.0051..0.02).contains(&tolerance), "{tolerance}");
+    }
+}
+
+#[test]
+fn check_reads_the_standard_input_within_the_time_limit() {
+    let folder = Folder::new("check stdin");
+    let mut child = folder
+        .command(&["check", "-", "cube.star", "--time-limit", "3"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let input = child.stdin.take();
+    let (code, text, _) = text(&child.wait_with_output().unwrap());
+    drop(input);
+    assert_eq!(code, 4);
+    assert!(text.starts_with("stopped  <stdin>\n"), "{text}");
+    assert!(
+        text.ends_with("checked 2 scripts: 1 ok, 1 stopped\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_closed_output_does_not_hide_the_result() {
+    let folder = Folder::new("closed");
+    folder.put(
+        "loop.star",
+        "for i in range(99999):\n  for j in range(99999):\n    pass",
+    );
+    for (args, expected) in [
+        (&["build", "cube.star"][..], 3),
+        (&["build", "cube.star", "-p", "a=30"], 3),
+        (&["build", "loop.star"], 4),
+        (&["check", "loop.star", "cube.star"], 4),
+        (&["check", "loop.star", "cube.star", "--json"], 4),
+    ] {
+        let mut child = folder
+            .command(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stdout.take());
+        let (code, _, errors) = text(&child.wait_with_output().unwrap());
+        assert_eq!(code, expected, "{args:?}");
+        assert!(errors.contains("cannot write the result"), "{errors}");
+    }
+}
+
+#[test]
+fn the_script_is_never_the_output() {
+    let folder = Folder::new("self");
+    folder.put("a.png", CUBE);
+    let (code, _, errors) = folder.run(&["view", "a.png", "-o", "./a.png", "--force"]);
+    assert_eq!(
+        (code, errors.as_str()),
+        (2, "error: the output file `./a.png` is the script\n")
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("a.png", folder.0.join("soft.png")).unwrap();
+        fs::hard_link(folder.0.join("a.png"), folder.0.join("hard.png")).unwrap();
+        for (script, output) in [
+            ("a.png", "soft.png"),
+            ("soft.png", "a.png"),
+            ("a.png", "hard.png"),
+        ] {
+            let args = ["view", script, "-o", output, "--force"];
+            assert_eq!(folder.run(&args).0, 2, "{args:?}");
+        }
+        // A link to something else is replaced, and its target stays.
+        std::os::unix::fs::symlink("a.png", folder.0.join("other.png")).unwrap();
+        let args = ["view", "cube.star", "-o", "other.png", "--force"];
+        assert_eq!(folder.run(&args).0, 0);
+        assert!(!folder.0.join("other.png").is_symlink());
+    }
+    assert_eq!(fs::read(folder.0.join("a.png")).unwrap(), CUBE.as_bytes());
+}
+
+#[cfg(unix)]
+#[test]
+fn check_does_not_wait_for_a_pipe() {
+    let folder = Folder::new("pipe");
+    let made = Command::new("mkfifo").arg(folder.0.join("pipe")).status();
+    assert!(made.unwrap().success());
+    let (code, text, _) = folder.run(&["check", "pipe", "/dev/zero", ".", "cube.star"]);
+    assert_eq!(code, 3);
+    assert!(text.contains("`pipe` is not a regular file\n"), "{text}");
+    assert!(
+        text.ends_with("checked 4 scripts: 1 ok, 3 unreadable\n"),
+        "{text}"
+    );
+}
+
+/// The program is gone when `check` starts it for the second script.
+#[cfg(unix)]
+#[test]
+fn a_process_that_cannot_start_gives_3() {
+    let folder = Folder::new("start");
+    let program = folder.0.join("program");
+    fs::copy(env!("CARGO_BIN_EXE_mihengir"), &program).unwrap();
+    let mut command = Command::new(&program);
+    command.args(["check", "-", "cube.star", "--json"]);
+    let child = folder.start(command, CUBE);
+    fs::remove_file(&program).unwrap();
+    let (_, json, _) = text(&child.wait_with_output().unwrap());
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["files"][1]["exit_code"], 3, "{json}");
+}
+
+/// The report does not fit into the pipe, and nobody reads it.
+#[cfg(unix)]
+#[test]
+fn a_second_interruption_ends_a_write_that_hangs() {
+    let folder = Folder::new("hangs");
+    let script = "print('x' * 900000)\npart('a', sphere(r=1))";
+    let mut child = folder.start(folder.command(&["build", "-"]), script);
+    drop(child.stdin.take());
+    for _ in 0..2 {
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(child.try_wait().unwrap(), None);
+        let pid = child.id().to_string();
+        Command::new("kill").args(["-INT", &pid]).status().unwrap();
+    }
+    assert_eq!(child.wait().unwrap().code(), Some(4));
 }
 
 #[test]

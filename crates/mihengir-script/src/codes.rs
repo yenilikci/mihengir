@@ -53,6 +53,8 @@ pub(crate) const EXPECTATION_FAILED: &str = "E_EXPECTATION_FAILED";
 pub(crate) const TOO_MANY_PROBLEMS: &str = "E_TOO_MANY_PROBLEMS";
 /// Limits: the script builds too large a graph.
 pub(crate) const NODE_BUDGET_EXCEEDED: &str = "E_NODE_BUDGET_EXCEEDED";
+/// The kernel stopped at its triangle budget.
+pub(crate) const TRIANGLE_BUDGET_EXCEEDED: &str = "E_TRIANGLE_BUDGET_EXCEEDED";
 /// Limits: the evaluation took too long.
 pub(crate) const TIME_BUDGET_EXCEEDED: &str = "E_TIME_BUDGET_EXCEEDED";
 /// Limits: the evaluation was cancelled.

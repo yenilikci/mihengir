@@ -45,20 +45,20 @@ Results go to the standard output, everything else to the standard error.
 
 ## Results and messages
 
-`build`, `view` and `export` print the report of the build; for `check` see [below](#check). With `--json` it has the same content as JSON. `view` and `export` add what they wrote: a last line in the text, and the field `written` in JSON, which is `null` if there is no file. Reports also go to the standard output if the build failed, so a caller always finds them in the same place. The standard error has only problems that the report does not know, such as a file that cannot be written. If the process had to end inside a step that cannot be interrupted, there may be no report at all.
+`build`, `view` and `export` print the report of the build; for `check` see [below](#check). With `--json` it has the same content as JSON. `view` and `export` add what they wrote: a last line in the text, and the field `written` in JSON, which is `null` if there is no file. Reports also go to the standard output if the build failed, so a caller always finds them in the same place. `stopped` in JSON, and the line `stopped early` in the text, name the limit that ended a build, also if there were too many errors to list its own. In JSON, characters that a terminal does not show or acts on, such as marks of the writing direction, are written as `\u` sequences. The standard error has only problems that the report does not know, such as a file that cannot be written. If the process had to end inside a step that cannot be interrupted, there may be no report at all.
 
 ## Exit codes
 
 | Code | Meaning | Examples |
 |---|---|---|
 | 0 | The command did what it says | The script is ok, and the file is written |
-| 1 | The script, an expectation or the geometry failed | A syntax error, a failed `expect`, a value out of range, no part to export |
-| 2 | The command or its options are wrong | An unknown option, a part that does not exist, an unknown error code |
+| 1 | The script, an expectation or the geometry failed | A syntax error, a failed `expect`, no part to export |
+| 2 | The command or its options are wrong | An unknown option, a part or a parameter that does not exist, a parameter value out of range or in a wrong unit, an unknown error code |
 | 3 | A file could not be read or written | No such script, the output file exists, a full disk |
 | 4 | A limit or an interruption ended the build | The time limit, too many steps, Ctrl-C |
 | 101 | The engine has a bug | Please report it |
 
-The higher the code, the more serious: 0, 1, 2, 3, 4, 101. With 1 the script is known to be wrong, with 3 and 4 it is not known whether it is, and 101 is a fault of the engine. If a script both has errors and passes a limit, the code is 4, because the report is not complete.
+The higher the code, the more serious: 0, 1, 2, 3, 4, 101. With 1 the script is known to be wrong, with 3 and 4 it is not known whether it is, and 101 is a fault of the engine. If a script both has errors and passes a limit, the code is 4, because the report is not complete. If the result itself cannot be written, for example because the reader of a pipe has gone, the code is at least 3, and the standard error says so.
 
 ## build
 
@@ -111,17 +111,17 @@ error[E_EXPECTATION_FAILED]: wall thickness: the value is not as expected
 checked 2 scripts: 1 ok, 1 failed
 ```
 
-Nothing that happens to one script keeps the others from being checked. Each has a process of its own, so the limits count for each script, also if its process has to be ended. The last line has the totals, and the exit code is the most serious one of all scripts. Ctrl-C ends the check: the script that is being checked and those after it count as stopped.
+Nothing that happens to one script keeps the others from being checked. Each has a process of its own, so the limits count for each script, also if its process has to be ended. The last line has the totals, and the exit code is the most serious one of all scripts. Reading the standard input counts towards its time limit. Ctrl-C ends the check: the script that is being checked and those after it count as stopped.
 
 | State | Code | |
 |---|---|---|
 | `ok` | 0 | Also a script without parts, which gets a warning |
 | `failed` | 1 | The script or an expectation failed |
-| `unreadable` | 3 | The script could not be read |
+| `unreadable` | 3 | The script could not be read, is a pipe, a device or a folder, or its process could not start |
 | `stopped` | 4 | A limit or an interruption |
 | `crashed` | 101 | The engine has a bug, or the operating system ended the process, for example for its use of memory |
 
-With `--json` there is one document at the end. `files` has an entry for each script in the order of the arguments, with `file`, `state`, `exit_code`, `message`, `checks` and `diagnostics`; the last two are those of the report, or `null` if there is none. `totals` has the number of scripts in each state, `exit_code` the one of the command, and `ok` whether all are ok. A script that cannot be read is part of the result, so `check` reports it on the standard output.
+With `--json` there is one document at the end. `files` has an entry for each script in the order of the arguments, with `file`, `state`, `exit_code`, `message`, `stopped`, `checks` and `diagnostics`; the last three are those of the report, or `null` if there is none. `totals` has the number of scripts in each state, `exit_code` the one of the command, and `ok` whether all are ok. A script that cannot be read is part of the result, so `check` reports it on the standard output.
 
 ## view
 
@@ -175,6 +175,10 @@ The end of the file name gives the format: `.stl` for binary STL in millimetres,
 
 `view` and `export` write one part, and only if the whole build is ok. They write to a temporary file in the same folder and then give it its name, so there is never a part of a file under that name. An existing file stays unless `--force` is given. On disks without hard links, such as many USB sticks, a file that another program makes in the instant before the last step is replaced.
 
+The tolerance in the report is how far the file can be from the exact shape: the one that was asked for, and the rounding of the coordinates to the 32-bit numbers of both formats. The rounding matters for large parts: near 100,000 mm it is several thousandths of a millimetre.
+
+`--force` replaces a link with the new file and leaves the target of the link alone. It never replaces the script itself.
+
 ## explain
 
 <!-- help: mihengir explain -->
@@ -209,15 +213,17 @@ Options:
 
 ## Limits
 
-The time limit counts from the moment the script is read and includes drawing or exporting. The build stops at it by itself, except inside a step that cannot be interrupted, such as turning a huge number into text. For that case the process ends at most about a second after the limit, with code 4 and without a file. Ctrl-C works in the same way.
+The time limit counts from the moment the script is read and includes drawing or exporting. The build stops at it by itself, except inside a step that cannot be interrupted, such as turning a huge number into text. For that case the process ends at most about a second after the limit, with code 4 and without a file. A drawing or a mesh that is ready only after the limit is not written either.
 
-The memory limit covers the geometry, by an estimate from its size. The script itself has at most 128 MiB for its values, or the limit if that is less.
+Ctrl-C works in the same way. A second Ctrl-C ends the process at once, also while it is writing. Only then can it leave a temporary file.
+
+The memory limit covers the geometry, by an estimate from its size: first that of the build, and then that of the mesh and the file, with 1 KiB for each triangle, and 32 MiB for an image. The script itself has at most 128 MiB for its values, or the limit if that is less.
 
 **The limits are not a security boundary.** They stop mistakes, and they do not cover this:
 
 - Memory is counted, not capped. One step can allocate more before the next check, until the operating system refuses or ends the process. The time limit does not help if that takes less time.
 - If the operating system ends the process, or the process runs out of stack, the exit code is one of the operating system and not in the table above. Only `check` survives that and goes on with the next script.
-- A process that is killed while it writes can leave a file named `.mihengir-….tmp`.
-- Reading the script and writing the file have no time limit. A slow network disk can hold up both.
+- A process that is killed while it writes, also by a second Ctrl-C, can leave a file named `.mihengir-….tmp`.
+- Writing the file has no time limit, and neither has reading the script, except for the standard input of `check`. `build`, `view` and `export` wait as long as a person or a pipe takes to send the script. A slow network disk can hold up all commands.
 
 To run the scripts of people you do not trust, use a container or a similar sandbox with its own limits for memory, time and files.

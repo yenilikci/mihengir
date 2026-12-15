@@ -5,6 +5,7 @@
 //! scripts from being checked, or take time and memory from them.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -16,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::args::LimitArgs;
 use crate::run::{self, Events, Job};
-use crate::{Exit, Failure, print, shown};
+use crate::{Exit, Failure, print, shown, worse};
 
 /// What is known about one script.
 struct Entry {
@@ -24,6 +25,8 @@ struct Entry {
     exit: u8,
     /// What is wrong, as text.
     text: String,
+    /// The limit that ended the build early, or `null`.
+    stopped: Value,
     /// `checks` and `diagnostics` of the report, or `null` without one.
     checks: Value,
     diagnostics: Value,
@@ -36,6 +39,7 @@ impl Entry {
         Self {
             exit: exit as u8,
             text: String::new(),
+            stopped: Value::Null,
             checks: Value::Null,
             diagnostics: Value::Null,
             message: Some(message.into()),
@@ -48,6 +52,7 @@ impl Entry {
         Some(Self {
             exit: u8::try_from(value["exit_code"].as_u64()?).ok()?,
             text: value["text"].as_str()?.to_owned(),
+            stopped: value["stopped"].take(),
             checks: value["checks"].take(),
             diagnostics: value["diagnostics"].take(),
             message: value["message"].as_str().map(str::to_owned),
@@ -77,6 +82,7 @@ pub(crate) fn one(script: PathBuf, limits: LimitArgs) -> Result<(), Failure> {
         script,
         params: BTreeMap::new(),
         limits,
+        reading_is_limited: true,
         target: None,
     };
     let (report, result) = run::run(&mut Events::new()?, job);
@@ -90,6 +96,7 @@ pub(crate) fn one(script: PathBuf, limits: LimitArgs) -> Result<(), Failure> {
         "exit_code": exit,
         "message": message,
         "text": text.unwrap_or_default(),
+        "stopped": report["stopped"].take(),
         "checks": report["checks"].take(),
         "diagnostics": report["diagnostics"].take(),
     });
@@ -109,12 +116,10 @@ pub(crate) fn all(scripts: &[PathBuf], limits: LimitArgs, json: bool) -> Result<
     }
     let (interrupted, events) = (CancelToken::new(), mpsc::channel());
     let (token, sender) = (interrupted.clone(), events.0.clone());
-    ctrlc::set_handler(move || {
-        token.cancel();
+    run::on_interrupt(token, move || {
         // Nobody listens at the end of the command.
         let _ = sender.send(());
-    })
-    .map_err(|error| Failure::new(Exit::Io, format!("cannot handle Ctrl-C: {error}")))?;
+    })?;
 
     let mut worst = 0;
     let mut totals: BTreeMap<&str, usize> = STATES.iter().map(|&(_, state)| (state, 0)).collect();
@@ -130,6 +135,7 @@ pub(crate) fn all(scripts: &[PathBuf], limits: LimitArgs, json: bool) -> Result<
                 "state": state,
                 "exit_code": entry.exit,
                 "message": entry.message,
+                "stopped": entry.stopped,
                 "checks": entry.checks,
                 "diagnostics": entry.diagnostics,
             }));
@@ -142,7 +148,11 @@ pub(crate) fn all(scripts: &[PathBuf], limits: LimitArgs, json: bool) -> Result<
             if let Some(message) = entry.message {
                 text = format!("{text}\nerror: {message}");
             }
-            print(&text, &Value::Null, false)?;
+            let printed = print(&text, &Value::Null, false);
+            if printed.is_err() {
+                // Nobody would see the rest.
+                return worse(failure(worst), printed);
+            }
         }
     }
 
@@ -161,16 +171,18 @@ pub(crate) fn all(scripts: &[PathBuf], limits: LimitArgs, json: bool) -> Result<
         "files": entries,
         "totals": totals,
     });
-    print(&text, &document, json)?;
-    Exit::ALL
-        .into_iter()
-        .find(|exit| *exit as u8 == worst)
-        .map_or(Ok(()), |exit| {
-            Err(Failure {
-                exit,
-                message: None,
-            })
+    worse(failure(worst), print(&text, &document, json))
+}
+
+/// The result of the command for the exit code of a script.
+fn failure(code: u8) -> Result<(), Failure> {
+    let exit = Exit::ALL.into_iter().find(|exit| *exit as u8 == code);
+    exit.map_or(Ok(()), |exit| {
+        Err(Failure {
+            exit,
+            message: None,
         })
+    })
 }
 
 type Channel = (mpsc::Sender<()>, Receiver<()>);
@@ -180,10 +192,24 @@ fn check(script: &Path, limits: LimitArgs, interrupted: &CancelToken, events: &C
     if interrupted.is_cancelled() {
         return Entry::failed(Exit::Stopped, "interrupted before it was checked");
     }
+    if !run::is_stdin(script) {
+        // Opening anything else, such as a pipe, can wait for ever.
+        match fs::metadata(script) {
+            Ok(data) if data.is_file() => {}
+            Ok(_) => {
+                let message = format!("`{}` is not a regular file", shown(script));
+                return Entry::failed(Exit::Io, message);
+            }
+            Err(error) => {
+                let message = format!("cannot read `{}`: {error}", shown(script));
+                return Entry::failed(Exit::Io, message);
+            }
+        }
+    }
     let mut child = match start(script, limits) {
         Ok(child) => child,
         Err(error) => {
-            return Entry::failed(Exit::Internal, format!("cannot start a process: {error}"));
+            return Entry::failed(Exit::Io, format!("cannot start a process: {error}"));
         }
     };
     let Some(mut stdout) = child.stdout.take() else {

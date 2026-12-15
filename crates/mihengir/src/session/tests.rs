@@ -81,6 +81,7 @@ fn a_report_shows_the_parts_and_the_checks() {
       },
       "diagnostics": [],
       "dropped_values": {},
+      "engine_error": false,
       "nodes": {
         "cached": 0,
         "evaluated": 14,
@@ -147,6 +148,7 @@ fn a_report_shows_the_parts_and_the_checks() {
         "file": "bracket.star",
         "values": {}
       },
+      "stopped": null,
       "time_ms": 0,
       "unused_values": {}
     }

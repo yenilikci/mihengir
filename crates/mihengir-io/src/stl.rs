@@ -9,12 +9,14 @@
 
 use std::io::Write;
 
+use mihengir_kernel::math::Length;
 use mihengir_kernel::mesh::TriMesh;
 use mihengir_kernel::tol::ChordDeviation;
 use mihengir_kernel::topo::Body;
 
 use crate::{
-    ExportError, check_exportable, facet_normal, length_field, tessellate_for_export, to_f32,
+    ExportError, check_exportable, facet_normal, length_field, rounding, tessellate_for_export,
+    to_f32,
 };
 
 /// The text at the start of the header; the rest is zero.
@@ -73,4 +75,11 @@ pub fn write_stl(mesh: &TriMesh, mut out: impl Write) -> Result<(), ExportError>
 /// errors of [`write_stl`].
 pub fn export_stl(body: &Body, chord: ChordDeviation, out: impl Write) -> Result<(), ExportError> {
     write_stl(tessellate_for_export(body, chord)?.mesh(), out)
+}
+
+/// How far [`write_stl`] moves the vertices by rounding them to `f32`
+/// millimetres. The file is within the chord and this of the exact shape.
+#[must_use]
+pub fn stl_rounding(mesh: &TriMesh) -> Length {
+    rounding(mesh, 1.0)
 }

@@ -15,7 +15,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use mihengir::kernel::tol::ChordDeviation;
-use mihengir::script::{cheat_sheet, codes, escaped, reference};
+use mihengir::script::{cheat_sheet, codes, escaped, is_hidden, reference};
 use serde_json::{Value, json};
 
 use args::{Cli, Command, Page, ScriptArgs, TargetArgs};
@@ -49,7 +49,7 @@ impl Exit {
 }
 
 /// Why a command did not end well.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Failure {
     exit: Exit,
     /// What the report does not say. `None` if it says it all.
@@ -62,6 +62,23 @@ impl Failure {
             exit,
             message: Some(message.into()),
         }
+    }
+}
+
+/// The more serious of two results, with the messages of both.
+fn worse(first: Result<(), Failure>, second: Result<(), Failure>) -> Result<(), Failure> {
+    match (first, second) {
+        (Err(first), Err(second)) => {
+            let messages: Vec<_> = [first.message, second.message]
+                .into_iter()
+                .flatten()
+                .collect();
+            Err(Failure {
+                exit: first.exit.max(second.exit),
+                message: (!messages.is_empty()).then(|| messages.join("\nerror: ")),
+            })
+        }
+        (first, second) => first.and(second),
     }
 }
 
@@ -80,10 +97,10 @@ fn execute(command: Command) -> Result<(), Failure> {
     match command {
         Command::Build { script, json } => {
             let (report, result) = run::run(&mut Events::new()?, job(script, None)?);
-            if let Some(report) = report {
-                print(&report.to_string(), &report.to_json(), json)?;
-            }
-            result.map(drop)
+            let printed = report.map_or(Ok(()), |report| {
+                print(&report.to_string(), &report.to_json(), json)
+            });
+            worse(result.map(drop), printed)
         }
         Command::Check {
             scripts,
@@ -152,7 +169,9 @@ fn write_part(
     if matches!(format, Format::Png(_)) && extension(&target.output).as_deref() != Some("png") {
         return Err(wrong_name(&target.output, "`.png`"));
     }
-    if !target.force {
+    if target.force {
+        output::check_other(&target.output, &script.script)?;
+    } else {
         output::check_free(&target.output)?;
     }
     let job = job(
@@ -173,6 +192,7 @@ fn write_part(
         })?;
         Ok(product)
     });
+    let mut printed = Ok(());
     if let Some(report) = report {
         let mut text = report.to_string();
         let mut value = report.to_json();
@@ -182,9 +202,9 @@ fn write_part(
             text = format!("{text}\n{line}");
             value["written"] = written;
         }
-        print(&text, &value, json)?;
+        printed = print(&text, &value, json);
     }
-    result.map(drop)
+    worse(result.map(drop), printed)
 }
 
 fn job(script: ScriptArgs, target: Option<Target>) -> Result<Job, Failure> {
@@ -199,6 +219,7 @@ fn job(script: ScriptArgs, target: Option<Target>) -> Result<Job, Failure> {
         script: script.script,
         params,
         limits: script.limits,
+        reading_is_limited: false,
         target,
     })
 }
@@ -245,23 +266,41 @@ fn describe(path: &Path, product: &Product) -> (String, Value) {
 fn print(text: &str, value: &Value, json: bool) -> Result<(), Failure> {
     let mut out = io::stdout().lock();
     let result = if json {
-        writeln!(out, "{value:#}")
+        writeln!(out, "{}", visible(&format!("{value:#}")))
     } else {
         writeln!(out, "{}", text.trim_end())
     };
-    result.and_then(|()| out.flush()).map_err(|error| Failure {
-        exit: Exit::Io,
-        // Whoever closed the pipe, as `head` does, knows.
-        message: (error.kind() != io::ErrorKind::BrokenPipe)
-            .then(|| format!("cannot write the result: {error}")),
-    })
+    result
+        .and_then(|()| out.flush())
+        .map_err(|error| Failure::new(Exit::Io, format!("cannot write the result: {error}")))
+}
+
+/// JSON may have characters in its strings that a terminal does not show or
+/// acts on. The writer escapes only those below U+0020.
+fn visible(json: &str) -> String {
+    let mut text = String::with_capacity(json.len());
+    for c in json.chars() {
+        if c != '\n' && is_hidden(c) {
+            let escape = format!("\\u{:04x}", u32::from(c));
+            text.push_str(&escape);
+        } else {
+            text.push(c);
+        }
+    }
+    text
 }
 
 #[cfg(test)]
 mod tests {
     use clap::CommandFactory;
 
-    use super::Cli;
+    use super::{Cli, visible};
+
+    #[test]
+    fn json_shows_every_character() {
+        let text = "a\n\u{7f}é\u{9b}\u{202e}\u{61c}";
+        assert_eq!(visible(text), "a\n\\u007fé\\u009b\\u202e\\u061c");
+    }
 
     #[test]
     fn command_definition_is_valid() {

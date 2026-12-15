@@ -7,19 +7,24 @@
 //! still doing, and as the build never writes a file, it leaves none behind.
 
 use std::collections::BTreeMap;
+use std::fmt::Display;
 use std::fs::File;
 use std::io::{self, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::process;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use mihengir::kernel::math::Length;
+use mihengir::kernel::mesh::{Tessellation, TessellationSettings, tessellate};
 use mihengir::kernel::model::{Budgets, ByteCount, CancelToken, MonotonicClock};
 use mihengir::kernel::tol::ChordDeviation;
+use mihengir::kernel::topo::Body;
 use mihengir::render::{RenderSettings, View, render};
-use mihengir::script::{Limits, Quantity, Severity, escaped};
+use mihengir::script::{Limits, Quantity, escaped};
 use mihengir::{Report, Request, Session, io as formats};
 
 use crate::args::LimitArgs;
@@ -28,15 +33,13 @@ use crate::{Exit, Failure, shown};
 /// How long a build may take to stop by itself.
 const GRACE: Duration = Duration::from_secs(1);
 
-/// The errors that end a build because of what it may use.
-const LIMIT_CODES: &[&str] = &[
-    "E_CANCELLED",
-    "E_MEMORY_BUDGET_EXCEEDED",
-    "E_NODE_BUDGET_EXCEEDED",
-    "E_STEP_BUDGET_EXCEEDED",
-    "E_TIME_BUDGET_EXCEEDED",
-    "E_TRIANGLE_BUDGET_EXCEEDED",
-];
+/// The estimated memory for each triangle of a mesh: the mesh, the work of
+/// making it and the file. Exports of a torus took about 510 bytes.
+const BYTES_PER_TRIANGLE: u64 = 1024;
+
+/// The estimated memory for each pixel of an image and its samples. Images
+/// took about 100 bytes.
+const BYTES_PER_PIXEL: u64 = 128;
 
 /// One build.
 #[derive(Debug)]
@@ -44,6 +47,9 @@ pub(crate) struct Job {
     pub(crate) script: PathBuf,
     pub(crate) params: BTreeMap<String, Quantity>,
     pub(crate) limits: LimitArgs,
+    /// Whether reading the script counts towards the time limit. It does not
+    /// for a single script, which a person may be typing.
+    pub(crate) reading_is_limited: bool,
     pub(crate) target: Option<Target>,
 }
 
@@ -84,8 +90,7 @@ pub(crate) struct Events {
     sender: Sender<Event>,
     receiver: Receiver<Event>,
     cancellation: CancelToken,
-    /// When waiting ends. Reading the source has no limit, as it can come
-    /// from a person who types.
+    /// When waiting ends, if it ends.
     deadline: Option<Instant>,
 }
 
@@ -95,12 +100,10 @@ impl Events {
         let (sender, receiver) = mpsc::channel();
         let cancellation = CancelToken::default();
         let (token, interrupt) = (cancellation.clone(), sender.clone());
-        ctrlc::set_handler(move || {
-            token.cancel();
+        on_interrupt(token, move || {
             // Nobody listens at the end of the command.
             let _ = interrupt.send(Event::Interrupted);
-        })
-        .map_err(|error| Failure::new(Exit::Io, format!("cannot handle Ctrl-C: {error}")))?;
+        })?;
         Ok(Self {
             sender,
             receiver,
@@ -147,6 +150,22 @@ impl Events {
     }
 }
 
+/// Calls `tell` at the first Ctrl-C. The second one ends the process, as the
+/// first has no effect while something is being written.
+pub(crate) fn on_interrupt(
+    token: CancelToken,
+    tell: impl Fn() + Send + 'static,
+) -> Result<(), Failure> {
+    ctrlc::set_handler(move || {
+        if token.is_cancelled() {
+            process::exit(Exit::Stopped as i32);
+        }
+        token.cancel();
+        tell();
+    })
+    .map_err(|error| Failure::new(Exit::Io, format!("cannot handle Ctrl-C: {error}")))
+}
+
 pub(crate) fn interrupted() -> Failure {
     Failure::new(Exit::Stopped, "interrupted")
 }
@@ -169,10 +188,15 @@ fn follow(
 ) -> Result<Option<Product>, Failure> {
     let path = job.script.clone();
     // A year is as good as no limit, and the sum cannot overflow.
-    let time = job.limits.time_limit.min(Duration::from_secs(1 << 25)) + GRACE;
+    let time = job.limits.time_limit.min(Duration::from_secs(1 << 25));
     let has_target = job.target.is_some();
     let sender = events.sender.clone();
     let cancellation = events.cancellation.clone();
+    if job.reading_is_limited {
+        events.deadline = Some(Instant::now() + time);
+    }
+    // The end of the time limit itself, without the grace.
+    let mut end = None;
     thread::Builder::new()
         .name("build".to_owned())
         .spawn(move || {
@@ -184,7 +208,11 @@ fn follow(
         .map_err(|error| Failure::new(Exit::Io, format!("cannot start a thread: {error}")))?;
     loop {
         match events.next()? {
-            Event::Source(Ok(())) => events.deadline = Some(Instant::now() + time),
+            Event::Source(Ok(())) => {
+                let limit = Instant::now() + time;
+                end = Some(limit);
+                events.deadline = Some(limit + GRACE);
+            }
             Event::Source(Err(error)) => {
                 let message = format!("cannot read `{}`: {error}", shown(&path));
                 return Err(Failure::new(Exit::Io, message));
@@ -196,23 +224,27 @@ fn follow(
                     return ended.map(|()| None);
                 }
             }
+            Event::Product(_) if end.is_some_and(|end| Instant::now() > end) => {
+                let message = "the time limit passed before the file was made";
+                return Err(Failure::new(Exit::Stopped, message));
+            }
             Event::Product(product) => return product.map(Some),
             Event::Panicked | Event::Interrupted => {}
         }
     }
 }
 
-/// What a report means for the exit code.
+/// What a report means for the exit code. The most serious reason counts.
 fn judge(report: &Report) -> Result<(), Failure> {
     if report.is_ok() {
         return Ok(());
     }
-    let mut errors = report
-        .diagnostics
-        .iter()
-        .filter(|problem| problem.severity == Severity::Error);
-    let exit = if errors.any(|error| LIMIT_CODES.contains(&error.code)) {
+    let exit = if report.engine_error {
+        Exit::Internal
+    } else if report.stopped.is_some() {
         Exit::Stopped
+    } else if report.refused {
+        Exit::Usage
     } else {
         Exit::Failed
     };
@@ -258,7 +290,7 @@ fn work(job: &Job, sender: &Sender<Event>, cancellation: CancelToken) {
     let target = job.target.as_ref().filter(|_| report.is_ok());
     let _ = sender.send(Event::Report(Box::new(report.clone())));
     if let Some(target) = target {
-        let _ = sender.send(Event::Product(produce(&report, target)));
+        let _ = sender.send(Event::Product(produce(&report, target, memory)));
     }
 }
 
@@ -293,7 +325,7 @@ pub(crate) fn file_name(path: &Path) -> String {
 }
 
 /// Makes the content of the file from the part that was asked for.
-fn produce(report: &Report, target: &Target) -> Result<Product, Failure> {
+fn produce(report: &Report, target: &Target, memory: u64) -> Result<Product, Failure> {
     let names = || {
         let names: Vec<_> = report
             .parts
@@ -321,51 +353,86 @@ fn produce(report: &Report, target: &Target) -> Result<Product, Failure> {
         return Err(Failure::new(Exit::Internal, "the part was not built"));
     };
     let mut bytes = Vec::new();
-    let failed = |code: &'static str, error: String| {
-        let exit = if LIMIT_CODES.contains(&code) {
-            Exit::Stopped
-        } else {
-            Exit::Failed
-        };
-        Failure::new(exit, format!("{error} [{code}]"))
-    };
-    let (format, chord) = match target.format {
+    let (format, tolerance) = match target.format {
         Format::Png(view) => {
             let settings = RenderSettings::new().with_view(view);
-            render(&solid.body, &settings)
+            let image = u64::from(settings.width()) * u64::from(settings.height());
+            let left = memory.saturating_sub(image * BYTES_PER_PIXEL);
+            render(&solid.body, &settings.with_triangle_budget(triangles(left)))
                 .and_then(|image| image.write_png(&mut bytes))
-                .map_err(|error| failed(error.code(), error.to_string()))?;
-            ("png", settings.chord())
+                .map_err(|error| not_made(error.code(), &error))?;
+            ("png", settings.chord().length().mm())
         }
         Format::Stl(chord) => {
-            formats::export_stl(&solid.body, chord, &mut bytes)
-                .map_err(|error| failed(error.code(), error.to_string()))?;
-            ("stl", chord)
+            let mesh = mesh(&solid.body, chord, memory)?;
+            formats::write_stl(mesh.mesh(), &mut bytes)
+                .map_err(|error| not_made(error.code(), &error))?;
+            ("stl", tolerance(chord, formats::stl_rounding(mesh.mesh())))
         }
         Format::Glb(chord) => {
-            formats::export_glb(&solid.body, chord, &mut bytes)
-                .map_err(|error| failed(error.code(), error.to_string()))?;
-            ("glb", chord)
+            let mesh = mesh(&solid.body, chord, memory)?;
+            formats::write_glb(&mesh, &mut bytes)
+                .map_err(|error| not_made(error.code(), &error))?;
+            ("glb", tolerance(chord, formats::glb_rounding(mesh.mesh())))
         }
     };
     Ok(Product {
         part: part.name.clone(),
         format,
         bytes,
-        tolerance: chord.length().mm(),
+        tolerance,
     })
+}
+
+fn mesh(body: &Body, chord: ChordDeviation, memory: u64) -> Result<Tessellation, Failure> {
+    let settings = TessellationSettings::new(chord).with_triangle_budget(triangles(memory));
+    tessellate(body, &settings).map_err(|error| not_made(error.code(), &error))
+}
+
+/// How many triangles fit into this many bytes.
+fn triangles(memory: u64) -> u32 {
+    u32::try_from(memory / BYTES_PER_TRIANGLE).unwrap_or(u32::MAX)
+}
+
+/// The error of a mesh or an image. The only limit that they have here is the
+/// number of triangles, which comes from the memory limit.
+fn not_made(code: &str, error: &dyn Display) -> Failure {
+    if code == "E_TRIANGLE_BUDGET_EXCEEDED" {
+        let message = format!("the mesh needs more memory than the limit: {error} [{code}]");
+        return Failure::new(Exit::Stopped, message);
+    }
+    Failure::new(Exit::Failed, format!("{error} [{code}]"))
+}
+
+/// The distance from the exact shape that the chord and the rounding of the
+/// file add up to, in mm, rounded up to the sixth decimal.
+fn tolerance(chord: ChordDeviation, rounding: Length) -> f64 {
+    let chord = chord.length().mm();
+    if rounding.mm() > 0.0 {
+        ((chord + rounding.mm()) * 1e6).ceil() / 1e6
+    } else {
+        chord
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use mihengir::script::codes;
+    use std::sync::Arc;
 
-    use super::LIMIT_CODES;
+    use mihengir::kernel::model::MonotonicClock;
+    use mihengir::{Request, Session};
+
+    use super::judge;
+    use crate::Exit;
 
     #[test]
-    fn the_codes_of_limits_exist() {
-        for code in LIMIT_CODES {
-            assert!(codes::find(code).is_some(), "{code}");
-        }
+    fn a_mistake_of_the_engine_is_the_most_serious() {
+        let mut request = Request::new(Arc::new(MonotonicClock::new()))
+            .with_source("a.star", "for i in range(99999):\n  len(range(i))");
+        request.limits.steps = 1000;
+        let mut report = Session::new().build(&request);
+        assert_eq!(judge(&report).unwrap_err().exit, Exit::Stopped);
+        report.engine_error = true;
+        assert_eq!(judge(&report).unwrap_err().exit, Exit::Internal);
     }
 }

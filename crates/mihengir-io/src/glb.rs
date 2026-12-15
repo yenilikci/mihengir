@@ -5,12 +5,14 @@ use std::collections::btree_map::Entry;
 use std::io::Write;
 
 use glam::DVec3;
-use mihengir_kernel::mesh::Tessellation;
+use mihengir_kernel::math::Length;
+use mihengir_kernel::mesh::{Tessellation, TriMesh};
 use mihengir_kernel::tol::ChordDeviation;
 use mihengir_kernel::topo::Body;
 
 use crate::{
-    ExportError, check_exportable, facet_normal, length_field, tessellate_for_export, to_f32,
+    ExportError, check_exportable, facet_normal, length_field, rounding, tessellate_for_export,
+    to_f32,
 };
 
 /// Millimetres per metre: the kernel works in millimetres, glTF in metres.
@@ -225,4 +227,11 @@ pub fn write_glb(tessellation: &Tessellation, mut out: impl Write) -> Result<(),
 /// errors of [`write_glb`].
 pub fn export_glb(body: &Body, chord: ChordDeviation, out: impl Write) -> Result<(), ExportError> {
     write_glb(&tessellate_for_export(body, chord)?, out)
+}
+
+/// How far [`write_glb`] moves the vertices by rounding them to `f32` metres.
+/// The file is within the chord and this of the exact shape.
+#[must_use]
+pub fn glb_rounding(mesh: &TriMesh) -> Length {
+    rounding(mesh, MM_PER_METRE)
 }

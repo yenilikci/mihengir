@@ -10,7 +10,7 @@ use mihengir_kernel::math::{Length, Point3, Volume};
 use mihengir_kernel::props::{Bounded, BoundingBox};
 use mihengir_kernel::topo::Body;
 use mihengir_script::{
-    Check, Diagnostic, Evaluation, Param, Part, Quantity, Severity, Work, codes, escaped,
+    Check, Diagnostic, Evaluation, Param, Part, Quantity, Severity, Stop, Work, codes, escaped,
 };
 use serde_json::{Value, json};
 
@@ -36,6 +36,10 @@ pub struct Report {
     /// Whether the request had a value that does not fit. The session is then
     /// as it was before, and this build is not from [`source`](Self::source).
     pub refused: bool,
+    /// The limit that ended the build early, or a cancellation.
+    pub stopped: Option<Stop>,
+    /// Whether the engine made a mistake: the code `E_INTERNAL`.
+    pub engine_error: bool,
     /// The values from earlier requests that this build did not use, because
     /// the script did not declare their parameters.
     pub unused_values: BTreeMap<String, Quantity>,
@@ -125,6 +129,8 @@ impl Report {
             build,
             source: None,
             refused: evaluation.params_refused,
+            stopped: evaluation.stopped,
+            engine_error: evaluation.engine_error,
             unused_values: unused
                 .filter_map(|name| values.get(&name).map(|value| (name, *value)))
                 .collect(),
@@ -144,6 +150,8 @@ impl Report {
             build,
             source: None,
             refused: false,
+            stopped: None,
+            engine_error: false,
             unused_values: BTreeMap::new(),
             dropped_values: BTreeMap::new(),
             time: None,
@@ -187,6 +195,8 @@ impl Report {
                 "values": values_json(&source.values),
             })),
             "refused": self.refused,
+            "stopped": self.stopped.map(Stop::as_str),
+            "engine_error": self.engine_error,
             "unused_values": values_json(&self.unused_values),
             "dropped_values": values_json(&self.dropped_values),
             "time_ms": time,
@@ -417,6 +427,9 @@ impl Display for Brief<'_> {
         }
         if left_out > 0 {
             write!(f, "\n  {left_out} more did not pass and are not listed")?;
+        }
+        if let Some(stop) = report.stopped {
+            write!(f, "\nstopped early: {}", stop.as_str())?;
         }
         for diagnostic in &report.diagnostics {
             write!(f, "\n{diagnostic}")?;
