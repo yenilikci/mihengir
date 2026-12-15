@@ -1,11 +1,10 @@
 //! Running a script within its limits.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, LazyLock};
 
-use mihengir_kernel::model::{self, Budgets, CancelToken, Clock, Graph, NodeKey};
-use serde::Serialize;
+use mihengir_kernel::model::{self, Budgets, CancelToken, Clock, Graph};
 use starlark::codemap::FileSpanRef;
 use starlark::environment::{Globals, GlobalsBuilder, LibraryExtension, Module};
 use starlark::eval::{BeforeStmtFunc, BeforeStmtFuncDyn, Evaluator};
@@ -15,9 +14,9 @@ use starlark::values::{FrozenValue, Value};
 use starlark::{Error, PrintHandler, starlark_module};
 
 use crate::codes;
-use crate::diagnostic::{Diagnostic, Severity, Span};
+use crate::diagnostic::{Diagnostic, Severity};
 use crate::errors;
-use crate::model::{Check, Model, Param, Part, QueryLimits, failures};
+use crate::model::{Cause, Check, Deadline, Model, Param, Part, QueryLimits, Work};
 use crate::quantity::{Quantity, units};
 use crate::registry::{BUILTINS, Form, PLANNED};
 use crate::scan::scan;
@@ -62,7 +61,8 @@ pub struct Limits {
     /// The number of loop iterations and function calls. The count can pass
     /// the limit by up to 1000 inside a comprehension.
     pub steps: u64,
-    /// The memory on the evaluator's heap, and separately for printed text.
+    /// The memory on the evaluator's heap, and separately for printed text
+    /// and for the parts and checks.
     /// The entries of dicts and the digits of large integers lie outside that
     /// heap and do not count. The limit is checked before each statement and
     /// every 1000 steps, so one statement can pass it before it is stopped.
@@ -86,14 +86,22 @@ pub struct Options {
     /// The limits of the script itself.
     pub limits: Limits,
     /// The budgets of the geometry that its queries need. `wall_time` and
-    /// `nodes` are for the whole evaluation, the others for each query.
+    /// `nodes` are for the whole evaluation, the others for each query and
+    /// for all parts together.
     pub budgets: Budgets,
     /// The values for the script's parameters, by name. A bare number is in
-    /// millimetres or degrees where the parameter is a length or an angle.
+    /// millimetres or degrees where the parameter is a length or an angle. A
+    /// name that the script does not declare is an error.
     pub params: BTreeMap<String, Quantity>,
+    /// More such values, from an earlier run. A name that the script does not
+    /// declare is no error; see [`Evaluation::unused_params`].
+    pub kept_params: BTreeMap<String, Quantity>,
+    /// Names without a value that the script must declare as well.
+    pub reset_params: BTreeSet<String>,
     /// Stops the evaluation from outside.
     pub cancellation: CancelToken,
-    /// The clock for the time budget.
+    /// The clock for the time budget. It returns `Duration::MAX` if it does
+    /// not know the time, and the budget then counts as spent.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
@@ -105,6 +113,8 @@ impl Options {
             limits: Limits::default(),
             budgets: Budgets::default(),
             params: BTreeMap::new(),
+            kept_params: BTreeMap::new(),
+            reset_params: BTreeSet::new(),
             cancellation: CancelToken::new(),
             clock,
         }
@@ -112,7 +122,7 @@ impl Options {
 }
 
 /// The result of one evaluation.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Evaluation {
     /// The problems found, in the order they were found.
@@ -128,37 +138,30 @@ pub struct Evaluation {
     /// The expectations, in the order the script checks them.
     pub checks: Vec<Check>,
     /// The feature graph that the script built.
-    #[serde(skip)]
     pub graph: Graph,
-    /// The place in the script that made each node.
-    #[serde(skip)]
-    spans: BTreeMap<NodeKey, Span>,
+    /// What the kernel did. `None` if a budget or the caller stopped it, as
+    /// it does not say what it had computed by then.
+    pub work: Option<Work>,
+    /// Whether a value from outside does not fit: its name is not declared,
+    /// or its unit or size is wrong.
+    pub params_refused: bool,
+    /// The names in [`Options::kept_params`] that the script did not declare.
+    /// After an early stop, only those that do not occur in the source.
+    pub unused_params: Vec<String>,
+    /// The names in [`Options::params`] whose value no call of `param` has
+    /// accepted, because the script stopped before it or refused it.
+    pub unconfirmed_params: Vec<String>,
 }
 
 impl Evaluation {
-    /// Whether the script ran to its end without an error. Its parts may
-    /// still fail when they are evaluated; see [`Self::failures`].
+    /// Whether there is no error: the script ran to its end, and all parts
+    /// were built.
     #[must_use]
     pub fn is_ok(&self) -> bool {
         self.diagnostics
             .iter()
             .all(|diagnostic| diagnostic.severity != Severity::Error)
-    }
-
-    /// The evaluation as a JSON object, without the graph. `parts_built` is
-    /// `false`: the parts are named here, and building them can still fail.
-    #[must_use]
-    pub fn to_json(&self) -> serde_json::Value {
-        let mut json = serde_json::json!(self);
-        json["parts_built"] = false.into();
-        json
-    }
-
-    /// The nodes that failed in an evaluation of [`Self::graph`], each as a
-    /// diagnostic at the place in the script that made the node.
-    #[must_use]
-    pub fn failures(&self, evaluation: &model::Evaluation) -> Vec<Diagnostic> {
-        failures(evaluation, &self.spans, &mut BTreeSet::new())
+            && self.parts.iter().all(|part| part.built.is_some())
     }
 
     fn failed(diagnostics: Vec<Diagnostic>) -> Self {
@@ -170,7 +173,10 @@ impl Evaluation {
             parts: Vec::new(),
             checks: Vec::new(),
             graph: Graph::new(),
-            spans: BTreeMap::new(),
+            work: Some(Work::default()),
+            params_refused: false,
+            unused_params: Vec::new(),
+            unconfirmed_params: Vec::new(),
         }
     }
 }
@@ -181,12 +187,12 @@ mod context {
         reason = "ProvidesStaticType has no safe implementation (ADR 0023)"
     )]
 
-    use std::cell::{Cell, RefCell};
+    use std::cell::RefCell;
     use std::sync::Arc;
 
     use starlark::any::ProvidesStaticType;
 
-    use crate::model::Model;
+    use crate::model::{Deadline, Model};
 
     use super::Options;
 
@@ -194,26 +200,18 @@ mod context {
     #[derive(ProvidesStaticType)]
     pub struct Context {
         pub(super) options: Options,
-        pub(super) started: std::time::Duration,
+        pub(super) deadline: Arc<Deadline>,
         pub(super) model: Arc<Model>,
         pub(super) output: RefCell<String>,
-        pub(super) was_cancelled: Cell<bool>,
     }
 }
 
 pub(crate) use context::Context;
 
 impl Context {
-    /// Asks the caller, and remembers the answer for [`exceeded`].
-    fn is_cancelled(&self) -> bool {
-        let cancelled = self.options.cancellation.is_cancelled() || self.is_late();
-        self.was_cancelled.set(cancelled);
-        cancelled
-    }
-
-    fn is_late(&self) -> bool {
-        let used = self.options.clock.now().saturating_sub(self.started);
-        used >= self.options.budgets.wall_time
+    /// Asks the caller and the clock, which [`exceeded`] does not.
+    fn is_stopped(&self) -> bool {
+        self.deadline.time_left().is_err()
     }
 
     fn of<'a>(eval: &Evaluator<'_, 'a, '_>) -> Option<&'a Self> {
@@ -252,11 +250,14 @@ impl PrintHandler for Context {
 /// Runs the script `source`, which diagnostics call `file`.
 ///
 /// Solids become nodes of a feature graph. Only what a query such as
-/// `s.volume` needs is evaluated, with `evaluator`, whose cache serves the
-/// next evaluation; the parts are left to the caller.
+/// `s.volume` needs is evaluated while the script runs. At its end all parts
+/// are built, also after an error in the script, but not once the evaluation
+/// was cancelled or is out of time. `evaluator` keeps the results for the next
+/// evaluation.
 ///
 /// Cancellation and the time budget are checked before each statement, every
-/// 1000 steps and during queries.
+/// 1000 steps, during queries and while the parts are built. Reading the
+/// source counts towards the time, but is not interrupted.
 ///
 /// # Untrusted scripts
 ///
@@ -296,22 +297,21 @@ pub fn evaluate(
     run(file, source, options, evaluator)
 }
 
-fn run(
+/// Reads the source, if it is within the limits. Also returns a diagnostic for
+/// each name that nothing defines.
+fn parse(
     file: &str,
     source: &str,
-    options: &Options,
-    evaluator: &mut model::Evaluator,
-) -> Evaluation {
-    let limits = &options.limits;
-    let globals: &Globals = &GLOBALS;
+    limits: &Limits,
+) -> Result<(AstModule, Vec<Diagnostic>), Vec<Diagnostic>> {
     if limits.source_bytes == 0 || limits.steps == 0 || limits.heap_bytes == 0 {
-        return Evaluation::failed(vec![Diagnostic::error(
+        return Err(vec![Diagnostic::error(
             codes::INVALID_LIMIT,
             "a limit of the evaluation is zero",
         )]);
     }
     if source.len() > limits.source_bytes {
-        return Evaluation::failed(vec![
+        return Err(vec![
             Diagnostic::error(codes::SOURCE_TOO_LARGE, "the script is too large")
                 .with_measured("size", count(source.len() as u64), Some("bytes"))
                 .with_measured("limit", count(limits.source_bytes as u64), Some("bytes")),
@@ -324,7 +324,7 @@ fn run(
         // statement, so only an error before the end is one of the script.
         let before = source.get(..offset).unwrap_or_default();
         let error = AstModule::parse(file, before.to_owned(), &DIALECT).err();
-        return Evaluation::failed(vec![
+        return Err(vec![
             error
                 .filter(|error| errors::ends_before(error, offset))
                 .map_or_else(
@@ -335,38 +335,61 @@ fn run(
     }
     let ast = match AstModule::parse(file, source.to_owned(), &DIALECT) {
         Ok(ast) => ast,
-        Err(error) => return Evaluation::failed(vec![errors::syntax(&error)]),
+        Err(error) => return Err(vec![errors::syntax(&error)]),
     };
     let loads = errors::loads(&ast);
     if !loads.is_empty() {
-        return Evaluation::failed(loads);
+        return Err(loads);
     }
-    let undefined = errors::undefined_names(&ast, globals, &scan.names);
+    let undefined = errors::undefined_names(&ast, &GLOBALS, &scan.names);
+    Ok((ast, undefined))
+}
 
-    let started = options.clock.now();
+fn run(
+    file: &str,
+    source: &str,
+    options: &Options,
+    evaluator: &mut model::Evaluator,
+) -> Evaluation {
+    let limits = &options.limits;
+    let deadline = Arc::new(Deadline::new(
+        Arc::clone(&options.clock),
+        options.cancellation.clone(),
+        options.budgets.wall_time,
+    ));
+    let (ast, undefined) = match parse(file, source, limits) {
+        Ok(parsed) => parsed,
+        Err(problems) => {
+            return Evaluation {
+                unconfirmed_params: options.params.keys().cloned().collect(),
+                ..Evaluation::failed(problems)
+            };
+        }
+    };
+
+    let mut values = options.kept_params.clone();
+    values.extend(options.params.clone());
     let model = Model::new(
         source,
-        options.params.clone(),
+        values,
         std::mem::take(evaluator),
         QueryLimits {
             budgets: options.budgets,
-            cancellation: options.cancellation.clone(),
-            clock: Arc::clone(&options.clock),
-            started,
+            deadline: Arc::clone(&deadline),
+            storage: limits.heap_bytes,
         },
     );
     let context = Context {
         options: options.clone(),
-        started,
+        deadline,
         model: Arc::new(model),
         output: RefCell::new(String::new()),
-        was_cancelled: Cell::new(false),
     };
     let (errors, steps) = Module::with_temp_heap(|module| {
         let mut eval = Evaluator::new(&module);
         let error = match prepare(&mut eval, &context) {
             Err(error) => Some(error),
-            Ok(()) => eval.eval_module(ast, globals).err(),
+            Ok(()) => eval.eval_module(ast, &GLOBALS).err(),
         };
         let diagnostics = error.map(|error| {
             errors::limit(&eval, &context, &error).map_or_else(
@@ -377,10 +400,9 @@ fn run(
         (diagnostics, eval.get_total_tick_count())
     });
     let state = &mut *context.model.lock();
-    *evaluator = std::mem::take(&mut state.evaluator);
     // A query that was stopped in the last statement. Its value has failed,
     // which can end the script with another error before the next check.
-    context.is_cancelled();
+    context.is_stopped();
     let limit = stopped(&context);
     let rest = errors.is_some().then_some(source);
     for error in errors.into_iter().flatten() {
@@ -391,11 +413,31 @@ fn run(
             state.report(error);
         }
     }
-    if let Some(limit) = limit {
+    let known = |code| state.diagnostics.iter().any(|known| known.code == code);
+    if state.stored > limits.heap_bytes && !known(codes::MEMORY_BUDGET_EXCEEDED) {
+        state.report(results_exceeded(state.stored, limits.heap_bytes));
+    }
+    if limit.is_none() {
+        state.build_parts();
+        context.is_stopped();
+    }
+    *evaluator = std::mem::take(&mut state.evaluator);
+    if let Some(limit) = limit.or_else(|| stopped(&context)) {
         state.report(limit);
     }
-    let unknown = errors::unknown_params(&state.declared, &options.params, rest);
-    state.diagnostics.extend(unknown);
+    state.account_for_failures();
+    let given = options.params.keys().chain(&options.reset_params).collect();
+    let unknown: Vec<_> = errors::undeclared(&state.declared, given, rest).collect();
+    let params_refused = state.refused || !unknown.is_empty();
+    for name in unknown {
+        let problem = errors::unknown_param(&state.declared, name, rest.is_some());
+        state.diagnostics.push(problem);
+    }
+    let kept = options.kept_params.keys().collect();
+    let unused_params = errors::undeclared(&state.declared, kept, rest)
+        .filter(|name| !options.params.contains_key(*name))
+        .cloned()
+        .collect();
     Evaluation {
         diagnostics: std::mem::take(&mut state.diagnostics),
         output: context.output.take(),
@@ -403,9 +445,20 @@ fn run(
         params: std::mem::take(&mut state.params),
         parts: std::mem::take(&mut state.parts),
         checks: std::mem::take(&mut state.checks),
+        work: state.work(),
+        params_refused,
+        unused_params,
+        unconfirmed_params: unconfirmed(options, &state.accepted),
         graph: std::mem::take(&mut state.graph),
-        spans: std::mem::take(&mut state.spans),
     }
+}
+
+fn unconfirmed(options: &Options, accepted: &BTreeSet<String>) -> Vec<String> {
+    let names = options.params.keys();
+    names
+        .filter(|name| !accepted.contains(*name))
+        .cloned()
+        .collect()
 }
 
 fn prepare<'a>(eval: &mut Evaluator<'_, 'a, '_>, context: &'a Context) -> starlark::Result<()> {
@@ -421,7 +474,7 @@ fn prepare<'a>(eval: &mut Evaluator<'_, 'a, '_>, context: &'a Context) -> starla
         .map_err(Error::new_other)?;
     eval.set_max_callstack_size(MAX_CALL_DEPTH)
         .map_err(Error::new_other)?;
-    eval.set_check_cancelled(Box::new(|| context.is_cancelled()));
+    eval.set_check_cancelled(Box::new(|| context.is_stopped()));
     eval.before_stmt_for_dap(BeforeStmtFunc::from_dyn(Box::new(Watch)));
     Ok(())
 }
@@ -442,17 +495,14 @@ impl<'e> BeforeStmtFuncDyn<'e> for Watch {
             return Ok(());
         };
         context.model.lock().statement = Some(span.to_file_span());
-        context.is_cancelled();
+        context.is_stopped();
         exceeded(eval, context).map_or(Ok(()), |limit| Err(Error::new_native(limit)))
     }
 }
 
 /// Why the evaluation was stopped, if it was: cancelled, or out of time.
 fn stopped(context: &Context) -> Option<Diagnostic> {
-    if !context.was_cancelled.get() {
-        return None;
-    }
-    if context.options.cancellation.is_cancelled() {
+    if context.deadline.cause()? == Cause::Cancelled {
         return Some(Diagnostic::error(
             codes::CANCELLED,
             "the evaluation was cancelled",
@@ -481,6 +531,10 @@ pub(crate) fn exceeded(eval: &Evaluator<'_, '_, '_>, context: &Context) -> Optio
     if heap > limits.heap_bytes {
         return Some(memory_exceeded("memory", heap, limits.heap_bytes));
     }
+    let stored = context.model.lock().stored;
+    if stored > limits.heap_bytes {
+        return Some(results_exceeded(stored, limits.heap_bytes));
+    }
     (eval.get_total_tick_count() > limits.steps).then(|| {
         Diagnostic::error(
             codes::STEP_BUDGET_EXCEEDED,
@@ -489,6 +543,10 @@ pub(crate) fn exceeded(eval: &Evaluator<'_, '_, '_>, context: &Context) -> Optio
         .with_measured("limit", count(limits.steps), Some("steps"))
         .with_hint("use fewer or shorter loops")
     })
+}
+
+fn results_exceeded(stored: usize, limit: usize) -> Diagnostic {
+    memory_exceeded("parts and checks", stored, limit)
 }
 
 fn memory_exceeded(what: &str, used: usize, limit: usize) -> Diagnostic {

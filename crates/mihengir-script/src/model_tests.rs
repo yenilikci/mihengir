@@ -4,9 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use insta::assert_snapshot;
-use mihengir_kernel::model::{Budgets, EvalOptions, Evaluator, MonotonicClock, Operation};
+use mihengir_kernel::model::{Budgets, Clock, EvalOptions, Evaluator, MonotonicClock, Operation};
 
 use crate::eval::GLOBALS;
 use crate::quantity::UNITS;
@@ -14,7 +15,7 @@ use crate::registry::{BUILTINS, Form, GUESSES, PLANNED, STANDARD};
 use crate::tests::{
     Interrupt, code, interrupted, options, output, problems, run, run_with, texts, value,
 };
-use crate::{Dimension, Evaluation, Options, Quantity, codes, evaluate};
+use crate::{Diagnostic, Dimension, Evaluation, Options, Quantity, codes, evaluate};
 
 const BRACKET: &str = include_str!("../../../examples/bracket.star");
 
@@ -126,7 +127,7 @@ fn a_planned_name_says_what_to_do_instead() {
       hint: compare the dimensions that make the wall
     error[E_NOT_AVAILABLE]: `clearance` is not available yet
      --> part.star:3:8
-      hint: check that `(a & b).volume` is 0*mm3
+      hint: check that `(a & b).volume` is 0*mm3; between curved solids that can miss a few hundredths of a millimetre
     error[E_NOT_AVAILABLE]: `edges` is not available yet
      --> part.star:4:1
       hint: edges cannot be selected yet
@@ -465,6 +466,11 @@ fn approx_is_only_for_expect() {
             "{source}: {text}"
         );
     }
+    assert_snapshot!(problems("s = box(1, 1, 1)\nexpect([s.volume], [approx(1*mm3, rel=0.01)])"), @r"
+    error[E_TYPE]: `approx` works only as the second argument of `expect`
+     --> part.star:2:1
+      hint: write expect(x, approx(…)) instead of expect(x == approx(…))
+    ");
     // Elsewhere, an earlier `approx` does not matter.
     assert!(run("a = approx(2, rel=0.1)\nexpect(2 > 1)\nexpect(2, a)").is_ok());
 }
@@ -504,6 +510,10 @@ fn an_unknown_parameter_is_reported_with_the_error_that_stops_the_script() {
         ..options()
     };
     let source = "w = param('width', 2*mm)\nx = [][1]\nd = param('depth', 2*mm)";
+    // The names of the others do not help: the script may have more.
+    let early = run_with("x = [][1]\nw = param('width', 2*mm)", &options);
+    assert!(!texts(&early.diagnostics).contains("declares no parameters"));
+    assert_eq!(early.diagnostics.len(), 3);
     assert_snapshot!(texts(&run_with(source, &options).diagnostics), @r#"
     error[E_KEY_NOT_FOUND]: Index `1` is out of bound
      --> part.star:2:5
@@ -527,10 +537,7 @@ fn a_variable_named_like_a_builtin_gets_a_fitting_hint() {
 }
 
 #[test]
-fn building_computes_no_geometry() {
-    let mut evaluator = Evaluator::default();
-    let evaluation = evaluate("part.star", BRACKET, &options(), &mut evaluator);
-    assert_eq!(evaluation.diagnostics, []);
+fn only_queries_and_parts_compute_geometry() {
     let computed = |source: &str| {
         let mut evaluator = Evaluator::default();
         let evaluation = evaluate("part.star", source, &options(), &mut evaluator);
@@ -542,7 +549,11 @@ fn building_computes_no_geometry() {
             .unwrap();
         after.stats().cached
     };
-    assert_eq!(computed("a = box(1, 1, 1) + sphere(r=1)\npart('a', a)"), 0);
+    assert_eq!(computed("a = box(1, 1, 1) + sphere(r=1)"), 0);
+    assert_eq!(
+        computed("a = box(1, 1, 1)\nb = a + sphere(r=3)\npart('a', a)"),
+        2
+    );
     // A query needs its own node and those below it: here the box and its
     // move to the origin.
     assert_eq!(
@@ -650,14 +661,9 @@ fn a_kernel_failure_points_at_the_line_that_made_the_node() {
     error[E_NOT_RING_TORUS]: a torus with major radius 1 mm and minor radius 2 mm is not a ring torus
      --> part.star:2:8
     ");
-    // The same failure from an evaluation by the caller.
-    let mut evaluator = Evaluator::default();
-    let clock = MonotonicClock::new();
-    let parts: Vec<_> = evaluation.parts.iter().map(|part| part.node).collect();
-    let built = evaluator
-        .evaluate(&evaluation.graph, &parts, &EvalOptions::new(&clock))
-        .unwrap();
-    assert_eq!(evaluation.failures(&built), evaluation.diagnostics);
+    assert!(evaluation.parts[0].built.is_none());
+    let work = evaluation.work.unwrap();
+    assert_eq!((work.evaluated, work.cached, work.skipped), (3, 0, 2));
 }
 
 #[test]
@@ -752,6 +758,158 @@ fn a_loop_does_not_flood_the_report_or_the_graph() {
     let evaluation = run("for i in range(100000):\n  sphere(r=1)");
     assert_eq!(code(&evaluation), codes::NODE_BUDGET_EXCEEDED);
     assert_eq!(evaluation.graph.len(), Budgets::default().nodes);
+}
+
+/// A clock that stands still, but is wrong once.
+#[derive(Debug)]
+struct Glitch {
+    reads: AtomicU32,
+    at: u32,
+    wrong: Duration,
+}
+
+impl Clock for Glitch {
+    fn now(&self) -> Duration {
+        if self.reads.fetch_add(1, Ordering::Relaxed) == self.at {
+            self.wrong
+        } else {
+            Duration::ZERO
+        }
+    }
+}
+
+#[test]
+fn a_clock_that_is_wrong_once_never_loses_a_part_silently() {
+    let source = "base = box(9, 9, 3)\nlid = box(9, 9, 1).next_to(base, '+z')\npart('base', base)\npart('lid', lid)\nexpect(lid.volume > 0*mm3)";
+    for wrong in [Duration::MAX, Duration::from_secs(3600)] {
+        let mut failed = 0;
+        for at in 0.. {
+            let clock = Arc::new(Glitch {
+                reads: AtomicU32::new(0),
+                at,
+                wrong,
+            });
+            let evaluation = run_with(source, &Options::new(Arc::clone(&clock) as _));
+            if evaluation.is_ok() {
+                // Without a start there is no time limit. A clock that fails
+                // at the start is noticed, one that is only wrong cannot be.
+                assert!(at > 0 || wrong != Duration::MAX);
+                assert_eq!(evaluation.parts.len(), 2, "{at}");
+                assert_eq!(evaluation.checks[0].passed, Some(true), "{at}");
+            } else {
+                assert_eq!(code(&evaluation), codes::TIME_BUDGET_EXCEEDED, "{at}");
+                failed += 1;
+            }
+            if clock.reads.load(Ordering::Relaxed) <= at {
+                break;
+            }
+        }
+        assert!(failed > 10, "{failed}");
+    }
+}
+
+#[test]
+fn a_failure_without_a_reason_is_an_error() {
+    let model = crate::model::Model::default();
+    model.lock().account_for_failures();
+    assert!(!model.lock().has_errors());
+    model.lock().any_failed = true;
+    model.lock().account_for_failures();
+    assert_eq!(model.lock().diagnostics[0].code, codes::INTERNAL);
+}
+
+#[test]
+fn the_counts_are_unknown_after_a_budget_stopped_the_kernel() {
+    let small = Options {
+        budgets: Budgets {
+            triangles: 100,
+            ..Budgets::default()
+        },
+        ..options()
+    };
+    let source = "a = sphere(r=3) - sphere(r=2)\nprint(a.volume)";
+    let evaluation = run_with(source, &small);
+    assert_eq!(code(&evaluation), "E_TRIANGLE_BUDGET_EXCEEDED");
+    assert_eq!(evaluation.work, None);
+    assert!(run(source).work.is_some());
+}
+
+#[test]
+fn kept_values_may_be_unused_and_resets_may_not() {
+    let source = "w = param('w', 4*mm)\nif w > 5*mm:\n  t = param('t', 1*mm, max=3*mm)";
+    let length = |value| Quantity::new(value, Dimension::LENGTH).unwrap();
+    let kept = |w, t| Options {
+        kept_params: BTreeMap::from([("w".to_owned(), length(w)), ("t".to_owned(), length(t))]),
+        ..options()
+    };
+    let narrow = run_with(source, &kept(4.0, 2.0));
+    assert_eq!(narrow.diagnostics, []);
+    assert_eq!(narrow.unused_params, ["t"]);
+    let wide = run_with(source, &kept(6.0, 2.0));
+    assert_eq!(wide.unused_params, [""; 0]);
+    assert_eq!(wide.params[1].value, 2.0);
+    let thick = run_with(source, &kept(6.0, 4.0));
+    assert_eq!(code(&thick), codes::PARAMETER_OUT_OF_RANGE);
+    assert!(thick.params_refused);
+    let reset = Options {
+        reset_params: BTreeSet::from(["t".to_owned()]),
+        ..options()
+    };
+    let reset = run_with(source, &reset);
+    assert_eq!(code(&reset), codes::UNKNOWN_PARAMETER);
+    assert!(reset.params_refused);
+    // A default that is out of range is a mistake of the script.
+    let script = run("param('w', 4*mm, max=3*mm)");
+    assert_eq!(code(&script), codes::PARAMETER_OUT_OF_RANGE);
+    assert!(!script.params_refused);
+}
+
+#[test]
+fn text_of_the_script_stays_on_its_line() {
+    assert_snapshot!(problems("fail('a\\nok  build\\r\\t\\u2028\\u202e\\u061c é')"), @r"
+    error[E_SCRIPT_FAILED]: a\nok  build\r\t\u{2028}\u{202e}\u{61c} é
+     --> part.star:1:1
+    ");
+}
+
+#[test]
+fn what_the_report_keeps_counts_as_memory() {
+    let small = Options {
+        limits: crate::Limits {
+            heap_bytes: 1 << 20,
+            ..crate::Limits::default()
+        },
+        ..options()
+    };
+    let long = "m = 'm' * 100000\n";
+    for text in [
+        "for i in range(1000):\n  expect(True, m)",
+        "[expect(True, m) for i in range(1000)]",
+        "for i in range(1000):\n  part(str(i), box(1, 1, 1), m)",
+    ] {
+        let evaluation = run_with(&format!("{long}{text}"), &small);
+        assert_eq!(code(&evaluation), codes::MEMORY_BUDGET_EXCEEDED, "{text}");
+        assert_eq!(evaluation.checks.len().max(evaluation.parts.len()), 10);
+    }
+}
+
+#[test]
+fn warnings_take_no_place_from_errors() {
+    let model = crate::model::Model::default();
+    for index in 0..1000 {
+        model.report(Diagnostic::warning(codes::LOOSE_BOX, index));
+    }
+    assert!(!model.lock().has_errors());
+    assert_eq!(model.lock().diagnostics.len(), crate::MAX_DIAGNOSTICS + 1);
+    for index in 0..1000 {
+        model.report(Diagnostic::error(codes::TYPE, index));
+    }
+    let state = model.lock();
+    assert_eq!(state.diagnostics.len(), 2 * (crate::MAX_DIAGNOSTICS + 1));
+    assert_eq!(
+        state.diagnostics.last().unwrap().message,
+        "only the first 100 errors are shown"
+    );
 }
 
 #[test]

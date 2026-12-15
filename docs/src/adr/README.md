@@ -58,3 +58,4 @@ What becomes easier or harder, and what follow-up work this creates.
 | [0023](0023-starlark-front-end.md) | Starlark front-end | accepted |
 | [0024](0024-curved-faces-cut-through-their-axis.md) | Curved faces cut through their axis | accepted |
 | [0025](0025-names-and-rules-of-the-builtins.md) | Names and rules of the builtins | accepted |
+| [0028](0028-session-and-report.md) | Session and report | accepted |

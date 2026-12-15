@@ -1053,10 +1053,12 @@ dependencies = [
 name = "mihengir"
 version = "0.0.0"
 dependencies = [
+ "insta",
  "mihengir-io",
  "mihengir-kernel",
  "mihengir-render",
  "mihengir-script",
+ "serde_json",
 ]
 
 [[package]]
@@ -1135,6 +1137,7 @@ name = "mihengir-wasm"
 version = "0.0.0"
 dependencies = [
  "mihengir",
+ "serde_json",
  "wasm-bindgen",
 ]
 

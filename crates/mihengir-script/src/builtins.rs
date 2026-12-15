@@ -11,7 +11,8 @@ use starlark::values::structs::AllocStruct;
 
 use crate::call::{Call, is_whole, like};
 use crate::codes;
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, Span};
+use crate::errors;
 use crate::model::{Check, Mass, Param, Part, unmeasurable};
 use crate::quantity::{Dimension, Quantity};
 use crate::values::{Approx, Failed, misplaced_approx};
@@ -330,10 +331,11 @@ pub(crate) fn param<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     }
     let outside = state.overrides.get(&name).copied();
     let value = match outside {
-        Some(value) => like(&name, value, dimension)?,
+        Some(value) => like(&name, value, dimension).inspect_err(|_| state.refused = true)?,
         None => default.value(),
     };
     if whole && value.fract() != 0.0 {
+        state.refused = true;
         return Err(Diagnostic::error(
             codes::TYPE,
             format_args!("the parameter \"{name}\" must be a whole number, like its default"),
@@ -347,9 +349,11 @@ pub(crate) fn param<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
         min,
         max,
         unit: unit.clone(),
+        dimension,
     });
     if min.is_some_and(|min| value < min) || max.is_some_and(|max| value > max) {
         let what = if outside.is_some() {
+            state.refused = true;
             "value"
         } else {
             "default"
@@ -366,12 +370,17 @@ pub(crate) fn param<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
         }
         return Err(diagnostic);
     }
-    Ok(match (outside, call.value("default")) {
+    let result = match (outside, call.value("default")) {
         (None, Some(default)) => default,
-        _ if whole => call.heap.alloc(whole_number(&name, value)?),
+        _ if whole => {
+            let number = whole_number(&name, value).inspect_err(|_| state.refused = true)?;
+            call.heap.alloc(number)
+        }
         _ if dimension == Dimension::NUMBER => call.heap.alloc(value),
         _ => call.heap.alloc(Quantity::new(value, dimension)?),
-    })
+    };
+    state.accepted.insert(name);
+    Ok(result)
 }
 
 #[expect(
@@ -394,6 +403,8 @@ pub(crate) fn part<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
         name: call.text("name")?,
         material: call.optional_text("material"),
         node: call.solid("solid")?,
+        span: call.span.clone().map(Box::new),
+        built: None,
     };
     let state = &mut *call.model.lock();
     if state.parts.iter().any(|other| other.name == part.name) {
@@ -402,8 +413,15 @@ pub(crate) fn part<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
             format_args!("there are two parts named \"{}\"", part.name),
         ));
     }
-    state.parts.push(part);
+    if state.store(stored::<Part>(part.material.as_deref())) {
+        state.parts.push(part);
+    }
     Ok(call.heap.alloc(NoneType))
+}
+
+/// The bytes that a part or a check takes, with its place and a text.
+fn stored<T>(text: Option<&str>) -> usize {
+    size_of::<T>() + size_of::<Span>() + text.map_or(0, str::len)
 }
 
 pub(crate) fn approx<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
@@ -472,6 +490,9 @@ pub(crate) fn expect<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
         None if state.any_failed => None,
         None => Some(true),
     };
+    if !state.store(stored::<Check>(message.as_deref())) {
+        return Ok(call.heap.alloc(NoneType));
+    }
     state.checks.push(Check {
         message: message.clone(),
         passed,
@@ -539,7 +560,7 @@ fn compare<'v>(actual: Value<'v>, expected: Option<Value<'v>>) -> Result<Option<
     }
     let equal = actual
         .equals(expected)
-        .map_err(|error| Diagnostic::error(codes::EVALUATION, error))?;
+        .map_err(|error| errors::classify(error.kind()))?;
     if equal {
         return Ok(None);
     }

@@ -37,7 +37,7 @@ The names `min_wall`, `clearance`, `extrude`, `edges`, `face`, `fillet` and `cha
 - **`align` makes the same sides flush**, and moves only along the axes that are given.
 - **A quarter turn is exact.** Its matrix holds only 0, 1 and -1, so faces that can coincide still do after a turn.
 - **A list is united in a balanced tree, then cut once.** An empty list changes nothing.
-- **`approx` needs `rel` or `abs`.** There is no default tolerance, because a hidden one would decide whether a model passes. If both are given, the larger counts.
+- **`approx` needs `rel` or `abs`.** There is no default tolerance, because a hidden one would decide whether a model passes. If both are given, the larger counts. Only `expect` knows the tolerance, so comparing with an `approx` is an error. One case stays silent: Starlark compares a plain number on the left by itself, so outside `expect` the line `ok = 2 != approx(2, rel=0.1)` gives `True`, and a later `expect(ok)` passes. Quantities are not affected.
 - **`expect` takes its message second or third.** A string after a condition is the message.
 - **A whole number as the default of a `param` asks for a whole number.** A bare number from outside is in millimetres or degrees, as for every argument.
 
@@ -61,7 +61,7 @@ A builtin reports its problem and returns a value of type `failed`. Every operat
 
 ### Queries and limits
 
-`s.bbox`, `s.volume`, `s.area` and `s.center_of_mass` evaluate their node through the evaluator of ADR 0022, with its cache, budgets and cancellation. `Options` holds the script limits, the budgets, the clock and the token. `align` and `next_to` measure both solids in the same way, so they are the only builtins that place a solid and compute geometry. The time budget covers the whole run, script and queries together. The node budget also limits the graph that the script builds. The other budgets hold for each query. A failure of a node is reported once, at the call that made the node, and `Evaluation::failures` does the same for an evaluation that the caller runs on the parts.
+`s.bbox`, `s.volume`, `s.area` and `s.center_of_mass` evaluate their node through the evaluator of ADR 0022, with its cache, budgets and cancellation. `Options` holds the script limits, the budgets, the clock and the token. `align` and `next_to` measure both solids in the same way, so they are the only builtins that place a solid and compute geometry. The time budget covers the whole run, script and queries together. The node budget also limits the graph that the script builds. The other budgets hold for each query. A failure of a node is reported once, at the call that made the node, also if a part needs the node too (ADR 0028).
 
 **The limits are not a security boundary.** They stop mistakes, not attacks: ADR 0023 lists what they do not see, and they are checked between statements and operations, never inside one. Whoever runs scripts of others (`Session` in M2.4, the CLI in M2.5 and the MCP server in M2.6) must put the engine in a process of its own with memory and time limits from the operating system, or say that it does not.
 
@@ -77,11 +77,11 @@ The box needs no tessellation. `bounding_box_while` asks its caller before every
 
 ### The cheat sheet
 
-`docs/src/reference/cheat-sheet.md` is generated and has 5,500 characters, about 1,850 tokens at three characters each. That is an estimate, because the tokenizers of the models are not public. A test keeps the file current and below 6,000 characters. `UPDATE_DOCS=1 cargo test -p mihengir-script documentation` writes it again.
+`docs/src/reference/cheat-sheet.md` is generated and has 5,900 characters, about 2,000 tokens at three characters each. That is an estimate, because the tokenizers of the models are not public. A test keeps the file current and below 6,000 characters. `UPDATE_DOCS=1 cargo test -p mihengir-script documentation` writes it again.
 
 ## Consequences
 
 - The `unsafe` exception of ADR 0023 now covers six modules: the four new ones are for the types `solid`, `failed`, `function` and `approx`.
 - The kernel's corner and base conventions stay as they are for Rust callers, so the same numbers give another position there.
-- The records of `expect` do not count against the memory limit; only the step limit bounds them. M2.4 decides.
+- The records of `expect` do not count against the memory limit; only the step limit bounds them. ADR 0028 closes this.
 - A new builtin is an entry in the registry and a function in `builtins.rs`.

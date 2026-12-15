@@ -156,21 +156,46 @@ impl Diagnostic {
     }
 }
 
+/// `text` on one line: line breaks and other control characters are shown as
+/// escapes, so that a name from a script cannot pass for more than a name.
+#[must_use]
+pub fn escaped(text: &str) -> String {
+    let mut line = String::with_capacity(text.len());
+    for c in text.chars() {
+        // The separators of lines and paragraphs, and what changes the
+        // direction of text, are not control characters for Unicode.
+        let is_hidden = matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{61c}');
+        if c.is_control() || is_hidden {
+            line.extend(c.escape_default());
+        } else {
+            line.push(c);
+        }
+    }
+    line
+}
+
 impl Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}[{}]: {}", self.severity, self.code, self.message)?;
+        let message = escaped(&self.message);
+        write!(f, "{}[{}]: {message}", self.severity, self.code)?;
         if let Some(span) = &self.span {
-            write!(f, "\n --> {}:{}:{}", span.file, span.line, span.column)?;
+            let file = escaped(&span.file);
+            write!(f, "\n --> {file}:{}:{}", span.line, span.column)?;
         }
         for (index, measured) in self.measured.iter().enumerate() {
             f.write_str(if index == 0 { "\n  " } else { "; " })?;
-            write!(f, "{} = {}", measured.name, Number(measured.value))?;
+            write!(
+                f,
+                "{} = {}",
+                escaped(&measured.name),
+                Number(measured.value)
+            )?;
             if let Some(unit) = &measured.unit {
                 write!(f, " {unit}")?;
             }
         }
         if let Some(hint) = &self.hint {
-            write!(f, "\n  hint: {hint}")?;
+            write!(f, "\n  hint: {}", escaped(hint))?;
         }
         Ok(())
     }

@@ -341,7 +341,7 @@ pub(crate) static PLANNED: &[(&str, Form, &str)] = &[
     (
         "clearance",
         Form::Function,
-        "check that `(a & b).volume` is 0*mm3",
+        "check that `(a & b).volume` is 0*mm3; between curved solids that can miss a few hundredths of a millimetre",
     ),
     ("extrude", Form::Function, "combine boxes and cylinders"),
     ("edges", Form::Method, "edges cannot be selected yet"),
