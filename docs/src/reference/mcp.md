@@ -20,7 +20,9 @@ A script whose build failed stays the script of the session, and a build with on
 
 A build that the session did not take over is different. If its call brought a script and was refused, because the arguments were wrong, a value did not fit or the request could not be read, the session has no valid script. The same holds after any build that was cancelled, with a `source` or only with `params`, also if it was cancelled after its end. Until a whole source is taken over, a build with only `params` and a `view` are then refused with "send the whole source again, with its params". So the result of an older script or of older values never looks like that of newer ones.
 
-A text in an argument that does not exist, or in a call of a tool that does not exist, counts as a script as well. Any other call that is refused changes nothing.
+The script can also be in a wrong place, such as another argument or a call of a tool that does not exist. So in any call that ends with an error, a text with a line break or a `(` counts as a script. Other calls that are refused change nothing.
+
+There is one known gap: if a request cannot be read and its script is not in `source`, it gets an error, but the session keeps the earlier script.
 
 ## build
 

@@ -340,8 +340,13 @@ impl Arguments {
 }
 
 impl Task {
+    pub(crate) fn arguments(&self) -> &Value {
+        let (Self::Build(arguments) | Self::View(arguments)) = self;
+        arguments
+    }
+
     pub(crate) fn has_source(&self) -> bool {
-        matches!(self, Self::Build(arguments) if may_have_source(arguments))
+        matches!(self, Self::Build(arguments) if !arguments["source"].is_null())
     }
 
     /// Whether this is a build without any argument.
@@ -351,16 +356,18 @@ impl Task {
     }
 }
 
-/// Whether the arguments bring a script, also under a wrong name: then any text
-/// can be one that is not for something else.
+/// Whether the arguments of a refused call bring a script, also in a wrong
+/// place: a text with a line break or a call in it is for nothing else.
 pub(crate) fn may_have_source(arguments: &Value) -> bool {
-    arguments.as_object().is_some_and(|arguments| {
-        arguments.iter().any(|(name, value)| match name.as_str() {
-            "source" => !value.is_null(),
-            "params" | "part" | "from" | "size" => false,
-            _ => value.is_string(),
-        })
-    })
+    fn has_script(value: &Value) -> bool {
+        match value {
+            Value::String(text) => text.contains(['\n', '(']),
+            Value::Array(list) => list.iter().any(has_script),
+            Value::Object(map) => map.values().any(has_script),
+            _ => false,
+        }
+    }
+    !arguments["source"].is_null() || has_script(arguments)
 }
 
 /// The value of a parameter, or `Some(None)` for its default.

@@ -634,10 +634,22 @@ fn an_older_script_never_stands_in_for_a_newer_one() {
         json!({ "source": PLATE, "params": { "w": "5deg" } }),
         json!({ "source": PLATE, "params": { "v": 5 } }),
         json!({ "source": PLATE, "size": 5 }),
+        // The script in a wrong place.
         json!({ "script": PLATE }),
         json!({ "Source": PLATE, "params": {} }),
+        json!({ "params": { "source": PLATE } }),
+        json!({ "params": PLATE }),
+        json!({ "part": PLATE }),
+        json!({ "arguments": { "source": PLATE } }),
+        json!({ "script": PLATE.lines().collect::<Vec<_>>() }),
+        json!({ "source": "x = 1", "size": 5 }),
     ] {
         let result = client.call("build", &arguments);
+        assert_eq!(result["isError"], true, "{result}");
+        assert_refused(&mut client);
+    }
+    for name in ["source", "script", "part"] {
+        let result = client.call("view", &json!({ (name): PLATE }));
         assert_eq!(result["isError"], true, "{result}");
         assert_refused(&mut client);
     }
@@ -651,11 +663,17 @@ fn an_older_script_never_stands_in_for_a_newer_one() {
         assert_refused(&mut client);
     }
     // Without one the script stays.
-    let arguments = json!({ "name": "View", "arguments": { "part": "ball", "from": "top" } });
-    assert!(client.request("tools/call", &arguments)["error"].is_object());
+    for arguments in [
+        json!({ "part": "ball", "from": "top" }),
+        json!({ "format": "stl" }),
+    ] {
+        let call = json!({ "name": "View", "arguments": arguments });
+        assert!(client.request("tools/call", &call)["error"].is_object());
+    }
     for arguments in [
         json!({ "parameters": { "w": 5 } }),
         json!({ "params": { "w": [] } }),
+        json!({ "params": { "w": 60 }, "note": "wider" }),
     ] {
         let result = client.call("build", &arguments);
         assert_eq!(result["isError"], true, "{result}");

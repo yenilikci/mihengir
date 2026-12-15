@@ -191,6 +191,17 @@ impl Server {
             return reply;
         }
         let mut session = self.session.lock().await;
+        let reply = self.answer(&mut session, task, context).await;
+        session.is_outdated |= reply.is_error && may_have_source(task.arguments());
+        reply
+    }
+
+    async fn answer(
+        &self,
+        session: &mut SessionPlace,
+        task: &Task,
+        context: &RequestContext<RoleServer>,
+    ) -> Reply {
         session.is_outdated |= self.cancelled.has_any(&session.builds);
         if task.has_source() {
             // Until the session has it, whatever happens to this call.

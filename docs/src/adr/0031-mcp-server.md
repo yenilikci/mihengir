@@ -20,7 +20,9 @@ After such an end the result says that the session is lost and the whole source 
 
 **One session for each connection, and one call at a time,** in the order of arrival. A `view` that follows a `build` shows that build.
 
-**An older script never stands in for a newer one.** When a call with a source arrives, also under a wrong name of the argument or the tool, the server marks the script of the session as outdated, and removes the mark only when the worker has taken the source over. The mark is in the server, because the worker never hears of a call that was cancelled while it waited. Until then builds with only `params` and views are refused.
+**An older script never stands in for a newer one.** When a call with a source arrives, the server marks the script of the session as outdated, and removes the mark only when the worker has taken the source over. The mark is in the server, because the worker never hears of a call that was cancelled while it waited. Until then builds with only `params` and views are refused.
+
+A model can also send the script in a wrong place: under another name, inside `params`, to `view` or to a tool that does not exist. So a call that ends with an error marks the session too if any text in its arguments, at any depth, has a line break or a `(`. Values, names of sides and remarks have neither. A script in a list of lines without a call slips through, and a failed `view` of a part whose name has a `(` costs the script for nothing.
 
 **A cancelled build never counts** for any call that the client sends after the cancellation, with a source or only with values. `input.rs` notes every cancelled request before it passes the next message on, and a call looks there for the builds that made the script and its values. `rmcp` tells only a call that still runs, so the moment would make a difference: a build can end just before it is cancelled.
 
@@ -56,5 +58,6 @@ After such an end the result says that the session is lost and the whole source 
 - A cancelled call that is drawing can cost the session, as drawing cannot be interrupted and may take longer than the second of grace.
 - When the client closes the connection, calls that are still running have five seconds to end. That is a fixed time of `rmcp`.
 - Lines that are broken JSON, as with a raw tab in a text or a request that is cut off, are ignored without an answer, also if they have an id. So are lines without an id or a method.
+- A request that cannot be read and has its script in a wrong place gets an error, but does not mark the session. Only the argument `source` is looked for there.
 - A client that uses the id of a cancelled request again gets its build treated as cancelled. The protocol does not allow that.
 - The limits are not a security boundary, as ADR 0023 and ADR 0029 say. A second process protects the connection and not the machine.
