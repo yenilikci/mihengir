@@ -821,7 +821,7 @@ fn chain_edge<E>(
     if sines.iter().any(|&s| s < tol::MIN_SPANNING_ANGLE.sin()) {
         if let Some(corners) = corners
             && let Some((edge, along)) =
-                operand_edge(prepared, draft, (sa, sb), &points, corners, work)?
+                operand_edge(prepared, draft, pair, &points, corners, work)?
         {
             draft.edges.push(edge);
             return Ok(Some((draft.edges.len() - 1, along)));
@@ -935,32 +935,44 @@ fn chain_edge<E>(
 /// between the vertices `corners` follows and that lies on both `surfaces`,
 /// and whether the chain runs along it. Where the surfaces are tangent, as a
 /// side of a box and a cylinder of its width, the proxies cannot tell where
-/// they meet, but such an edge can (ADR 0032).
+/// they meet, but such an edge can (ADR 0032). Of several, the one nearest to
+/// the corners counts, then one between faces on these two surfaces, so that
+/// the order of the operands does not choose.
 fn operand_edge<E>(
     prepared: &Prepared,
     draft: &Draft,
-    surfaces: (&Surface, &Surface),
+    pair: (usize, usize),
     points: &[DVec3],
     corners: (usize, usize),
     work: &Work<'_, E>,
 ) -> Result<Option<(Edge, bool)>, Halt<Defect, E>> {
     let resolution = tol::LINEAR_RESOLUTION.mm();
     let allowance = 2.0 * prepared.reach() + resolution;
-    let near = |curve: &Curve, p: DVec3, distance: f64| {
+    let surfaces = (&prepared.surfaces[pair.0], &prepared.surfaces[pair.1]);
+    let own = (pair.0.min(pair.1), pair.0.max(pair.1));
+    let off = |curve: &Curve, p: DVec3| {
         let foot = curve.project(Point3::from_mm_dvec3(p)).point;
-        foot.to_mm_dvec3().distance(p) <= distance
+        foot.to_mm_dvec3().distance(p)
     };
     let on = |surface: &Surface, p: DVec3| {
         signed_distance(surface, p).is_ok_and(|(d, _)| d.abs() <= resolution)
     };
-    for (i, curve) in prepared.inherited.values().flatten().enumerate() {
+    let candidates = prepared
+        .inherited
+        .iter()
+        .flat_map(|(key, curves)| curves.iter().map(move |curve| (*key != own, curve)));
+    // How far the corners lie from the edge, and whether it lies between
+    // other faces.
+    let mut best: Option<((f64, bool), (Edge, bool))> = None;
+    for (i, (foreign, curve)) in candidates.enumerate() {
         if i % contacts::EDGES_PER_CHECK == 0 {
             work.check()?;
         }
-        if ![corners.0, corners.1]
-            .iter()
-            .all(|&v| near(curve, draft.points[v], resolution))
-            || !points.iter().all(|&p| near(curve, p, allowance))
+        let (from, to) = (draft.points[corners.0], draft.points[corners.1]);
+        let rank = (off(curve, from).max(off(curve, to)), foreign);
+        if rank.0 > resolution
+            || best.as_ref().is_some_and(|(least, _)| *least <= rank)
+            || points.iter().any(|&p| off(curve, p) > allowance)
         {
             continue;
         }
@@ -980,10 +992,10 @@ fn operand_edge<E>(
                 curve: curve.clone(),
                 span: Some(span),
             };
-            return Ok(Some((edge, along)));
+            best = Some((rank, (edge, along)));
         }
     }
-    Ok(None)
+    Ok(best.map(|(_, found)| found))
 }
 
 /// Samples per edge in the search for its least normal angle, at least,
@@ -1807,7 +1819,7 @@ mod tests {
             prepared
                 .surfaces
                 .iter()
-                .find(|s| {
+                .position(|s| {
                     let on = |&p: &DVec3| signed_distance(s, p).unwrap().0.abs() < 1.0e-9;
                     points.iter().all(on)
                 })

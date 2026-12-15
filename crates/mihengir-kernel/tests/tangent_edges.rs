@@ -5,6 +5,7 @@ use core::f64::consts::{FRAC_PI_2, PI};
 use std::error::Error;
 
 use mihengir_kernel::boolean::{BooleanOp, boolean};
+use mihengir_kernel::geom::Curve;
 use mihengir_kernel::math::{Angle, Area, Length, RigidTransform, UnitVector3, Vector3};
 use mihengir_kernel::mesh::{TessellationSettings, tessellate};
 use mihengir_kernel::ops::{cuboid, cylinder};
@@ -199,9 +200,9 @@ fn a_bearing_block() -> Fallible<()> {
 }
 
 /// A second round end whose cylinder misses the sides by a little. Within the
-/// linear resolution it is the same part. Beyond it the surfaces cross near
-/// the edge, at an angle too small to place the crossing until the miss
-/// reaches the proxies' size: the union is refused, never built on the edge.
+/// linear resolution it is the same part. Beyond it the result is the exact
+/// body, with the steps that the miss leaves as faces of their own, or a typed
+/// error, but never a body in which the miss is smoothed away.
 #[test]
 fn near_misses_are_exact_or_refused() -> Fallible<()> {
     let (length, half, height) = (40.0, 8.0, 6.0);
@@ -224,26 +225,73 @@ fn near_misses_are_exact_or_refused() -> Fallible<()> {
         });
         volume + height * (PI / 2.0 * radius * radius + f64::midpoint(past[0], past[1]))
     };
-    for miss in [1e-7, 5e-7, 1e-5, 1e-4, 1e-3, 1e-2] {
-        for (name, radius, y) in [
-            ("wide", half + miss, 0.0),
-            ("narrow", half - miss, 0.0),
-            ("beside", half, miss),
-        ] {
-            let result = boolean(&start, &end(radius, y)?, BooleanOp::Union);
-            let refused = name != "narrow" && (1e-5..1e-2).contains(&miss);
-            match result {
-                Ok(body) if !refused => verify(&body.into_body(), with_end(radius, y))
-                    .map_err(|e| format!("{name} {miss}: {e}"))?,
-                Err(error) if refused => {
+    // The faces of the result for a radius too large, one too small, and an
+    // axis beside the middle; `None` where the union is refused.
+    let cases = [
+        (1e-7, [Some(6), Some(6), Some(6)]),
+        (5e-7, [Some(6), Some(6), Some(6)]),
+        (2e-6, [None, None, None]),
+        (1e-5, [None, Some(8), None]),
+        (1e-4, [None, Some(8), None]),
+        (1e-3, [None, Some(8), None]),
+        (1e-2, [Some(6), Some(8), Some(7)]),
+    ];
+    for (miss, faces) in cases {
+        let ends = [(half + miss, 0.0), (half - miss, 0.0), (half, miss)];
+        for ((radius, y), faces) in ends.into_iter().zip(faces) {
+            let case = format!("miss {miss}, radius {radius}, axis at {y}");
+            match (boolean(&start, &end(radius, y)?, BooleanOp::Union), faces) {
+                (Ok(result), Some(faces)) => {
+                    let body = result.into_body();
+                    verify(&body, with_end(radius, y)).map_err(|e| format!("{case}: {e}"))?;
+                    assert_eq!(body.faces().count(), faces, "{case}");
+                }
+                (Err(error), None) => {
                     let error = error.to_string();
                     assert!(
-                        error.contains("E_BOOLEAN_RECONSTRUCTION"),
-                        "{name} {miss}: {error}"
+                        error.contains("E_BOOLEAN_RECONSTRUCTION")
+                            || error.contains("E_BOOLEAN_UNDECIDED_FACE"),
+                        "{case}: {error}"
                     );
                 }
-                Ok(_) => return Err(format!("{name} {miss}: not refused").into()),
-                Err(error) => return Err(format!("{name} {miss}: {error}").into()),
+                (Ok(_), None) => return Err(format!("{case}: not refused").into()),
+                (Err(error), Some(_)) => return Err(format!("{case}: {error}").into()),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Two tangent edges that the linear resolution cannot tell apart: the result
+/// takes the one through its own corners, in either order of the operands,
+/// and does not join one operand's corners by the other's edge.
+#[test]
+fn a_tangent_edge_runs_through_its_corners() -> Fallible<()> {
+    let part = union(&[
+        slab(40.0, 16.0, 6.0)?,
+        moved(&rod(8.0, 6.0)?, -20.0, 0.0, 0.0),
+    ])?;
+    for shift in [-9e-7, -5e-7, 5e-7, 9e-7] {
+        // Its end face cuts the part beside the line where the round end
+        // touches the sides.
+        let bar = moved(&slab(30.0, 16.0, 6.0)?, -5.0 + shift, 0.0, 0.0);
+        for (first, second) in [(&part, &bar), (&bar, &part)] {
+            let body = boolean(first, second, BooleanOp::Union)
+                .map_err(|e| format!("shift {shift}: {e}"))?
+                .into_body();
+            for (_, edge) in body.edges() {
+                let Curve::Line(line) = edge.curve() else {
+                    continue;
+                };
+                for end in [edge.start(), edge.end()] {
+                    let point = body.vertex(end).ok_or("no vertex")?.point();
+                    let from = point.to_mm_dvec3() - line.origin().to_mm_dvec3();
+                    let off = from.cross(line.direction().to_dvec3()).length();
+                    assert!(
+                        off < 1e-9,
+                        "shift {shift}: a corner {off} mm beside its edge"
+                    );
+                }
             }
         }
     }

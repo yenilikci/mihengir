@@ -18,6 +18,10 @@ Flat sides that end in a round one are among the most common shapes in mechanica
   - it passes through both corners of the boundary within `LINEAR_RESOLUTION`,
   - every proxy vertex of the boundary lies within twice the proxies' reach of it, and
   - it lies on both surfaces within `LINEAR_RESOLUTION` at samples along its whole length between the corners. Its ends are not enough: a chord of a cylinder has both ends on it.
+
+  The whole curve of an edge counts, also beyond the edge's own ends, because a result's boundary can continue one operand's edge into the other operand.
+- **Of several such edges, the one nearest to the corners is taken**, and on a tie the one that lies between faces on the same two surfaces. The first one found is not good enough: two edges less than `LINEAR_RESOLUTION` apart can both qualify, and then one operand's corners were joined by the other operand's edge. The corners themselves can still lie up to `LINEAR_RESOLUTION` apart when the operands change places, as everywhere else in the pipeline.
+- **A near miss gives the exact body or a typed error**, never a body in which the miss is smoothed away. Only what lies within `LINEAR_RESOLUTION` is the same edge.
 - **Nothing is computed from the tangent surfaces.** The curve is one that the modeller gave. If no edge qualifies, the operation is refused as before. `MIN_SPANNING_ANGLE` is unchanged.
 - **The search asks the deadline** once per `EDGES_PER_CHECK` edges, like the search for contacts ([ADR 0027](0027-boundaries-that-touch-themselves.md)).
 
@@ -26,14 +30,16 @@ Flat sides that end in a round one are among the most common shapes in mechanica
 Release builds, all results compared with exact volumes.
 
 - 240 random parts with two or four round ends: slots, plates with round corners, slots milled at once or in steps, at any angle and up to about 1.6 m from the origin. 220 pass, where 60 did before, and none is wrong. The other 20 are plates with round corners and fail for another reason, given below.
-- Near misses, for a second end whose radius is too large or too small, or whose axis lies beside the middle:
+- Near misses, on a box of 40 × 16 × 6 mm whose second end is a cylinder of radius 8 mm with the radius a little too large or too small, or with its axis beside the middle:
 
 | Miss | Radius too large, or axis beside the middle | Radius too small |
 |---|---|---|
-| up to 5 × 10⁻⁷ mm | the same part, 6 faces | the same part, 6 faces |
-| 2 × 10⁻⁶ mm | refused | refused |
-| 10⁻⁵ to 10⁻³ mm | refused | exact, with a step of two more faces |
-| 10⁻² mm and more | exact | exact, with a step of two more faces |
+| up to 9.9 × 10⁻⁷ mm | the same part, 6 faces | the same part, 6 faces |
+| 1.01 × 10⁻⁶ to 2.5 × 10⁻⁶ mm | refused | refused |
+| 3 × 10⁻⁶ to 10⁻³ mm | refused | exact, 8 faces: a step at each side |
+| 2 × 10⁻³ mm and more | exact, 6 or 7 faces | exact, 8 faces |
+
+  The change from the same part to a refusal lies at `LINEAR_RESOLUTION`. Just above it, the surfaces cross at an angle too small to place the crossing, or the step is too thin to tell its inside from its outside.
 
 - The curved corpora lose six known errors, from 74 to 68, and gain none. No result is wrong, and the pinned output is unchanged.
 
@@ -41,4 +47,5 @@ Release builds, all results compared with exact volumes.
 
 - Slots, lugs, plates with round corners and bearing blocks can be built from boxes and cylinders, in any order of the operands.
 - The rule needs the tangent line to be an edge of an operand. Two cylinders of equal radius that cross, a ball on the end of a cylinder of its radius, and a side that is tangent to a cylinder in the middle of both faces stay refused.
+- The rule needs two corners. A closed tangent edge without one, such as the circle between a cylinder and a ball of its radius, or between the faces of a revolved outline with a smooth transition, stays refused even where an operand has it as an edge.
 - A cylinder that a flat bar of the same height crosses completely is still refused in a union (`a face's loops are not one outer loop and holes`). The cylinder's side falls into two patches, which the reconstruction keeps as one face. No tangency is involved. It also refuses a plate with round corners of radius *r* built from two crossed boxes if the straight part of a side is shorter than *r*, because a corner's cylinder then reaches the next corner.
