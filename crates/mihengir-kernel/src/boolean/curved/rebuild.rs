@@ -35,7 +35,7 @@ use crate::geom::{Curve, IntersectionCurve, ParametricCurve, ParametricSurface, 
 use crate::math::Point3;
 use crate::mesh::TriMesh;
 use crate::tol;
-use crate::topo::{Body, BodyBuilder, EdgeId, FaceOrigin, ParamRange, VertexId};
+use crate::topo::{BodyBuilder, EdgeId, FaceOrigin, ParamRange, VertexId};
 
 /// How far apart, in proxy chord deviations, the proxy points an
 /// intersection curve is refined from are kept at least. Not a tolerance:
@@ -197,7 +197,7 @@ pub(super) fn rebuild(
 ) -> Result<Rebuilt, Defect> {
     if mesh.is_empty() {
         return Ok(Rebuilt {
-            body: Body::default(),
+            body: BodyBuilder::new(),
             merged_vertices: 0,
             collapsed_edges: 0,
             collapsed_faces: 0,
@@ -1377,8 +1377,9 @@ fn origins(
     Ok(result)
 }
 
-/// Builds the body: one solid per outer shell, with its voids.
-fn build(draft: &Draft, shells: &[ShellOut], prepared: &Prepared) -> Result<Body, Defect> {
+/// Collects the body, not yet checked: one solid per outer shell, with its
+/// voids.
+fn build(draft: &Draft, shells: &[ShellOut], prepared: &Prepared) -> Result<BodyBuilder, Defect> {
     let live: Vec<usize> = shells
         .iter()
         .flat_map(|s| s.regions.iter().copied())
@@ -1452,5 +1453,5 @@ fn build(draft: &Draft, shells: &[ShellOut], prepared: &Prepared) -> Result<Body
             }
         }
     }
-    b.build().map_err(Defect::Invalid)
+    Ok(b)
 }

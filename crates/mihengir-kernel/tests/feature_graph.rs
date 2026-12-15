@@ -20,6 +20,7 @@ use mihengir_kernel::model::{
 };
 use mihengir_kernel::ops::{self, PrimitiveError};
 use mihengir_kernel::props::mass_properties;
+use mihengir_kernel::tol;
 use mihengir_kernel::topo::{Body, FaceOrigin, FeatureId};
 use proptest::prelude::*;
 
@@ -1003,6 +1004,145 @@ fn counting_one_boolean_can_be_stopped() {
     assert_eq!(clock.reads.load(Ordering::Relaxed), 21);
 }
 
+/// A ball of radius 0.5 mm with a hollow that leaves a wall of 0.03 mm,
+/// below the 0.05 mm of the preview tessellation: the facets of its two
+/// faces cross there, so the check of the result tessellates it again at
+/// 0.0001 mm, with 122,414 triangles.
+fn thin_shell(graph: &mut Graph, feature: u64) -> NodeKey {
+    let mm = Length::from_mm;
+    let mut ball = |feature, radius| {
+        graph
+            .add(Operation::Sphere {
+                feature: FeatureId::new(feature),
+                radius: mm(radius),
+            })
+            .unwrap()
+    };
+    let (outer, inner) = (ball(feature, 0.5), ball(feature + 1, 0.47));
+    combine(graph, BooleanOp::Difference, outer, inner)
+}
+
+#[test]
+fn the_check_of_a_result_stays_within_the_budgets() {
+    let mut graph = Graph::new();
+    let output = [thin_shell(&mut graph, 1)];
+    let evaluate = |budgets| {
+        let options = EvalOptions::new(&STILL).with_budgets(budgets);
+        Evaluator::default()
+            .evaluate(&graph, &output, &options)
+            .map(|evaluation| evaluation.failures().len())
+    };
+    // The proxies have far fewer triangles than either budget allows.
+    let budgets = Budgets {
+        triangles: 20_000,
+        ..Budgets::default()
+    };
+    assert_eq!(
+        evaluate(budgets),
+        Err(EvalError::TriangleBudgetExceeded {
+            measured: 60_001,
+            limit: 20_000,
+        })
+    );
+    let memory = ByteCount::new(20_000 * 4096);
+    let budgets = Budgets {
+        memory,
+        ..Budgets::default()
+    };
+    assert_eq!(
+        evaluate(budgets),
+        Err(EvalError::MemoryBudgetExceeded {
+            measured: ByteCount::new(60_001 * 4096),
+            limit: memory,
+        })
+    );
+}
+
+#[test]
+fn the_check_of_a_result_can_be_stopped() {
+    let mut graph = Graph::new();
+    let output = [thin_shell(&mut graph, 1)];
+    // Counting and making the proxies reads the clock fewer than 200 times.
+    let after = 1000;
+    let token = CancelToken::new();
+    let clock = CancellingClock {
+        after,
+        reads: AtomicU64::new(0),
+        token: token.clone(),
+    };
+    let options = EvalOptions::new(&clock).with_cancellation(token);
+    assert_eq!(
+        Evaluator::default()
+            .evaluate(&graph, &output, &options)
+            .unwrap_err(),
+        EvalError::Cancelled
+    );
+    assert_eq!(clock.reads.load(Ordering::Relaxed), after + 1);
+    let second = Duration::from_secs(1);
+    let clock = SteppingClock::new(second);
+    let options = EvalOptions::new(&clock).with_budgets(Budgets {
+        wall_time: 1000 * second,
+        ..Budgets::default()
+    });
+    assert_eq!(
+        Evaluator::default()
+            .evaluate(&graph, &output, &options)
+            .unwrap_err(),
+        EvalError::TimeBudgetExceeded {
+            measured: 1001 * second,
+            limit: 1000 * second,
+        }
+    );
+}
+
+/// Two results that each need more than half of the limit to be checked.
+#[test]
+fn results_checked_side_by_side_do_not_fail_for_their_share() {
+    let mut graph = Graph::new();
+    let outputs = [thin_shell(&mut graph, 1), thin_shell(&mut graph, 3)];
+    let options = EvalOptions::new(&STILL).with_budgets(Budgets {
+        triangles: 60_000,
+        ..Budgets::default()
+    });
+    let evaluation = Evaluator::default()
+        .evaluate(&graph, &outputs, &options)
+        .unwrap();
+    assert_eq!(evaluation.failures(), []);
+    assert!(outputs.iter().all(|&o| evaluation.body(o).is_some()));
+}
+
+#[test]
+fn the_first_result_past_a_budget_ends_the_evaluation() {
+    let reads_of = |shells: u64| {
+        let mut graph = Graph::new();
+        let outputs: Vec<NodeKey> = (0..shells)
+            .map(|k| thin_shell(&mut graph, 1 + 2 * k))
+            .collect();
+        let clock = CancellingClock {
+            after: u64::MAX,
+            reads: AtomicU64::new(0),
+            token: CancelToken::new(),
+        };
+        let options = EvalOptions::new(&clock).with_budgets(Budgets {
+            triangles: 40_000,
+            ..Budgets::default()
+        });
+        assert_eq!(
+            Evaluator::default()
+                .evaluate(&graph, &outputs, &options)
+                .unwrap_err(),
+            EvalError::TriangleBudgetExceeded {
+                measured: 120_001,
+                limit: 40_000,
+            }
+        );
+        clock.reads.load(Ordering::Relaxed)
+    };
+    // Four shares of the limit and then one shell alone, not four.
+    let (one, four) = (reads_of(1), reads_of(4));
+    assert!(four < 3 * one, "{four} readings, {one} for one shell");
+}
+
 #[test]
 fn a_level_is_counted_in_batches() {
     let mut graph = Graph::new();
@@ -1157,6 +1297,69 @@ fn whole_spheres_and_tori_must_fit_the_model_extent() {
     };
     assert_eq!(ball("99990"), None);
     assert_eq!(ball("99990.1"), Some("E_OUT_OF_EXTENT"));
+}
+
+/// None of these has a vertex where it leaves the extent.
+#[test]
+fn round_edges_must_stay_within_the_model_extent() {
+    let pipe = |graph: &mut Graph, id, radius, height| {
+        let operation = Operation::Cylinder {
+            feature: feature(id),
+            radius: mm(radius),
+            height: mm(height),
+        };
+        graph.add(operation).unwrap()
+    };
+    let turned = |graph: &mut Graph, input, axis, angle| {
+        let axis = UnitVector3::new(axis).unwrap();
+        let transform = RigidTransform::rotation(axis, Angle::from_radians(angle));
+        graph
+            .add(Operation::Transform { input, transform })
+            .unwrap()
+    };
+    let y = Vector3::from_mm(0.0, 1.0, 0.0);
+    let mut graph = Graph::new();
+    let flat = pipe(&mut graph, 1, 10_000.0, 10.0);
+    let cone = graph
+        .add(Operation::Cone {
+            feature: feature(2),
+            bottom_radius: mm(10_000.0),
+            top_radius: Length::ZERO,
+            height: mm(10.0),
+        })
+        .unwrap();
+    // The tool is turned by 0.5 about y, so that it cuts an ellipse.
+    let rod = pipe(&mut graph, 3, 10.0, 40.0);
+    let block = graph.add(cuboid(4, 100.0, 100.0, 100.0)).unwrap();
+    let block = moved(&mut graph, block, -50.0, -50.0, 0.0);
+    let block = turned(&mut graph, block, y, 0.5);
+    let block = moved(&mut graph, block, 0.0, 0.0, 20.0);
+    let cut = combine(&mut graph, BooleanOp::Difference, rod, block);
+    // Two rods that cross at a right angle, bounded by intersection curves.
+    let across = pipe(&mut graph, 5, 8.0, 60.0);
+    let across = turned(&mut graph, across, y, core::f64::consts::FRAC_PI_2);
+    let across = moved(&mut graph, across, -30.0, 0.0, 20.0);
+    let cross = combine(&mut graph, BooleanOp::Intersection, rod, across);
+
+    let mut evaluator = Evaluator::default();
+    for (input, reach, x, y) in [
+        (flat, 1e4, -1.0, 0.0),
+        (cone, 1e4, -1.0, 0.0),
+        (cut, 10.0, -1.0, 0.0),
+        (cross, 8.0, 0.0, 1.0),
+    ] {
+        let edge = tol::MAX_MODEL_EXTENT.mm() - reach;
+        let mut at = |by: f64| moved(&mut graph, input, x * by, y * by, 0.0);
+        let (inside, outside) = (at(edge - 0.01), at(edge + 0.01));
+        let evaluation = evaluate(&mut evaluator, &graph, &[input, inside, outside]);
+        let failures: Vec<_> = evaluation
+            .failures()
+            .iter()
+            .map(|f| (f.node, f.error.code()))
+            .collect();
+        assert_eq!(failures, [(outside, "E_OUT_OF_EXTENT")]);
+        evaluation.body(inside).unwrap().check().unwrap();
+    }
 }
 
 /// The largest whole spheres and tori: checking them by tessellation took

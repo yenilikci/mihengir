@@ -7,6 +7,7 @@ use super::{
 use crate::geom::{Curve, ParametricCurve, Sense, Surface};
 use crate::math::Point3;
 use crate::tol;
+use crate::work::{Halt, Work};
 
 /// Builds a [`Body`] top down: solids, their shells, the shells' faces and
 /// the faces' loops, with vertices and edges shared between faces.
@@ -221,6 +222,12 @@ impl BodyBuilder {
     /// The first defect [`Body::check`] finds.
     pub fn build(self) -> Result<Body, TopoError> {
         self.body.check()?;
+        Ok(self.body)
+    }
+
+    /// [`BodyBuilder::build`] within `work`.
+    pub(crate) fn build_within<E>(self, work: &Work<'_, E>) -> Result<Body, Halt<TopoError, E>> {
+        self.body.check_within(work)?;
         Ok(self.body)
     }
 }

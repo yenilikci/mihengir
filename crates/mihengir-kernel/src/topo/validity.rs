@@ -9,6 +9,7 @@ use crate::geom::{ParametricCurve, ParametricSurface, Sense, Surface};
 use crate::math::{Length, Volume};
 use crate::props::{self, PropsError};
 use crate::tol;
+use crate::work::{Halt, Work};
 
 /// How many points the check samples along each edge: to test that the
 /// edge lies on its faces' surfaces, and to trace each loop in its face's
@@ -114,6 +115,13 @@ impl Body {
     /// tessellation of step 13 fails, or
     /// [`TopoError::UndecidedContainment`] if step 14 finds no clean ray.
     pub fn check(&self) -> Result<(), TopoError> {
+        self.check_within(&Work::UNBOUNDED)
+            .map_err(Halt::into_failed)
+    }
+
+    /// [`Body::check`], whose tessellations and comparisons of triangles
+    /// keep within `work`. Passes only if every step was finished.
+    pub(crate) fn check_within<E>(&self, work: &Work<'_, E>) -> Result<(), Halt<TopoError, E>> {
         self.check_containers()?;
         let uses = self.check_references()?;
         let next = self.check_loops()?;
@@ -134,7 +142,7 @@ impl Body {
         if self.is_one_closed_face() {
             return Ok(());
         }
-        Proxy::checked(self)?.check_containment(self)
+        Proxy::checked(self, work)?.check_containment(self, work)
     }
 
     /// Whether the body is a single face that covers a whole sphere or

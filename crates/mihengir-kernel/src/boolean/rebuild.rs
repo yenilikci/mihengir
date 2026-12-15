@@ -24,7 +24,7 @@ use crate::geom::{Curve, Line, Sense, Surface};
 use crate::math::{Area, Point3, UnitVector3, Vector3};
 use crate::mesh::TriMesh;
 use crate::tol;
-use crate::topo::{Body, BodyBuilder, EdgeId, FaceOrigin, ParamRange, TopoError, VertexId};
+use crate::topo::{BodyBuilder, EdgeId, FaceOrigin, ParamRange, TopoError, VertexId};
 
 /// Why a result mesh could not be rebuilt as a body.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -77,9 +77,6 @@ pub enum Defect {
     /// The builder refused an entity.
     #[error("the result could not be built: {0}")]
     Build(TopoError),
-    /// The rebuilt body failed [`Body::check`].
-    #[error("the rebuilt body is not valid: {0}")]
-    Invalid(TopoError),
     /// A boundary between two face regions that no curve of their surfaces
     /// follows (ADR 0014).
     #[error("no intersection curve of the two surfaces follows a boundary of the proxy: {reason}")]
@@ -110,7 +107,8 @@ pub enum Defect {
 /// A rebuilt body and what the reconstruction changed.
 #[derive(Clone, Debug)]
 pub(super) struct Rebuilt {
-    pub body: Body,
+    /// The body, not yet checked.
+    pub body: BodyBuilder,
     /// Distinct proxy corners that re-anchored to one vertex.
     pub merged_vertices: usize,
     /// Edges that became degenerate and were removed.
@@ -180,7 +178,7 @@ pub(super) fn rebuild(
 ) -> Result<Rebuilt, Defect> {
     if mesh.is_empty() {
         return Ok(Rebuilt {
-            body: Body::default(),
+            body: BodyBuilder::new(),
             merged_vertices: 0,
             collapsed_edges: 0,
             collapsed_faces: 0,
@@ -1574,8 +1572,13 @@ fn origins(
     Ok(result)
 }
 
-/// Builds the body: one solid per outer shell, with its voids.
-fn build(shells: &[ShellOut], points: &[DVec3], prepared: &Prepared) -> Result<Body, Defect> {
+/// Collects the body, not yet checked: one solid per outer shell, with its
+/// voids.
+fn build(
+    shells: &[ShellOut],
+    points: &[DVec3],
+    prepared: &Prepared,
+) -> Result<BodyBuilder, Defect> {
     let origins = origins(shells, points, prepared)?;
     let mut b = BodyBuilder::new();
     let mut solid_of = Vec::with_capacity(shells.len());
@@ -1652,5 +1655,5 @@ fn build(shells: &[ShellOut], points: &[DVec3], prepared: &Prepared) -> Result<B
             }
         }
     }
-    b.build().map_err(Defect::Invalid)
+    Ok(b)
 }
