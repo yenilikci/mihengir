@@ -759,6 +759,13 @@ fn a_loop_does_not_flood_the_report_or_the_graph() {
     let many = run("for i in range(1000):\n  box(-1 - i, 1, 1)").diagnostics;
     assert_eq!(many.len(), crate::MAX_DIAGNOSTICS + 1);
     assert_eq!(many.last().unwrap().code, codes::TOO_MANY_PROBLEMS);
+    // What ended the script is there also after them.
+    for (count, length) in [(99, 100), (100, 101), (1000, 102)] {
+        let source = format!("for i in range({count}):\n  expect(i, -1)\nx = 1 + 'a'");
+        let ended = run(&source).diagnostics;
+        assert_eq!(ended.last().unwrap().code, codes::TYPE);
+        assert_eq!(ended.len(), length);
+    }
     let evaluation = run("for i in range(100000):\n  sphere(r=1)");
     assert_eq!(code(&evaluation), codes::NODE_BUDGET_EXCEEDED);
     assert_eq!(evaluation.graph.len(), Budgets::default().nodes);

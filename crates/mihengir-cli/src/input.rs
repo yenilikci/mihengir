@@ -5,12 +5,19 @@
 //! becomes a call of [`UNREADABLE`], which takes the place of the request in
 //! the order of the calls and is answered with an error.
 
+use std::collections::HashSet;
+use std::fmt;
 use std::io::{self, BufRead, Cursor, Read};
+use std::marker::PhantomData;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
-use rmcp::model::{ClientJsonRpcMessage, ClientRequest, JsonRpcMessage, RequestId};
+use rmcp::model::{
+    ClientJsonRpcMessage, ClientNotification, ClientRequest, JsonRpcMessage, ProtocolVersion,
+    RequestId,
+};
 use serde::Deserialize;
-use serde::de::IgnoredAny;
+use serde::de::{self, IgnoredAny};
 use serde_json::{Deserializer, Value, json};
 use tokio::io::{AsyncWriteExt, DuplexStream, duplex};
 use tokio::runtime::Handle;
@@ -23,24 +30,47 @@ const LIMIT: u64 = 16 << 20;
 
 /// Reads the standard input on a thread of its own, as reading it cannot be
 /// cancelled.
-pub(crate) fn listen() -> io::Result<DuplexStream> {
+pub(crate) fn listen() -> io::Result<(DuplexStream, Cancelled)> {
     let (reader, mut writer) = duplex(1 << 16);
     let runtime = Handle::current();
+    let cancelled = Cancelled::default();
+    let known = cancelled.clone();
     thread::Builder::new()
         .name("input".to_owned())
         .spawn(move || {
             let mut input = io::stdin().lock();
-            while let Ok(Some(line)) = next(&mut input) {
+            while let Ok(Some(line)) = next(&mut input, &known) {
                 if runtime.block_on(writer.write_all(&line)).is_err() {
                     break;
                 }
             }
         })?;
-    Ok(reader)
+    Ok((reader, cancelled))
+}
+
+/// The requests that the client has cancelled, at any time. The library tells
+/// a call only as long as it runs, and ends its token also without a cancel.
+/// A cancelled request is here before any later message is passed on.
+#[derive(Clone, Default)]
+pub(crate) struct Cancelled(Arc<Mutex<HashSet<RequestId>>>);
+
+impl Cancelled {
+    fn insert(&self, id: RequestId) {
+        self.ids().insert(id);
+    }
+
+    pub(crate) fn has_any(&self, requests: &[RequestId]) -> bool {
+        let ids = self.ids();
+        requests.iter().any(|id| ids.contains(id))
+    }
+
+    fn ids(&self) -> MutexGuard<'_, HashSet<RequestId>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// The next line for the library, or `None` at the end of the input.
-fn next(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
+fn next(input: &mut impl BufRead, cancelled: &Cancelled) -> io::Result<Option<Vec<u8>>> {
     let mut line = Vec::new();
     input.by_ref().take(LIMIT).read_until(b'\n', &mut line)?;
     if line.is_empty() {
@@ -62,48 +92,59 @@ fn next(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
             |envelope| envelope.refused(&reason),
         )));
     }
-    if is_readable(&line) {
-        return Ok(Some(line));
+    match serde_json::from_slice::<ClientJsonRpcMessage>(&line) {
+        Ok(JsonRpcMessage::Request(message)) => match message.request {
+            // The library takes a call of a tool that has the wrong form for a
+            // method that it does not know.
+            ClientRequest::CustomRequest(request) if request.method == "tools/call" => {}
+            _ => return Ok(Some(line)),
+        },
+        Ok(JsonRpcMessage::Notification(message)) => {
+            if let ClientNotification::CancelledNotification(message) = message.notification
+                && let Some(id) = message.params.request_id
+            {
+                cancelled.insert(id);
+            }
+            return Ok(Some(line));
+        }
+        Ok(_) => return Ok(Some(line)),
+        Err(_) => {}
     }
     let reason = match serde_json::from_slice::<Value>(&line) {
         Ok(_) => "the message does not fit the protocol".to_owned(),
         Err(error) => format!("the message cannot be read: {error}"),
     };
-    let envelope = serde_json::from_slice(&line)
-        .or_else(|_| serde_json::from_slice(&line).map(|Bare { id, .. }| Envelope::unknown(id)));
-    Ok(Some(match envelope {
-        Ok(envelope) => envelope.refused(&reason),
-        Err(_) => line,
-    }))
+    // Text after the request does not matter here, so there is no check of it.
+    let envelope = Envelope::deserialize(&mut Deserializer::from_slice(&line)).or_else(|_| {
+        Bare::deserialize(&mut Deserializer::from_slice(&line)).map(|bare| Envelope {
+            id: bare.id,
+            method: Loose::Other,
+            params: None,
+        })
+    });
+    Ok(Some(
+        envelope.map_or(line, |envelope| envelope.refused(&reason)),
+    ))
 }
 
-/// Whether the library understands a line. It takes a call of a tool that has
-/// the wrong form for a method that it does not know.
-fn is_readable(line: &[u8]) -> bool {
-    match serde_json::from_slice::<ClientJsonRpcMessage>(line) {
-        Ok(JsonRpcMessage::Request(message)) => match message.request {
-            ClientRequest::CustomRequest(request) => request.method != "tools/call",
-            _ => true,
-        },
-        Ok(_) => true,
-        Err(_) => false,
-    }
-}
-
-/// The parts of a request that say who waits for what.
+/// The parts of a request that say who waits for what. Whatever else it has is
+/// skipped without keeping it, as it can be long.
 #[derive(Deserialize)]
 struct Envelope {
     id: RequestId,
-    method: String,
-    params: Option<Params>,
+    method: Loose<IgnoredAny>,
+    params: Option<Loose<Params>>,
 }
 
 #[derive(Deserialize)]
 struct Params {
-    name: Option<String>,
-    /// Newer versions of the protocol need it in every request.
-    #[serde(rename = "_meta")]
-    meta: Option<Value>,
+    name: Option<Loose<IgnoredAny>>,
+    arguments: Option<Loose<Arguments>>,
+}
+
+#[derive(Deserialize)]
+struct Arguments {
+    source: Option<IgnoredAny>,
 }
 
 /// What must be there for an answer.
@@ -114,35 +155,99 @@ struct Bare {
     _method: IgnoredAny,
 }
 
+/// A value that can have the wrong type.
+enum Loose<T> {
+    Map(T),
+    Text(String),
+    Other,
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Loose<T> {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(LooseVisitor(PhantomData))
+    }
+}
+
+struct LooseVisitor<T>(PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> de::Visitor<'de> for LooseVisitor<T> {
+    type Value = Loose<T>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("any value")
+    }
+
+    fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        T::deserialize(de::value::MapAccessDeserializer::new(map)).map(Loose::Map)
+    }
+
+    fn visit_seq<A: de::SeqAccess<'de>>(self, mut list: A) -> Result<Self::Value, A::Error> {
+        while list.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(Loose::Other)
+    }
+
+    fn visit_str<E>(self, text: &str) -> Result<Self::Value, E> {
+        Ok(Loose::Text(text.to_owned()))
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(Loose::Other)
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(Loose::Other)
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(Loose::Other)
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(Loose::Other)
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(Loose::Other)
+    }
+}
+
 impl Envelope {
-    fn unknown(id: RequestId) -> Self {
-        Self {
-            id,
-            method: "tools/call".to_owned(),
-            params: None,
+    /// Whether the request has a source for the session. If nobody can tell,
+    /// it counts as one.
+    fn may_send_source(&self) -> bool {
+        if matches!(&self.method, Loose::Text(method) if method != "tools/call") {
+            return false;
+        }
+        let Some(Loose::Map(params)) = &self.params else {
+            return true;
+        };
+        if matches!(&params.name, Some(Loose::Text(name)) if name != "build") {
+            return false;
+        }
+        match &params.arguments {
+            None => false,
+            Some(Loose::Map(arguments)) => arguments.source.is_some(),
+            Some(_) => true,
         }
     }
 
     /// The line that takes the place of this request.
     fn refused(self, reason: &str) -> Vec<u8> {
-        let (name, meta) = self
-            .params
-            .map_or((None, None), |params| (params.name, params.meta));
-        // It may have had a source, and nobody can tell.
-        let may_send_source =
-            self.method == "tools/call" && name.is_none_or(|name| name == "build");
-        let mut message = json!({
+        let message = json!({
             "jsonrpc": "2.0",
             "id": self.id,
             "method": "tools/call",
             "params": {
                 "name": UNREADABLE,
-                "arguments": { "reason": reason, "may_send_source": may_send_source },
+                "arguments": { "reason": reason, "may_send_source": self.may_send_source() },
+                // Newer versions of the protocol need it in every request, and
+                // older ones ignore it.
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": ProtocolVersion::LATEST,
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                },
             },
         });
-        if let Some(meta) = meta {
-            message["params"]["_meta"] = meta;
-        }
         let mut line = message.to_string().into_bytes();
         line.push(b'\n');
         line

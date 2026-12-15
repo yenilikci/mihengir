@@ -674,7 +674,16 @@ impl State {
     }
 
     /// The same problem again, as from a loop, is not reported again.
-    pub(crate) fn report(&mut self, mut diagnostic: Diagnostic) {
+    pub(crate) fn report(&mut self, diagnostic: Diagnostic) {
+        self.add(diagnostic, false);
+    }
+
+    /// Reports what ended the script. It is there also after many others.
+    pub(crate) fn report_end(&mut self, diagnostic: Diagnostic) {
+        self.add(diagnostic, true);
+    }
+
+    fn add(&mut self, mut diagnostic: Diagnostic, is_end: bool) {
         if diagnostic.span.is_none() {
             diagnostic.span = self.here().map(Box::new);
         }
@@ -684,10 +693,10 @@ impl State {
         let severity = diagnostic.severity;
         let alike = self.diagnostics.iter();
         let alike = alike.filter(|other| other.severity == severity).count();
-        if alike > MAX_DIAGNOSTICS || self.diagnostics.contains(&diagnostic) {
+        if self.diagnostics.contains(&diagnostic) || (alike > MAX_DIAGNOSTICS && !is_end) {
             return;
         }
-        if alike == MAX_DIAGNOSTICS {
+        if alike == MAX_DIAGNOSTICS && !is_end {
             let (make, what): (fn(_, _) -> _, _) = match severity {
                 Severity::Error => (Diagnostic::error, "errors"),
                 Severity::Warning => (Diagnostic::warning, "warnings"),

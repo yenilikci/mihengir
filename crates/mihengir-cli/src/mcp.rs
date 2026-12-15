@@ -8,6 +8,7 @@
 //!
 //! The standard output carries nothing but the protocol.
 
+use std::borrow::Cow;
 use std::future::Future;
 use std::io;
 use std::process::Stdio;
@@ -19,9 +20,9 @@ use mihengir::script::{cheat_sheet, codes, escaped, reference};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
     ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
-    ProgressNotificationParam, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
-    Resource, ResourceContents, ResourceTemplate, ServerCapabilities, ServerConfig, Tool,
-    ToolAnnotations,
+    ProgressNotificationParam, ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse,
+    ReadResourceResult, RequestId, Resource, ResourceContents, ResourceTemplate,
+    ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::async_rw::AsyncRwTransport;
@@ -34,7 +35,7 @@ use tokio::time::{Instant, interval_at};
 
 use crate::args::LimitArgs;
 use crate::brief::shortened;
-use crate::input::{self, UNREADABLE};
+use crate::input::{self, Cancelled, UNREADABLE};
 use crate::worker::{CANCEL, LOST, MESSAGE, MIN_IMAGE_SIDE, Reply, Task, sides};
 use crate::{Exit, Failure, run};
 
@@ -71,11 +72,12 @@ pub(crate) fn serve(limits: LimitArgs) -> Result<(), Failure> {
         .build()
         .map_err(|error| failure(&error))?;
     let result = runtime.block_on(async {
+        let (input, cancelled) = input::listen().map_err(|error| failure(&error))?;
         let server = Server {
             limits,
             session: Mutex::default(),
+            cancelled,
         };
-        let input = input::listen().map_err(|error| failure(&error))?;
         // The limit for a message is in `input`.
         let transport =
             AsyncRwTransport::new(input, tokio::io::stdout()).with_max_line_length(usize::MAX);
@@ -93,6 +95,7 @@ pub(crate) fn serve(limits: LimitArgs) -> Result<(), Failure> {
 struct Server {
     limits: LimitArgs,
     session: Mutex<SessionPlace>,
+    cancelled: Cancelled,
 }
 
 #[derive(Default)]
@@ -103,10 +106,13 @@ struct SessionPlace {
     /// Whether a source was sent after the one that the session has. Then a
     /// change of parameters would build a script that the client has given up.
     is_outdated: bool,
+    /// The requests that made the script of the session and its values. If one
+    /// of them is cancelled, nobody can tell what the client expects there.
+    builds: Vec<RequestId>,
 }
 
 /// The answer to a call that needs the script of the session.
-const OUTDATED: &str = "the last source was not built; send the whole source again";
+const OUTDATED: &str = "the session has no valid script, as a build was cancelled, refused or lost; send the whole source again, with its params";
 
 /// The process ends if this is dropped.
 struct Worker {
@@ -176,13 +182,24 @@ impl Worker {
 
 impl Server {
     async fn call(&self, task: &Task, context: &RequestContext<RoleServer>) -> Reply {
-        let mut session = self.session.lock().await;
-        let may_send_source = task.may_send_source();
-        if session.is_outdated && !may_send_source {
-            return Reply::error(OUTDATED);
+        if task.is_empty_build() {
+            // Some clients let only people read the resources. This is an
+            // error, as a client may show structured content alone.
+            let mut reply = Reply::error("there is neither `source` nor `params`");
+            reply.text += "\n\n";
+            reply.text += &cheat_sheet();
+            return reply;
         }
-        // Until the session has it, whatever happens to this call.
-        session.is_outdated |= may_send_source;
+        let mut session = self.session.lock().await;
+        session.is_outdated |= self.cancelled.has_any(&session.builds);
+        if task.has_source() {
+            // Until the session has it, whatever happens to this call.
+            session.is_outdated = true;
+        } else if session.is_outdated {
+            return Reply::error(OUTDATED);
+        } else if matches!(task, Task::Build(_)) {
+            session.builds.push(context.id.clone());
+        }
         if context.ct.is_cancelled() {
             return Reply::error("cancelled before it started");
         }
@@ -202,11 +219,11 @@ impl Server {
                     session.is_outdated = true;
                 } else {
                     session.worker = Some(worker);
-                }
-                // A cancelled source can have been early or late. It never
-                // counts, so that the moment makes no difference.
-                if reply.has_taken_source && !reply.is_last && !context.ct.is_cancelled() {
-                    session.is_outdated = false;
+                    if reply.has_taken_source {
+                        session.is_outdated = false;
+                        // The next call sees if this one was cancelled.
+                        session.builds = vec![context.id.clone()];
+                    }
                 }
                 reply
             }
@@ -242,6 +259,16 @@ impl ServerHandler for Server {
         ServerConfig::new(capabilities)
             .with_server_info(Implementation::new("mihengir", env!("CARGO_PKG_VERSION")))
             .with_instructions(INSTRUCTIONS)
+    }
+
+    /// All but the one version in which a client can send several messages in
+    /// one, which the library does not read.
+    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
+        let versions = ProtocolVersion::KNOWN_VERSIONS.iter();
+        versions
+            .filter(|version| **version != ProtocolVersion::V_2025_03_26)
+            .cloned()
+            .collect()
     }
 
     fn list_tools(

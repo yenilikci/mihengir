@@ -417,12 +417,12 @@ fn run(
         let follows = (limit.is_some() || state.has_errors()) && errors::is_about_failed(&error);
         let again = limit.as_ref().is_some_and(|limit| limit.code == error.code);
         if !follows && !again {
-            state.report(error);
+            state.report_end(error);
         }
     }
     let known = |code| state.diagnostics.iter().any(|known| known.code == code);
     if state.stored > limits.heap_bytes && !known(codes::MEMORY_BUDGET_EXCEEDED) {
-        state.report(results_exceeded(state.stored, limits.heap_bytes));
+        state.report_end(results_exceeded(state.stored, limits.heap_bytes));
     }
     if limit.is_none() {
         state.build_parts();
@@ -430,7 +430,7 @@ fn run(
     }
     *evaluator = std::mem::take(&mut state.evaluator);
     if let Some(limit) = limit.or_else(|| stopped(&context)) {
-        state.report(limit);
+        state.report_end(limit);
     }
     state.account_for_failures();
     let given = options.params.keys().chain(&options.reset_params).collect();

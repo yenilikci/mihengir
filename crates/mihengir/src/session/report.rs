@@ -461,7 +461,7 @@ impl Display for Report {
             None => f.write_str("  (stopped, nodes not counted)")?,
         }
         if self.refused {
-            f.write_str("\nrefused: a value does not fit, so the session is as it was")?;
+            f.write_str("\nrefused: a value does not fit, so nothing of this build was kept")?;
         }
         match &self.source {
             Some(source) => {
@@ -473,7 +473,7 @@ impl Display for Report {
                     write!(f, ", with {}", values_text(&source.values))?;
                 }
             }
-            None => f.write_str("\nno source")?,
+            None => f.write_str("\nthe session has no source")?,
         }
         if !self.unused_values.is_empty() {
             let values = values_text(&self.unused_values);

@@ -478,7 +478,7 @@ fn a_limit_counts_after_more_errors_than_a_report_lists() {
     folder.put("many.star", &format!("{many}{endless}"));
     let (code, report, _) = folder.run(&["build", "many.star"]);
     assert_eq!(code, 4, "{report}");
-    assert!(!report.contains("E_STEP_BUDGET_EXCEEDED"), "{report}");
+    assert!(report.contains("E_STEP_BUDGET_EXCEEDED"), "{report}");
     assert!(report.contains("\nstopped early: steps\n"), "{report}");
     let json = folder.run(&["check", "many.star", "--json"]).1;
     let json: Value = serde_json::from_str(&json).unwrap();
