@@ -24,7 +24,7 @@ pub const ROLE_SIDE: Role = Role::new("side");
 /// The role of the only face of a sphere or torus.
 pub const ROLE_SURFACE: Role = Role::new("surface");
 
-/// Invalid parameters for a primitive.
+/// Invalid parameters for a primitive or an extrusion.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum PrimitiveError {
@@ -199,7 +199,7 @@ pub fn torus(
 }
 
 /// `value` if it is a valid dimension.
-fn dimension(name: &'static str, value: Length) -> Result<Length, PrimitiveError> {
+pub(super) fn dimension(name: &'static str, value: Length) -> Result<Length, PrimitiveError> {
     if value.mm().is_finite() && value > tol::LINEAR_RESOLUTION && value <= tol::MAX_MODEL_EXTENT {
         Ok(value)
     } else {
@@ -216,7 +216,7 @@ fn radius_or_zero(name: &'static str, value: Length) -> Result<Length, Primitive
     }
 }
 
-fn origin(feature: FeatureId, role: Role) -> FaceOrigin {
+pub(super) fn origin(feature: FeatureId, role: Role) -> FaceOrigin {
     FaceOrigin {
         feature,
         role,
@@ -224,7 +224,7 @@ fn origin(feature: FeatureId, role: Role) -> FaceOrigin {
     }
 }
 
-fn range(start: f64, end: f64) -> ParamRange {
+pub(super) fn range(start: f64, end: f64) -> ParamRange {
     ParamRange { start, end }
 }
 

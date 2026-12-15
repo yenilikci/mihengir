@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use serde::de::value::{MapDeserializer, SeqDeserializer};
 use serde::de::{self, IntoDeserializer, MapAccess, Visitor};
@@ -12,6 +13,7 @@ use super::graph::{Graph, GraphError, Operation};
 use super::key::NodeKey;
 use crate::boolean::BooleanOp;
 use crate::math::{Length, RigidTransform};
+use crate::profile::{Point2, Sketch, SketchLoop};
 use crate::topo::FeatureId;
 
 /// The version of the JSON form that this engine reads and writes.
@@ -90,8 +92,21 @@ impl<'de> Visitor<'de> for Fields {
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Node, A::Error> {
         let mut fields = Vec::new();
+        // The loops of a sketch are not simple fields: they are read here and
+        // put into the node afterwards.
+        let (mut outer, mut holes) = (None, None);
         while let Some(name) = map.next_key::<String>()? {
             let field = match name.as_str() {
+                "outer" if outer.is_some() => return Err(de::Error::duplicate_field("outer")),
+                "holes" if holes.is_some() => return Err(de::Error::duplicate_field("holes")),
+                "outer" => {
+                    outer = Some(map.next_value()?);
+                    continue;
+                }
+                "holes" => {
+                    holes = Some(map.next_value()?);
+                    continue;
+                }
                 "op" => Field::Text(map.next_value()?),
                 "feature" | "input" | "first" | "second" => Field::Count(map.next_value()?),
                 "matrix" => Field::Matrix(map.next_value()?),
@@ -99,7 +114,21 @@ impl<'de> Visitor<'de> for Fields {
             };
             fields.push((name, field));
         }
-        Node::deserialize(MapDeserializer::new(fields.into_iter()))
+        let mut node = Node::deserialize(MapDeserializer::new(fields.into_iter()))?;
+        if let Node::Extrude {
+            outer: node_outer,
+            holes: node_holes,
+            ..
+        } = &mut node
+        {
+            *node_outer = outer.ok_or_else(|| de::Error::missing_field("outer"))?;
+            *node_holes = holes.ok_or_else(|| de::Error::missing_field("holes"))?;
+        } else if outer.is_some() || holes.is_some() {
+            return Err(de::Error::custom(
+                "`outer` and `holes` are fields of `extrude` only",
+            ));
+        }
+        Ok(node)
     }
 }
 
@@ -146,6 +175,15 @@ enum Node {
         major_radius: f64,
         minor_radius: f64,
     },
+    Extrude {
+        feature: u64,
+        height: f64,
+        /// [`Fields`] reads this and `holes`.
+        #[serde(skip_deserializing, default = "no_loop")]
+        outer: SketchLoop,
+        #[serde(skip_deserializing)]
+        holes: Vec<SketchLoop>,
+    },
     Transform {
         input: usize,
         matrix: [[f64; 4]; 3],
@@ -162,6 +200,13 @@ enum Node {
         first: usize,
         second: usize,
     },
+}
+
+fn no_loop() -> SketchLoop {
+    SketchLoop::Path {
+        start: Point2::from_mm(0.0, 0.0),
+        segments: Vec::new(),
+    }
 }
 
 impl Graph {
@@ -181,11 +226,23 @@ impl Graph {
     /// ```
     ///
     /// The operations are `cuboid`, `cylinder`, `cone`, `sphere`, `torus`,
-    /// `transform`, `union`, `difference` and `intersection`, with the
-    /// fields of [`Operation`]; `matrix` is [`RigidTransform::to_rows`].
+    /// `extrude`, `transform`, `union`, `difference` and `intersection`, with
+    /// the fields of [`Operation`]; `matrix` is [`RigidTransform::to_rows`].
     /// Lengths are in millimetres. `input`, `first` and `second` are
     /// positions in `nodes`, from zero, of earlier nodes. Node *i* of the
     /// document is node *i* of [`Graph::nodes`].
+    ///
+    /// An `extrude` has the two fields of its
+    /// [`Sketch`](crate::profile::Sketch) in place of `sketch`. A point is
+    /// `[x, y]`, and `turn` is `counter_clockwise` or `clockwise`:
+    ///
+    /// ```json
+    /// {"op": "extrude", "feature": 2, "height": 4,
+    ///  "outer": {"path": {"start": [-5, 0], "segments": [
+    ///    {"line": {"end": [5, 0]}},
+    ///    {"arc": {"end": [-5, 0], "centre": [0, 0], "turn": "counter_clockwise"}}]}},
+    ///  "holes": [{"circle": {"centre": [0, 2], "radius": 1}}]}
+    /// ```
     ///
     /// `serde_json::to_string(&graph)` writes this form, and reading it
     /// back gives an equal graph, bit for bit. Deserialising a graph with
@@ -249,7 +306,7 @@ impl TryFrom<Document> for Graph {
         check_version(document.version)?;
         let mut graph = Self::new();
         let mut keys: Vec<NodeKey> = Vec::with_capacity(document.nodes.len());
-        for (node, entry) in document.nodes.iter().enumerate() {
+        for (node, entry) in document.nodes.into_iter().enumerate() {
             let operation = entry.operation(|reference| {
                 keys.get(reference)
                     .copied()
@@ -268,6 +325,16 @@ impl TryFrom<Document> for Graph {
 impl Node {
     fn new(operation: &Operation, position: impl Fn(NodeKey) -> usize) -> Self {
         match *operation {
+            Operation::Extrude {
+                feature,
+                ref sketch,
+                height,
+            } => Self::Extrude {
+                feature: feature.get(),
+                height: height.mm(),
+                outer: sketch.outer.clone(),
+                holes: sketch.holes.clone(),
+            },
             Operation::Cuboid { feature, x, y, z } => Self::Cuboid {
                 feature: feature.get(),
                 x: x.mm(),
@@ -323,7 +390,7 @@ impl Node {
     }
 
     fn operation(
-        &self,
+        self,
         key: impl Fn(usize) -> Result<NodeKey, GraphError>,
     ) -> Result<Operation, GraphError> {
         let mm = Length::from_mm;
@@ -334,7 +401,17 @@ impl Node {
                 second: key(second)?,
             })
         };
-        Ok(match *self {
+        Ok(match self {
+            Self::Extrude {
+                feature,
+                height,
+                outer,
+                holes,
+            } => Operation::Extrude {
+                feature: FeatureId::new(feature),
+                sketch: Arc::new(Sketch { outer, holes }),
+                height: mm(height),
+            },
             Self::Cuboid { feature, x, y, z } => Operation::Cuboid {
                 feature: FeatureId::new(feature),
                 x: mm(x),

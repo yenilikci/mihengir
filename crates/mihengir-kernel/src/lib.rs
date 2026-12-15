@@ -18,7 +18,9 @@
 //!   a builder, rigid transforms, face origins for naming and the validity
 //!   check.
 //! - [`ops`]: modelling operations, starting with the primitives (cuboid,
-//!   cylinder, cone, sphere, torus).
+//!   cylinder, cone, sphere, torus) and the extrusion of a profile.
+//! - [`profile`]: planar regions bounded by lines and arcs, checked, with
+//!   their area and centroid in closed form.
 //! - [`props`]: mass properties (volume, area, centre of mass, inertia)
 //!   integrated over the exact faces, each with an error bound.
 //! - [`model`]: the feature graph, whose nodes are addressed by content, and
@@ -30,6 +32,7 @@ pub mod math;
 pub mod mesh;
 pub mod model;
 pub mod ops;
+pub mod profile;
 pub mod props;
 pub mod tol;
 pub mod topo;

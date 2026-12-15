@@ -21,6 +21,9 @@ impl Kind {
                 .join(" or "),
             Self::Solid => "solid".to_owned(),
             Self::Solids => "list of solids".to_owned(),
+            Self::Sketch => "sketch".to_owned(),
+            Self::Point => "point `(x, y)`".to_owned(),
+            Self::Path => "list of points `(x, y)` and arcs".to_owned(),
             Self::Any => "any value".to_owned(),
         }
     }
@@ -45,6 +48,7 @@ impl Builtin {
             Form::Function => format!("{}({parameters})", self.name),
             Form::Method => format!("s.{}({parameters})", self.name),
             Form::Attribute => format!("s.{}", self.name),
+            Form::SketchMethod => format!("sketch.{}({parameters})", self.name),
         }
     }
 }
@@ -75,8 +79,9 @@ expect(bracket.volume, approx(20*mm * t * (width + 25*mm - t) - holes_volume, re
 - Do not name a variable like a builtin: after `box = …`, `box(…)` no longer works.
 - `a + b` unites solids, `a - b` cuts, `a & b` intersects. `a + [b, c]` and `a - [b, c]` take a list, which is faster than a loop.
 - Solids never change: `s.move(…)` returns a new one. Below, `s` is any solid. `rotate` turns about the world axes through the origin, so rotate first, then move: `cylinder(h=9*mm, d=3*mm).rotate("x", 90*deg).move(z=5*mm)`.
-- There is no fillet, chamfer, extrude, sketch, mirror, scale or face selection yet, and no `sum` or `round`.
-- Every primitive is centred on the origin in x, y and z: `box(10, 10, 4)` reaches from z = -2 to z = 2.
+- There is no fillet, chamfer, revolve, sweep, mirror, scale or face selection yet, and no `sum` or `round`.
+- Every primitive is centred on the origin in x, y and z: `box(10, 10, 4)` reaches from z = -2 to z = 2. So is an extrusion in z; in x and y it lies where its sketch does.
+- A sketch is flat and no solid: only `extrude` takes it. `sketch - hole` and `sketch - [a, b]` cut sketches out of it, which must lie inside without touching an edge or each other. Sketches cannot be added: draw one outline, or add the extruded solids.
 - Put one solid on or beside another without arithmetic: `lid.next_to(base, "+z")` moves the lid up or down onto the base, `rib.align(base, x="min")` makes their left faces flush. Place solids before you cut them; both measure their solids, which takes time for complex ones.
 - A cutting tool should reach past the faces it goes through, by 1 mm for example.
 - End with at least one `part`. Names of parts and of parameters must be unique. A failed `expect` is reported and the script goes on. Expect only values that you can calculate.
@@ -92,6 +97,7 @@ pub fn cheat_sheet() -> String {
         (Form::Function, "Functions"),
         (Form::Method, "Methods of a solid"),
         (Form::Attribute, "Attributes of a solid"),
+        (Form::SketchMethod, "Methods of a sketch"),
     ] {
         let _ = write!(text, "\n## {title}\n\n");
         for builtin in BUILTINS.iter().filter(|builtin| builtin.form == form) {
@@ -120,7 +126,7 @@ pub fn cheat_sheet() -> String {
 #[must_use]
 pub fn reference() -> String {
     let mut text = "# Builtins\n\nWhat a script can call, besides the standard functions of \
-                    Starlark. `s` is any solid. The [cheat sheet](cheat-sheet.md) has the \
+                    Starlark. `s` is any solid and `sketch` any sketch. The [cheat sheet](cheat-sheet.md) has the \
                     language on one page.\n"
         .to_owned();
     for builtin in BUILTINS {

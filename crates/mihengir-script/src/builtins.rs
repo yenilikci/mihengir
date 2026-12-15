@@ -21,9 +21,9 @@ type Result<T> = std::result::Result<T, Diagnostic>;
 
 // Primitives.
 
-/// Adds a primitive, moved down by half its height `down` if the kernel's own
+/// Adds a primitive or an extrusion, moved down by half its height `down` if the kernel's own
 /// does not lie centred on the origin.
-fn primitive<'v>(
+pub(crate) fn primitive<'v>(
     call: &Call<'_, 'v>,
     operation: impl FnOnce(FeatureId) -> Operation,
     offset: Option<[f64; 3]>,
@@ -104,7 +104,7 @@ pub(crate) fn torus<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
 }
 
 /// The radius from `r` or `d`.
-fn radius(call: &Call<'_, '_>) -> Result<Length> {
+pub(crate) fn radius(call: &Call<'_, '_>) -> Result<Length> {
     match (call.optional_length("r"), call.optional_length("d")) {
         (Some(radius), None) => Ok(radius),
         (None, Some(diameter)) => Ok(Length::from_mm(diameter.mm() / 2.0)),

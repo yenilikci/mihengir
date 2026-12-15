@@ -25,6 +25,7 @@ mod quantity;
 mod reference;
 pub mod registry;
 mod scan;
+mod sketch;
 mod values;
 
 pub use diagnostic::{Diagnostic, Measured, Severity, Span, escaped, is_hidden};
@@ -39,5 +40,7 @@ pub use reference::{cheat_sheet, reference};
 mod model_tests;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod random_tests;
+#[cfg(test)]
+mod sketch_tests;
 #[cfg(test)]
 mod tests;

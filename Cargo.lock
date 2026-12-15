@@ -1317,6 +1317,7 @@ dependencies = [
  "getrandom",
  "glam 0.34.3",
  "insta",
+ "libm",
  "mihengir-kernel",
  "proptest",
  "serde",

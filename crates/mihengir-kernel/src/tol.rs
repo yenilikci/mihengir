@@ -162,7 +162,9 @@ pub const SURFACE_COINCIDENCE_ANGLE: Angle = ANGULAR_RESOLUTION;
 ///
 /// **Used** by the closed-form and property tests of [`geom`](crate::geom),
 /// and by the planar boolean as the accuracy of a re-anchored vertex: a
-/// loop narrower on average than this has no orientation (ADR 0015).
+/// loop narrower on average than this has no orientation (ADR 0015). Also by
+/// the check of a [`profile`](crate::profile), as the distance from which on
+/// two segments that leave one point have parted.
 pub const CLOSED_FORM_ACCURACY: Length = Length::from_mm(LINEAR_RESOLUTION.mm() / 1000.0);
 
 /// Relative accuracy to which mass properties are integrated: 1e-9.

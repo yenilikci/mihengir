@@ -1,16 +1,18 @@
 //! The feature graph: operations that refer to each other by content.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use super::NodeKey;
 use super::json::JSON_VERSION;
 use crate::boolean::BooleanOp;
 use crate::math::{Length, MathError, RigidTransform};
+use crate::profile::Sketch;
 use crate::topo::FeatureId;
 
 /// What a node of a [`Graph`] does: an operation, its parameters and the
 /// keys of its inputs.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Operation {
     /// [`ops::cuboid`](crate::ops::cuboid).
@@ -60,6 +62,17 @@ pub enum Operation {
         /// The radius of the tube.
         minor_radius: Length,
     },
+    /// [`ops::extrude`](crate::ops::extrude) of a sketch. The sketch is
+    /// stored as given, and becomes a
+    /// [`Profile`](crate::profile::Profile) only where the node is computed.
+    Extrude {
+        /// The feature its faces name as their origin.
+        feature: FeatureId,
+        /// The region to extrude.
+        sketch: Arc<Sketch>,
+        /// The height along z.
+        height: Length,
+    },
     /// [`Body::transformed`](crate::topo::Body::transformed): a moved copy,
     /// whose faces keep their origins. The body is moved by the rotation
     /// nearest to the matrix given, so that errors do not add up along a
@@ -93,7 +106,7 @@ impl Operation {
         .flatten()
     }
 
-    /// The feature id, for a primitive.
+    /// The feature id, for a primitive or an extrusion.
     #[must_use]
     pub const fn feature(&self) -> Option<FeatureId> {
         match *self {
@@ -101,7 +114,8 @@ impl Operation {
             | Self::Cylinder { feature, .. }
             | Self::Cone { feature, .. }
             | Self::Sphere { feature, .. }
-            | Self::Torus { feature, .. } => Some(feature),
+            | Self::Torus { feature, .. }
+            | Self::Extrude { feature, .. } => Some(feature),
             Self::Transform { .. } | Self::Boolean { .. } => None,
         }
     }
@@ -141,6 +155,10 @@ impl Operation {
             } => {
                 check("major_radius", major_radius)?;
                 check("minor_radius", minor_radius)?;
+            }
+            Self::Extrude { sketch, height, .. } => {
+                Arc::make_mut(sketch).try_for_each_number(check)?;
+                check("height", height)?;
             }
             Self::Transform { transform, .. } => {
                 let mut rows = transform.to_rows();

@@ -1,0 +1,16 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: report
+---
+ok  build #1  0 ms  (10 nodes evaluated, 0 cached)
+source motor_plate.star from build #1, with default parameters
+param width = 90 mm  (default 90, min 70, max 160)
+param thickness = 6 mm  (default 6, min 5, max 12)
+param leg = 30 mm  (default 30, min 20, max 50)
+plate (aluminum_6061)  solid valid  bbox 90 × 60 × 6 mm  vol 27.9465 ±1.7e-6 cm³  mass 75.5 g
+  from (-45, -30, -3) to (45, 30, 3) mm
+  faces 43: 15 cylinder, 28 plane   edges 117
+gusset (aluminum_6061)  solid valid  bbox 34 × 34 × 5 mm  vol 2.24571 ±1.8e-6 cm³  mass 6.06 g
+  from (0, 0, -2.5) to (34, 34, 2.5) mm
+  faces 7: 1 cylinder, 6 plane   edges 15
+checks 2/2 pass

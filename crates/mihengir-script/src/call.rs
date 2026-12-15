@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use mihengir_kernel::math::Length;
 use mihengir_kernel::model::NodeKey;
+use mihengir_kernel::profile::Sketch;
 use starlark::eval::{Arguments, Evaluator};
 use starlark::values::list::ListRef;
 use starlark::values::tuple::TupleRef;
@@ -18,7 +19,10 @@ use crate::model::Model;
 use crate::quantity::{Dimension, Quantity};
 use crate::registry::{Builtin, Default, Form, Kind, Parameter, find};
 use crate::scan::closest;
-use crate::values::{Failed, Function, Solid, not_available, planned};
+use crate::values::{
+    ArcTo, Failed, Function, SketchValue, Solid, misplaced_sketch, misplaced_solid, not_available,
+    planned,
+};
 
 /// An argument, read as the [`Kind`] of its parameter.
 pub(crate) enum Argument {
@@ -30,7 +34,18 @@ pub(crate) enum Argument {
     Text(String),
     Solid(NodeKey),
     Solids(Vec<NodeKey>),
+    Sketch(Arc<Sketch>),
+    /// In millimetres.
+    Point([f64; 2]),
+    Path(Vec<Step>),
     Any,
+}
+
+/// One item of the list that `outline` takes.
+#[derive(Clone, Copy)]
+pub(crate) enum Step {
+    Point([f64; 2]),
+    Arc(ArcTo),
 }
 
 /// One call of a builtin, with checked arguments.
@@ -41,6 +56,8 @@ pub(crate) struct Call<'a, 'v> {
     pub(crate) span: Option<Span>,
     /// The solid of a method or an attribute.
     this: Option<&'a Solid>,
+    /// The sketch of a method.
+    sketch: Option<&'a SketchValue>,
     /// Where the calls from the script down to this one are.
     pub(crate) site: Vec<usize>,
     arguments: BTreeMap<&'static str, Argument>,
@@ -69,11 +86,14 @@ impl<'v> Call<'_, 'v> {
     getters! {
         length, optional_length, Length, Length;
         angle, optional_angle, Angle, f64;
-        , optional_number, Number, f64;
+        number, optional_number, Number, f64;
         quantity, optional_quantity, Quantity, Quantity;
         text, optional_text, Text, String;
         solid, optional_solid, Solid, NodeKey;
         solids, optional_solids, Solids, Vec<NodeKey>;
+        sketch, optional_sketch, Sketch, Arc<Sketch>;
+        point, optional_point, Point, [f64; 2];
+        path, optional_path, Path, Vec<Step>;
     }
 
     /// An argument as the script gives it.
@@ -84,6 +104,11 @@ impl<'v> Call<'_, 'v> {
     /// The solid that the method or attribute belongs to.
     pub(crate) fn this(&self) -> Result<NodeKey, Diagnostic> {
         node(self.this.ok_or_else(|| internal("self"))?)
+    }
+
+    /// The sketch that the method belongs to.
+    pub(crate) fn this_sketch(&self) -> Result<Arc<Sketch>, Diagnostic> {
+        self.sketch.ok_or_else(|| internal("self"))?.get()
     }
 
     pub(crate) fn alloc_solid(&self, node: NodeKey) -> Value<'v> {
@@ -109,6 +134,7 @@ pub(crate) fn attribute<'v>(builtin: &Builtin, this: &Solid, heap: Heap<'v>) -> 
         heap,
         span: None,
         this: Some(this),
+        sketch: None,
         site: Vec::new(),
         arguments: BTreeMap::new(),
         values: BTreeMap::new(),
@@ -142,6 +168,8 @@ pub(crate) fn invoke<'v>(
     };
     let forms: &[Form] = if function.this.is_some() {
         &[Form::Method]
+    } else if function.sketch.is_some() {
+        &[Form::SketchMethod]
     } else {
         &[Form::Function]
     };
@@ -176,6 +204,7 @@ pub(crate) fn invoke<'v>(
         heap,
         span: span.clone(),
         this: function.this.as_ref(),
+        sketch: function.sketch.as_ref(),
         site,
         arguments,
         values,
@@ -330,19 +359,75 @@ fn read(parameter: &Parameter, value: Value<'_>) -> Result<Option<Argument>, Dia
         Kind::Solid => match operand(value)? {
             Operand::Solid(node) => Argument::Solid(node),
             Operand::Failed => return Ok(None),
-            Operand::Other => return Err(expects("a solid")),
+            Operand::Other => return Err(misplaced_sketch(expects("a solid"), value)),
         },
         Kind::Solids => {
             if items(value).is_none() {
-                return Err(expects("a list of solids"));
+                return Err(misplaced_sketch(expects("a list of solids"), value));
             }
             match solids(&format!("`{name}`"), value)? {
                 Some(nodes) => Argument::Solids(nodes),
                 None => return Ok(None),
             }
         }
+        Kind::Sketch => match SketchValue::from_value(value) {
+            Some(sketch) => Argument::Sketch(sketch.get()?),
+            None => return Err(misplaced_solid(expects("a sketch"), value)),
+        },
+        Kind::Point => match point(name, value)? {
+            Some(point) => Argument::Point(point),
+            None => return Ok(None),
+        },
+        Kind::Path => {
+            let Some(items) = items(value) else {
+                return Err(expects("a list of points and arcs"));
+            };
+            let mut steps = Vec::with_capacity(items.len());
+            let mut failed = false;
+            for (index, item) in items.into_iter().enumerate() {
+                if let Some(arc) = ArcTo::from_value(item) {
+                    steps.push(Step::Arc(*arc));
+                    continue;
+                }
+                match point(&format!("{name}[{index}]"), item)? {
+                    Some(point) => steps.push(Step::Point(point)),
+                    None => failed = true,
+                }
+            }
+            if failed {
+                return Ok(None);
+            }
+            Argument::Path(steps)
+        }
         Kind::Any => Argument::Any,
     }))
+}
+
+/// Reads a point `(x, y)`; `None` if it or a coordinate has failed.
+fn point(name: &str, value: Value<'_>) -> Result<Option<[f64; 2]>, Diagnostic> {
+    if Failed::from_value(value).is_some() {
+        return Ok(None);
+    }
+    let wrong = |what: String| {
+        Diagnostic::error(
+            codes::TYPE,
+            format_args!("`{name}` expects a point `(x, y)`, not {what}"),
+        )
+    };
+    match items(value).as_deref() {
+        Some([x, y]) => {
+            if [x, y]
+                .iter()
+                .any(|value| Failed::from_value(**value).is_some())
+            {
+                return Ok(None);
+            }
+            let (x, y) = (args::length(name, *x)?, args::length(name, *y)?);
+            Ok(Some([x.mm(), y.mm()]))
+        }
+        Some(items) => Err(wrong(format!("{} values", items.len()))),
+        None => Err(wrong(format!("a value of type {}", value.get_type()))),
+    }
 }
 
 /// A value where a solid is expected.
@@ -379,13 +464,14 @@ pub(crate) fn solids(what: &str, value: Value<'_>) -> Result<Option<Vec<NodeKey>
             Operand::Solid(node) => nodes.push(node),
             Operand::Failed => failed = true,
             Operand::Other => {
-                return Err(Diagnostic::error(
+                let diagnostic = Diagnostic::error(
                     codes::TYPE,
                     format_args!(
                         "{what} holds a value of type {} at index {index}, not a solid",
                         item.get_type()
                     ),
-                ));
+                );
+                return Err(misplaced_sketch(diagnostic, item));
             }
         }
     }
