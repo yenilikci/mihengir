@@ -56,3 +56,4 @@ What becomes easier or harder, and what follow-up work this creates.
 | [0021](0021-accept-m1-with-pinned-typed-errors.md) | Accept M1 with pinned typed errors | accepted |
 | [0022](0022-feature-graph-and-evaluator.md) | Feature graph and evaluator | accepted |
 | [0024](0024-curved-faces-cut-through-their-axis.md) | Curved faces cut through their axis | accepted |
+| [0023](0023-starlark-front-end.md) | Starlark front-end | accepted |

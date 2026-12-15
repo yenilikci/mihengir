@@ -456,7 +456,7 @@ Organic sculpting, rigging and animation, texture painting, photorealistic rende
 
 ## 13. Decisions still open
 
-1. Script file extension: `.star` gives free syntax highlighting everywhere.
+1. ~~Script file extension: `.star` gives free syntax highlighting everywhere.~~ Decided in [ADR 0023](../adr/0023-starlark-front-end.md): `.star`.
 2. ~~Whether to accept the MPL-2.0 boolean dependency or go in-house from the start.~~ Decided in [ADR 0004](../adr/0004-boolean-engine-decision-gate.md): `boolmesh`, on conditions.
 3. Which models and how much budget for the agent benchmark.
 

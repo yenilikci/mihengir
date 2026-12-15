@@ -142,6 +142,8 @@ jobs:
           echo "changes: $CHANGES, shards: $SHARDS"
           [ "$CHANGES" = success ] && { [ "$SHARDS" = success ] || [ "$SHARDS" = skipped ]; }
 
+  # Also the gate for the Starlark front-end (ADR 0023): `mihengir-wasm`
+  # exports it.
   wasm:
     name: wasm
     runs-on: ubuntu-latest
@@ -175,6 +177,9 @@ jobs:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
       # WASI has no threads either, so this also runs the evaluator without.
       - run: cargo test --package mihengir-kernel --test feature_graph --target wasm32-wasip1 --locked
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
+      - run: cargo test --package mihengir-script --target wasm32-wasip1 --locked
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
 
