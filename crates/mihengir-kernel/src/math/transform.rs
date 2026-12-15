@@ -62,6 +62,58 @@ impl RigidTransform {
         }
     }
 
+    /// The transform with the given matrix: each row holds three entries of
+    /// the rotation and, last, one of the translation in millimetres, so
+    /// that coordinate *i* of the image of *p* is
+    /// `rows[i][0]·x + rows[i][1]·y + rows[i][2]·z + rows[i][3]`. The
+    /// entries are kept bit for bit; [`to_rows`](Self::to_rows) returns
+    /// them.
+    ///
+    /// # Errors
+    ///
+    /// [`MathError::NotRigid`] if an entry is not finite, or if the rotation
+    /// deviates from an orthonormal matrix with determinant one by more than
+    /// [`tol::ANGULAR_RESOLUTION`].
+    pub fn from_rows(rows: [[f64; 4]; 3]) -> Result<Self, MathError> {
+        let [r0, r1, r2] = rows;
+        let columns: [DVec3; 4] = core::array::from_fn(|i| DVec3::new(r0[i], r1[i], r2[i]));
+        let [x, y, z, translation] = columns;
+        if !columns.iter().all(|column| column.is_finite()) {
+            return Err(MathError::NotRigid {
+                deviation: f64::NAN,
+            });
+        }
+        let deviation = [
+            x.dot(x) - 1.0,
+            y.dot(y) - 1.0,
+            z.dot(z) - 1.0,
+            x.dot(y),
+            y.dot(z),
+            z.dot(x),
+            x.cross(y).dot(z) - 1.0,
+        ]
+        .into_iter()
+        .fold(0.0, |max: f64, d| max.max(d.abs()));
+        if deviation <= tol::ANGULAR_RESOLUTION.radians() {
+            Ok(Self::from_rotation_translation(
+                DMat3::from_cols(x, y, z),
+                translation,
+            ))
+        } else {
+            Err(MathError::NotRigid { deviation })
+        }
+    }
+
+    /// The matrix by rows, as [`from_rows`](Self::from_rows) takes it.
+    #[must_use]
+    pub fn to_rows(self) -> [[f64; 4]; 3] {
+        let DAffine3 {
+            matrix3: m,
+            translation: t,
+        } = self.forward;
+        core::array::from_fn(|i| [m.x_axis[i], m.y_axis[i], m.z_axis[i], t[i]])
+    }
+
     /// The inverse transform.
     #[must_use]
     pub const fn inverse(self) -> Self {
@@ -265,6 +317,35 @@ mod tests {
             (turn * shift).transform_point(Point3::from_mm(1.0, 0.0, 0.0)),
             Point3::from_mm(0.0, 11.0, 0.0),
         );
+    }
+
+    #[test]
+    fn rows_round_trip_and_only_rigid_ones_are_accepted() {
+        let t = RigidTransform::translation(Vector3::from_mm(1.0, 2.0, 3.0))
+            * RigidTransform::rotation(UnitVector3::Z, Angle::from_radians(FRAC_PI_2));
+        let rows = t.to_rows();
+        assert_eq!(rows.map(|row| row[3]), [1.0, 2.0, 3.0]);
+        assert_eq!((rows[0][1], rows[1][0]), (-1.0, 1.0));
+        let read = RigidTransform::from_rows(rows);
+        assert_eq!(read.map(RigidTransform::to_rows), Ok(rows));
+        assert_eq!(
+            read.map(|read| read.transform_point(Point3::from_mm(4.0, 5.0, 6.0))),
+            Ok(t.transform_point(Point3::from_mm(4.0, 5.0, 6.0)))
+        );
+
+        let code = |row: usize, column: usize, value: f64| {
+            let mut rows = RigidTransform::IDENTITY.to_rows();
+            rows[row][column] = value;
+            RigidTransform::from_rows(rows).map_err(|e| e.code())
+        };
+        for value in [2.0, -1.0, 0.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(code(2, 2, value), Err("E_NOT_RIGID"));
+        }
+        assert_eq!(code(0, 1, 0.1), Err("E_NOT_RIGID"));
+        for value in [f64::NAN, f64::NEG_INFINITY] {
+            assert_eq!(code(0, 3, value), Err("E_NOT_RIGID"));
+        }
+        assert!(code(0, 3, 1e5).is_ok());
     }
 
     #[test]

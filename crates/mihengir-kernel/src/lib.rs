@@ -21,11 +21,14 @@
 //!   cylinder, cone, sphere, torus).
 //! - [`props`]: mass properties (volume, area, centre of mass, inertia)
 //!   integrated over the exact faces, each with an error bound.
+//! - [`model`]: the feature graph, whose nodes are addressed by content, and
+//!   its evaluator with a bounded cache, budgets and cancellation.
 
 pub mod boolean;
 pub mod geom;
 pub mod math;
 pub mod mesh;
+pub mod model;
 pub mod ops;
 pub mod props;
 pub mod tol;

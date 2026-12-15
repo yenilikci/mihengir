@@ -11,10 +11,14 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+blake3.workspace = true
 boolmesh.workspace = true
 glam.workspace = true
 libm.workspace = true
+rayon.workspace = true
 robust.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 spade.workspace = true
 thiserror.workspace = true
 

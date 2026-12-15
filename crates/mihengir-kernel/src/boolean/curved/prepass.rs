@@ -360,3 +360,31 @@ fn offset_proxy(
     }
     (positions, bent)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boolean::proxy_triangles;
+    use crate::math::{Length, RigidTransform, Vector3};
+    use crate::ops::{cuboid, cylinder, sphere};
+    use crate::topo::FeatureId;
+
+    /// The triangle budget of the feature graph counts these proxies before
+    /// the boolean runs (ADR 0022), so the two must stay in step.
+    #[test]
+    fn the_triangle_count_known_in_advance_is_the_proxies() -> Result<(), BooleanError> {
+        let mm = Length::from_mm;
+        let plate = cuboid(FeatureId::new(1), mm(40.0), mm(20.0), mm(4.0)).unwrap();
+        let shift = RigidTransform::translation(Vector3::from_mm(9.0, 8.0, -1.0));
+        let tools = [
+            cylinder(FeatureId::new(2), mm(2.0), mm(6.0)).unwrap(),
+            sphere(FeatureId::new(3), mm(3.0)).unwrap(),
+        ];
+        for tool in tools.map(|tool| tool.transformed(shift)) {
+            let prepared = prepare(&plate, &tool, BooleanOp::Difference, true, false)?;
+            let expected: usize = prepared.proxies.iter().map(|p| p.triangles().len()).sum();
+            assert_eq!(proxy_triangles(&plate, &tool)?, expected as u64);
+        }
+        Ok(())
+    }
+}
