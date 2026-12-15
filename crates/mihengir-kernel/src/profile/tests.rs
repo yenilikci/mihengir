@@ -229,13 +229,52 @@ fn the_direction_of_a_loop_does_not_matter() {
     let expected = profile(outer.clone(), std::slice::from_ref(&hole));
     assert_eq!(
         indices(&expected),
-        [vec![0, 1, 2, 3, 4, 5], vec![6, 7, 8, 9]]
+        [vec![0, 1, 2, 3, 4, 5], vec![9, 8, 7, 6]],
+        "the hole is drawn counter-clockwise"
     );
     for outer in [&outer, &backwards(&outer)] {
         for hole in [&hole, &backwards(&hole)] {
-            assert_eq!(profile(outer.clone(), std::slice::from_ref(hole)), expected);
+            let found = profile(outer.clone(), std::slice::from_ref(hole));
+            assert_eq!(without_indices(found), without_indices(expected.clone()));
         }
     }
+}
+
+/// The profile with the index 0 for every edge.
+fn without_indices(mut profile: Profile) -> Profile {
+    for edge in profile.loops.iter_mut().flat_map(|one| &mut one.edges) {
+        edge.index = 0;
+    }
+    profile
+}
+
+/// The index of the edge that starts or ends at `a` and at `b`.
+#[track_caller]
+fn index_between(profile: &Profile, a: [f64; 2], b: [f64; 2]) -> u32 {
+    let (a, b): (Point2, Point2) = (a.into(), b.into());
+    let mut edges = profile.loops().iter().flat_map(ProfileLoop::edges);
+    let edge = edges
+        .find(|edge| (edge.start(), edge.end()) == (a, b) || (edge.start(), edge.end()) == (b, a));
+    edge.unwrap().index()
+}
+
+#[test]
+fn an_index_follows_the_drawing_and_not_the_direction() {
+    // A dimension that changes its sign turns the triangle over.
+    for y in [5.0, -5.0] {
+        let found = profile(polygon(&[[0.0, 0.0], [10.0, 0.0], [7.0, y]]), &[]);
+        assert_eq!(index_between(&found, [0.0, 0.0], [10.0, 0.0]), 0);
+        assert_eq!(index_between(&found, [10.0, 0.0], [7.0, y]), 1);
+        assert_eq!(index_between(&found, [7.0, y], [0.0, 0.0]), 2);
+    }
+    // A hole is numbered as it is drawn, either way round.
+    let hole = square(2.0, 2.0, 1.0);
+    let found = profile(square(0.0, 0.0, 9.0), std::slice::from_ref(&hole));
+    assert_eq!(index_between(&found, [2.0, 2.0], [3.0, 2.0]), 4);
+    assert_eq!(index_between(&found, [3.0, 2.0], [3.0, 3.0]), 5);
+    let found = profile(square(0.0, 0.0, 9.0), &[backwards(&hole)]);
+    assert_eq!(index_between(&found, [2.0, 2.0], [2.0, 3.0]), 4);
+    assert_eq!(index_between(&found, [2.0, 2.0], [3.0, 2.0]), 7);
 }
 
 #[test]
@@ -270,14 +309,141 @@ fn segments_on_one_line_are_one_edge() {
 
 #[test]
 fn an_index_does_not_depend_on_what_merges() {
-    let with = |y: f64| {
-        profile(
-            polygon(&[[0.0, 0.0], [2.0, y], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]),
-            &[circle(2.0, 2.0, 0.5)],
+    let with = |y: f64| polygon(&[[0.0, 0.0], [2.0, y], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]);
+    let hole = [circle(2.0, 2.0, 0.5)];
+    assert_eq!(
+        indices(&profile(with(-1.0), &hole)),
+        [vec![0, 1, 2, 3, 4], vec![5]]
+    );
+    assert_eq!(
+        indices(&profile(with(0.0), &hole)),
+        [vec![0, 2, 3, 4], vec![5]]
+    );
+    // Drawn clockwise, so that the profile runs against the drawing: the
+    // bottom is drawn last, in two segments.
+    let found = profile(backwards(&with(-1.0)), &hole);
+    assert_eq!(indices(&found), [vec![4, 3, 2, 1, 0], vec![5]]);
+    let found = profile(backwards(&with(0.0)), &hole);
+    assert_eq!(indices(&found), [vec![3, 2, 1, 0], vec![5]]);
+    // The run over the start keeps 0 in either direction.
+    let bottom = polygon(&[[2.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0]]);
+    let found = profile(backwards(&bottom), &[]);
+    assert_eq!(index_between(&found, [0.0, 0.0], [4.0, 0.0]), 0);
+    assert_eq!(index_between(&found, [0.0, 0.0], [0.0, 4.0]), 1);
+}
+
+/// Arcs of radius 10 through `angles` about centres that are moved along y,
+/// then through the origin back to the start.
+fn fan(angles: &[f64], centres: &[f64]) -> SketchLoop {
+    let at = |angle: f64| [10.0 * libm::cos(angle), 10.0 * libm::sin(angle)];
+    let mut segments: Vec<_> = angles[1..]
+        .iter()
+        .zip(centres)
+        .map(|(&angle, &y)| arc(at(angle), [0.0, y], CCW))
+        .collect();
+    segments.push(line(0.0, 0.0));
+    segments.push(line(at(angles[0])[0], at(angles[0])[1]));
+    path(at(angles[0]), &segments)
+}
+
+#[test]
+fn neighbours_are_never_on_one_surface() {
+    // The middle arc is on one circle with either neighbour, which are not on
+    // one circle with each other. Begin with each segment in turn.
+    let SketchLoop::Path { start, segments } = fan(&[1.4, 1.5, 1.6, 1.7], &[-9e-7, 0.0, 9e-7])
+    else {
+        unreachable!()
+    };
+    for first in 0..segments.len() {
+        let mut turned = segments.clone();
+        turned.rotate_left(first);
+        let start = match segments[(first + segments.len() - 1) % segments.len()] {
+            _ if first == 0 => start,
+            Segment::Line { end } | Segment::Arc { end, .. } => end,
+        };
+        let boundary = SketchLoop::Path {
+            start,
+            segments: turned,
+        };
+        for boundary in [backwards(&boundary), boundary] {
+            let found = profile(boundary, &[]);
+            let edges = found.loops()[0].edges();
+            assert_eq!(edges.len(), 4, "{first}");
+            for (k, edge) in edges.iter().enumerate() {
+                let next = &edges[(k + 1) % edges.len()];
+                let (a, b) = (edge.wall().unwrap().0, next.wall().unwrap().0);
+                assert_eq!(a.coincidence(&b), None, "{first}: {k}");
+            }
+        }
+    }
+}
+
+#[test]
+fn circles_too_close_to_tell_apart_are_refused() {
+    // Five arcs of a circle whose centres go round a pentagon: each is on one
+    // circle with its neighbours only.
+    let around = |k: u32, r: f64| {
+        let angle = TAU * f64::from(k % 5) / 5.0;
+        [r * libm::cos(angle), r * libm::sin(angle)]
+    };
+    let arcs: Vec<_> = (0..5)
+        .map(|k| arc(around(k + 1, 10.0), around(k, 6.5e-7), CCW))
+        .collect();
+    let found = error(path(around(0, 10.0), &arcs), &[]);
+    assert_eq!(found.code(), "E_PROFILE_UNCLEAR_CIRCLE");
+    assert!(found.to_string().starts_with("the arcs of the outer loop"));
+}
+
+#[test]
+fn a_second_crossing_close_to_a_corner_is_found() {
+    // The arc leaves the line upwards and crosses it again after 0.85 mm. In
+    // between they stay within the resolution.
+    let r = 9.9e4;
+    let y = -libm::sqrt(r * r - 0.425 * 0.425);
+    let crossed = |end: [f64; 2], centre: f64| {
+        path(
+            [-10.0, 0.0],
+            &[
+                line(0.0, 0.0),
+                arc(end, [centre, y], CCW),
+                line(-5.0, -5.0),
+                line(-10.0, -5.0),
+                line(-10.0, 0.0),
+            ],
         )
     };
-    assert_eq!(indices(&with(-1.0)), [vec![0, 1, 2, 3, 4], vec![5]]);
-    assert_eq!(indices(&with(0.0)), [vec![0, 2, 3, 4], vec![5]]);
+    let found = error(crossed([-5.0, -1.048e-4], -0.425), &[]);
+    let ProfileError::SelfIntersection { near, .. } = found else {
+        panic!("{found}");
+    };
+    assert!((near.x.mm() + 0.85).abs() < 1e-3, "{near}");
+    // The same with a cusp, where the arc only leaves the line.
+    let fall = libm::sqrt(r * r - 25.0) - r;
+    let cusp = path(
+        [-10.0, 0.0],
+        &[
+            line(0.0, 0.0),
+            arc([-5.0, fall], [0.0, -r], CCW),
+            line(-5.0, -5.0),
+            line(-10.0, -5.0),
+            line(-10.0, 0.0),
+        ],
+    );
+    assert_eq!(indices(&profile(cusp, &[])), [[4, 3, 2, 1, 0]]);
+}
+
+#[test]
+fn a_thin_ring_has_its_centroid_in_the_middle() {
+    let found = profile(circle(0.0, 0.0, 1e5), &[circle(0.0, 0.0, 1e5 - 1e-3)]);
+    assert_facts_centroid(&found, [0.0, 0.0]);
+    let found = profile(circle(7.0, -3.0, 5e4), &[circle(7.0, -3.0, 5e4 - 1e-3)]);
+    assert_facts_centroid(&found, [7.0, -3.0]);
+}
+
+#[track_caller]
+fn assert_facts_centroid(profile: &Profile, centroid: [f64; 2]) {
+    let distance = profile.centroid().to_mm().distance(centroid.into());
+    assert!(distance <= 1e-12, "{distance}");
 }
 
 #[test]
@@ -716,11 +882,12 @@ fn a_stop_ends_the_comparison_of_a_large_sketch() {
 
 proptest! {
     /// A star of random radii, turned and drawn from any corner, some of
-    /// whose sides bulge: area and centroid agree with those of a fine
-    /// polygon, and the direction does not matter.
+    /// whose sides bulge, though never out of their sector, so that the sketch
+    /// is always valid: area and centroid agree with those of a fine polygon,
+    /// and the direction does not matter.
     #[test]
     fn random_stars_have_the_area_of_a_fine_polygon(
-        radii in prop::collection::vec((4.0..10.0_f64, -0.3..0.3_f64), 3..12),
+        radii in prop::collection::vec((4.0..10.0_f64, -0.9..0.9_f64), 3..12),
         turn in 0.0..TAU,
         offset in (-100.0..100.0_f64, -100.0..100.0_f64),
     ) {
@@ -735,8 +902,20 @@ proptest! {
             )
         };
         let (mut segments, mut points) = (Vec::new(), Vec::new());
-        for (k, &(_, bulge)) in radii.iter().enumerate() {
+        for (k, &(_, share)) in radii.iter().enumerate() {
             let (a, b) = (corner(k), corner(k + 1));
+            // The smallest angle between the side and the rays from the
+            // middle through its ends, on either side. An arc that leaves its
+            // chord at a smaller angle stays between the rays.
+            let middle = DVec2::new(offset.0, offset.1);
+            let room = [(a, b), (b, a)]
+                .map(|(end, other)| {
+                    let (ray, side) = (end - middle, other - end);
+                    libm::atan2(ray.perp_dot(side).abs(), ray.dot(side).abs())
+                })
+                .into_iter()
+                .fold(0.6, f64::min);
+            let bulge = libm::tan(share * room / 2.0);
             points.push(a);
             let end: [f64; 2] = b.to_array();
             if bulge.abs() < 0.05 {
@@ -759,10 +938,7 @@ proptest! {
         }
         let start = corner(0).to_array();
         let boundary = path(start, &segments);
-        let Ok(found) = Profile::new(&sketch(boundary.clone(), &[])) else {
-            // Bulges of neighbours may meet at a sharp corner.
-            return Ok(());
-        };
+        let found = Profile::new(&sketch(boundary.clone(), &[])).unwrap();
         let (mut area, mut moment) = (0.0, DVec2::ZERO);
         for (k, &p) in points.iter().enumerate() {
             let (p, q) = (p - points[0], points[(k + 1) % points.len()] - points[0]);
@@ -772,7 +948,8 @@ proptest! {
         let centroid = points[0] + moment / area;
         prop_assert!((found.area().mm2() - area).abs() < 1e-5 * area);
         prop_assert!((found.centroid().to_mm() - centroid).length() < 1e-4);
-        prop_assert_eq!(Profile::new(&sketch(backwards(&boundary), &[])).unwrap(), found);
+        let back = Profile::new(&sketch(backwards(&boundary), &[])).unwrap();
+        prop_assert_eq!(without_indices(back), without_indices(found));
     }
 }
 

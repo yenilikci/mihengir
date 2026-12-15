@@ -788,6 +788,12 @@ pub static CODES: &[CodeInfo] = &[
         "Check the order and the coordinates of the points: go once round the shape. Draw shapes that meet in a point as two sketches.",
     ),
     entry(
+        "E_PROFILE_UNCLEAR_CIRCLE",
+        "arcs on almost the same circle",
+        "All round an outline, neighbouring arcs lie on circles that differ by about the linear resolution of 1e-6 mm, so it is not clear which arcs are one.",
+        "Give arcs of one circle exactly the same centre, or use a circle.",
+    ),
+    entry(
         "E_PROFILE_ZERO_LENGTH",
         "segment without length",
         "Two points of an outline that follow each other are the same.",

@@ -288,6 +288,17 @@ fn wrong_json_is_refused() {
         ("[5.0,0.0]", "[5.0]", "length"),
         ("[5.0,0.0]", "[5.0,0.0,0.0]", "trailing"),
         (r#"{"line":"#, r#"{"spline":"#, "spline"),
+        // Fields have names.
+        (
+            r#"{"centre":[0.0,2.0],"radius":1.0}"#,
+            "[[0.0,2.0],1.0]",
+            "expected an object",
+        ),
+        (
+            r#"{"line":{"end":[5.0,0.0]}}"#,
+            r#"{"line":[[5.0,0.0]]}"#,
+            "expected an object",
+        ),
     ] {
         assert_eq!(JSON.matches(from).count(), 1, "{from}");
         let error = Graph::from_json(&JSON.replace(from, to)).unwrap_err();

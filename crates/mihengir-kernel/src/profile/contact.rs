@@ -237,10 +237,20 @@ impl Piece {
     }
 }
 
+/// The box around `pieces`.
+pub(super) fn bounds(pieces: &[Piece]) -> [DVec2; 2] {
+    pieces
+        .iter()
+        .map(Piece::bounds)
+        .fold([DVec2::INFINITY, DVec2::NEG_INFINITY], |all, own| {
+            [all[0].min(own[0]), all[1].max(own[1])]
+        })
+}
+
 /// The points at which `a` may come closest to `b`, apart from the ends of
-/// both: where the lines or circles cross, and where they share a normal.
-/// They may lie beyond the ends.
-fn interior_candidates(a: &Piece, b: &Piece) -> Vec<DVec2> {
+/// both: where the lines or circles cross, with `true`, and where they share a
+/// normal. They may lie beyond the ends.
+fn interior_candidates(a: &Piece, b: &Piece) -> Vec<(DVec2, bool)> {
     match (a.arc, b.arc) {
         (None, None) => {
             let (u, v) = (a.to - a.from, b.to - b.from);
@@ -248,7 +258,7 @@ fn interior_candidates(a: &Piece, b: &Piece) -> Vec<DVec2> {
             if across == 0.0 {
                 return Vec::new();
             }
-            vec![a.from + u * ((b.from - a.from).perp_dot(v) / across)]
+            vec![(a.from + u * ((b.from - a.from).perp_dot(v) / across), true)]
         }
         (None, Some(arc)) => line_and_circle(a, &arc),
         (Some(arc), None) => line_and_circle(b, &arc),
@@ -260,35 +270,38 @@ fn interior_candidates(a: &Piece, b: &Piece) -> Vec<DVec2> {
             }
             let towards = between / distance;
             let (own, other) = (first.radius, second.radius);
-            let mut points = vec![first.centre + own * towards, first.centre - own * towards];
+            let mut points = vec![
+                (first.centre + own * towards, false),
+                (first.centre - own * towards, false),
+            ];
             let foot = f64::midpoint(distance, (own - other) * (own + other) / distance);
             let half_squared = (own - foot) * (own + foot);
             if half_squared > 0.0 {
                 let half = towards.perp() * half_squared.sqrt();
                 let foot = first.centre + foot * towards;
-                points.extend([foot + half, foot - half]);
+                points.extend([(foot + half, true), (foot - half, true)]);
             }
             points
         }
     }
 }
 
-fn line_and_circle(line: &Piece, arc: &Arc) -> Vec<DVec2> {
+fn line_and_circle(line: &Piece, arc: &Arc) -> Vec<(DVec2, bool)> {
     let u = (line.to - line.from).normalize();
     let foot = line.from + (arc.centre - line.from).dot(u) * u;
     let distance = foot.distance(arc.centre);
-    let mut points = vec![foot];
+    let mut points = vec![(foot, false)];
     let half_squared = (arc.radius - distance) * (arc.radius + distance);
     if half_squared > 0.0 {
         let half = u * half_squared.sqrt();
-        points.extend([foot + half, foot - half]);
+        points.extend([(foot + half, true), (foot - half, true)]);
     }
     points
 }
 
 /// A point where `a` and `b` come closer than the resolution. They may do so
 /// at the ends in `shared`, where one follows the other, and along a stretch
-/// from there on in which they stay that close.
+/// from there on in which they stay that close and do not cross again.
 fn meeting(a: &Piece, b: &Piece, shared: &[DVec2]) -> Option<DVec2> {
     let ends = [(a, b), (b, a)].into_iter().find_map(|(piece, other)| {
         [piece.from, piece.to]
@@ -304,13 +317,25 @@ fn meeting(a: &Piece, b: &Piece, shared: &[DVec2]) -> Option<DVec2> {
     }
     interior_candidates(a, b)
         .into_iter()
-        .map(|point| a.nearest(point))
-        .filter(|point| b.touches(*point))
-        .find(|point| {
-            !shared
-                .iter()
-                .any(|vertex| b.touches(a.between(*point, *vertex)))
+        .map(|(point, crossing)| (a.nearest(point), crossing))
+        .filter(|(point, _)| b.touches(*point))
+        .find(|&(point, crossing)| {
+            !shared.iter().any(|&vertex| {
+                // This also keeps `between` from a point that rounding puts
+                // just before the start of an arc.
+                if point.distance(vertex) <= tol::LINEAR_RESOLUTION.mm() {
+                    return true;
+                }
+                let middle = a.between(point, vertex);
+                let apart = b.nearest(middle).distance(middle);
+                // Where the pieces part and cross once more, the loop crosses
+                // itself, however close they stay. Where they do not even
+                // part by a rounding error, the crossing is one too.
+                let again = crossing && apart > tol::CLOSED_FORM_ACCURACY.mm();
+                apart <= tol::LINEAR_RESOLUTION.mm() && !again
+            })
         })
+        .map(|(point, _)| point)
 }
 
 /// One segment in the sweep over all of them.
@@ -412,17 +437,7 @@ pub(super) fn check_holes<E>(
     loops: &[Vec<Piece>],
     work: &Work<'_, E>,
 ) -> Result<(), Halt<ProfileError, E>> {
-    let bounds: Vec<[DVec2; 2]> = loops
-        .iter()
-        .map(|pieces| {
-            pieces
-                .iter()
-                .map(Piece::bounds)
-                .fold([DVec2::INFINITY, DVec2::NEG_INFINITY], |all, own| {
-                    [all[0].min(own[0]), all[1].max(own[1])]
-                })
-        })
-        .collect();
+    let bounds: Vec<[DVec2; 2]> = loops.iter().map(|pieces| bounds(pieces)).collect();
     let inside = |inner: usize, outer: usize| {
         let point = loops[inner][0].from;
         let [low, high] = bounds[outer];

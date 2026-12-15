@@ -19,8 +19,11 @@ use crate::work::{Halt, Work};
 /// # Errors
 ///
 /// - [`PrimitiveError::InvalidDimension`] for `height`.
-/// - [`PrimitiveError::Topology`] if the body does not pass [`Body::check`],
-///   which no valid profile is known to cause.
+/// - [`PrimitiveError::Topology`] if the body does not pass [`Body::check`].
+///   The check samples and triangulates the faces, and refuses some valid
+///   profiles: those with very flat arcs, with a thin wall beside a long arc,
+///   with a cusp between two arcs, or less than about 2e-6 mm wide. ADR 0036
+///   lists the known cases.
 pub fn extrude(
     feature: FeatureId,
     profile: &Profile,

@@ -11,21 +11,29 @@ M3 adds bodies that are made from a drawing: extrude now, then revolve, sweep, l
 
 ### Two types in the kernel
 
-`Sketch` is what a caller draws: one outer loop and any number of holes, each a circle or a path of lines and arcs. It is plain data, so it can stand in a feature graph. `Profile` is what `Profile::new` makes of it: checked, oriented and merged, with its exact area and centroid. Operations take a `Profile`, which knows nothing about extrusion. `Segment` is `#[non_exhaustive]`, so that splines can follow.
+`Sketch` is what a caller draws: one outer loop and any number of holes, each a circle or a path of lines and arcs. It is plain data, so it can stand in a feature graph. `Profile` is what `Profile::new` makes of it: checked, oriented and merged, with its area and centroid in closed form. Operations take a `Profile`, which knows nothing about extrusion. `Segment` is `#[non_exhaustive]`, so that splines can follow.
 
 - An arc is given by its end, its centre and its direction. The start and the end must be equally far from the centre, to the linear resolution. A full circle is a loop of its own.
 - Nothing is repaired or clamped. A loop that is open, crosses or touches itself, has a segment without length, or meets another loop is an error with its own code (`E_PROFILE_…`), as is a hole outside the outline or inside another hole.
-- The direction of a loop has no meaning. The profile runs the outer loop counter-clockwise and the holes clockwise. Both directions give the same body, with the same numbers to the last bit.
+- The direction of a loop does not change the region. The profile runs the outer loop counter-clockwise and the holes clockwise. Both directions give the same surfaces, edges, area and centroid to the last bit. Only the indices of the sides follow the drawing.
+- Two segments may run into each other tangentially, also in a cusp, and then stay within the linear resolution of each other for a while. If they part and cross again, the loop crosses itself, however close they stay. They have parted from 1e-9 mm on (`CLOSED_FORM_ACCURACY`); below that a crossing is a rounding error.
 
 ### One surface, one face
 
-Neighbouring segments that lie on one line, or on one circle with the same turn, are merged into one edge. "One line" and "one circle" mean what the kernel means when it decides whether two surfaces coincide, so a body never has two neighbouring faces on one surface.
+Neighbouring segments that lie on one line, or on one circle with the same turn, are merged into one edge. "One line" and "one circle" mean what the kernel means when it decides whether two surfaces coincide, so a body never has two neighbouring faces on one surface. Coincidence is not transitive, so where the runs begin matters: if the last run is on the curve of the first, the search begins again with the last. If no beginning works, which takes a circle of arcs whose centres all differ by about the resolution, the sketch is refused with `E_PROFILE_UNCLEAR_CIRCLE`.
 
 A line that runs smoothly into an arc stays two edges, and the body has a tangent edge there. ADR 0032 covers booleans of such bodies.
 
 ### Names of the faces
 
-The origins of an extrusion are `top`, `bottom` and `side` with an index. The index is the position of the segment in the sketch, counted through the outer loop and then the holes, from 0. A merged edge takes the index of the first segment of its run, and the other indices stay unused. So an index depends on how the sketch is drawn, and not on its dimensions: a hole keeps its name when the plate grows, and a segment keeps its name when its neighbours merge.
+The origins of an extrusion are `top`, `bottom` and `side` with an index. The index is the position of the segment in the sketch as it was drawn, counted through the outer loop and then the holes, from 0. It is carried through when the profile turns a loop round. A merged edge takes the index of the segment of its run that was drawn first, or 0 if the run goes over the start, and the other indices stay unused. So an index depends on how the sketch is drawn, and not on its dimensions: a side keeps its name when a dimension changes its sign and turns the loop over, and when its neighbours merge.
+
+The ready-made sketches follow from this rule. All are drawn counter-clockwise.
+
+- `rectangle`: the sides facing -y, +x, +y and -x are 0, 2, 4 and 6, and the round corners after them 1, 3, 5 and 7. With sharp corners each side is drawn in two segments, which merge, so the sides and the holes keep their indices when the radius becomes zero.
+- `slot`: the long sides are 0 and 2 and the half circles 1 and 3. The side 0 faces -y, or +x for a slot that is longer along y. The change goes through a circle, which is not a slot.
+- `regular_polygon`: the side from the corner on +x is 0. `circle` has the one side 0.
+- `outline`: the line that closes it counts as a segment, and is last.
 
 ### Placement
 
@@ -60,6 +68,19 @@ The profile is checked when the node is evaluated, not when it is added: the che
 - Sketches count against the memory limit of the script.
 
 The cheat sheet grows from 6,000 to at most 8,000 characters, about 2,700 tokens. Seven functions and a method do not fit in the old limit.
+
+### Valid profiles that are refused
+
+`Body::check` samples the edges of a face at 16 points and triangulates the face. For some valid profiles that is too coarse, and `extrude` gives the error of the check. No wrong body comes out. The test `valid_profiles_that_the_check_refuses` pins these cases:
+
+| Profile | Error |
+|---|---|
+| A flat arc over its chord, which it leaves by 0.02 mm (0.04 mm works; chords of 0.3, 1 and 10 mm) | `E_TRIANGULATION_FAILED` |
+| A disc of radius 50 mm with a hole of radius 3 mm that leaves a wall of 0.525 mm | `E_CROSSING_LOOPS` |
+| A cusp between two arcs | `E_CROSSING_LOOPS` |
+| A triangle 100 mm long and 2e-6 mm high, and a square of 1.5e-6 mm | `E_MISORIENTED_SHELL` |
+
+Text and threads need small arcs, so the check becomes finer in a change of its own, which follows this one.
 
 ## Consequences
 

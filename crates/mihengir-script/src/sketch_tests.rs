@@ -4,6 +4,7 @@ use core::f64::consts::PI;
 
 use insta::assert_snapshot;
 use mihengir_kernel::model::{Evaluator, Operation};
+use mihengir_kernel::profile::{Profile, ProfileCurve, ProfileLoop};
 
 use crate::model_tests::assert_close;
 use crate::tests::{code, options, output, problems, run, value};
@@ -131,6 +132,62 @@ fn holes_are_cut_out_of_a_sketch() {
     );
     assert_eq!(value(&format!("{plate} - [] == {plate}")), "True");
     assert_eq!(value("circle(1) == circle(2)"), "False");
+}
+
+/// The names of the side faces of the only part, with their centres.
+fn sides(source: &str) -> Vec<(String, [f64; 2])> {
+    let evaluation = run(&format!("part('a', {source})"));
+    assert_eq!(evaluation.diagnostics, []);
+    let Some(Operation::Extrude { sketch, .. }) = evaluation
+        .graph
+        .nodes()
+        .map(|(_, operation)| operation)
+        .find(|operation| matches!(operation, Operation::Extrude { .. }))
+    else {
+        panic!("no extrusion");
+    };
+    let profile = Profile::new(sketch).unwrap();
+    let edges = profile.loops().iter().flat_map(ProfileLoop::edges);
+    edges
+        .map(|edge| {
+            let (a, b) = (edge.start(), edge.end());
+            let kind = match edge.curve() {
+                ProfileCurve::Line => "line",
+                _ => "arc",
+            };
+            let middle = |a: f64, b: f64| f64::midpoint(a, b);
+            (
+                format!("{kind} {}", edge.index()),
+                [middle(a.x.mm(), b.x.mm()), middle(a.y.mm(), b.y.mm())],
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_sides_of_a_rectangle_and_a_slot_keep_their_index() {
+    for r in ["0", "0.001", "9"] {
+        let found = sides(&format!(
+            "extrude(rectangle(40, 20, r={r}) - rectangle(1, 1).move(x=3), 2)"
+        ));
+        let side = |index: usize| {
+            let name = format!("line {index}");
+            found.iter().find(|side| side.0 == name).unwrap().1
+        };
+        assert_eq!(side(0), [0.0, -10.0], "{r}");
+        assert_eq!(side(2), [20.0, 0.0], "{r}");
+        assert_eq!(side(4), [0.0, 10.0], "{r}");
+        assert_eq!(side(6), [-20.0, 0.0], "{r}");
+        // The hole, whose first side is the bottom like outside.
+        assert_eq!(side(8), [3.0, -0.5], "{r}");
+        let corners = found.iter().filter(|side| side.0.starts_with("arc"));
+        assert_eq!(corners.count(), if r == "0" { 0 } else { 4 });
+    }
+    for (size, first) in [("10, 4", [0.0, -2.0]), ("4, 10", [2.0, 0.0])] {
+        let found = sides(&format!("extrude(slot({size}), 2)"));
+        assert_eq!(found[0], ("line 0".to_owned(), first));
+        assert_eq!(found[1].0, "arc 1");
+    }
 }
 
 #[test]
@@ -383,6 +440,27 @@ u = outline([(0, 0), (c.volume, 1), c, (2, 2)])
 part('a', s + t)
 ");
     assert_eq!(code(&evaluation), codes::CALL_ARGUMENTS);
+}
+
+#[test]
+fn a_script_that_a_failed_sketch_ends_says_so() {
+    let found = |source: &str| -> Vec<&str> {
+        let evaluation = run(source);
+        evaluation.diagnostics.iter().map(|d| d.code).collect()
+    };
+    for failed in [
+        "circle()",
+        "arc((1, 1))",
+        "circle(1) + circle(2)",
+        "circle(1) - 5",
+    ] {
+        let codes = found(&format!("c = {failed}\nfor i in range(c):\n  pass"));
+        assert_eq!(codes.len(), 2, "{failed}: {codes:?}");
+        assert_eq!(codes[1], codes::FAILED_VALUE, "{failed}");
+    }
+    // An error of its own after that is still reported.
+    let codes = found("c = circle()\nfail('no')");
+    assert_eq!(codes, [codes::CALL_ARGUMENTS, codes::SCRIPT_FAILED]);
 }
 
 #[test]

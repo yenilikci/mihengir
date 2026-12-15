@@ -241,11 +241,11 @@ fn a_rounded_plate_with_holes() {
             "side[6] plane",
             "side[7] outside",
             "side[8] inside",
-            // The hole runs clockwise, from its start backwards.
-            "side[9] inside",
-            "side[10] plane",
-            "side[11] inside",
-            "side[12] plane",
+            // The slot is drawn counter-clockwise and runs clockwise.
+            "side[12] inside",
+            "side[11] plane",
+            "side[10] inside",
+            "side[9] plane",
         ]
     );
 }
@@ -363,14 +363,20 @@ fn the_direction_of_the_sketch_does_not_change_the_body() {
     );
     let hole = polygon(&[[1.0, 1.0], [2.0, 1.0], [2.0, 3.0]]);
     let eloh = polygon(&[[1.0, 1.0], [2.0, 3.0], [2.0, 1.0]]);
-    let expected = format!(
-        "{:?}",
-        solid(there.clone(), std::slice::from_ref(&hole), 2.0)
-    );
+    // Everything but the indices, which follow the drawing.
+    let text = |body: &Body| {
+        let text = format!("{body:?}");
+        let mut parts = text.split("index: Some(");
+        let first = parts.next().unwrap().to_owned();
+        parts.fold(first, |all, part| {
+            all + part.trim_start_matches(char::is_numeric)
+        })
+    };
+    let expected = text(&solid(there.clone(), std::slice::from_ref(&hole), 2.0));
     for outer in [there, back] {
         for hole in [&hole, &eloh] {
             let body = solid(outer.clone(), std::slice::from_ref(hole), 2.0);
-            assert_eq!(format!("{body:?}"), expected);
+            assert_eq!(text(&body), expected);
         }
     }
 }
@@ -509,6 +515,59 @@ fn extruded_with_extruded() {
     check_booleans(&nut, &small, (1.0 + PI / 4.0) * 6.0);
 }
 
+/// Valid profiles whose bodies [`Body::check`] refuses, because it samples
+/// and triangulates them too coarsely. ADR 0036 lists them. A refusal is an
+/// error with a code, never a wrong body; whoever makes the check finer turns
+/// these into bodies.
+#[test]
+fn valid_profiles_that_the_check_refuses() {
+    let refused = |outer: SketchLoop, holes: &[SketchLoop]| {
+        let profile = Profile::new(&Sketch {
+            outer,
+            holes: holes.to_vec(),
+        });
+        match extrude(FEATURE, &profile.unwrap(), MM(5.0)) {
+            Err(PrimitiveError::Topology(error)) => error.code(),
+            other => panic!("{other:?}"),
+        }
+    };
+    // Flat arcs that leave their chord by `bow`.
+    let flat = |chord: f64, bow: f64| {
+        let r = (chord * chord / 4.0 + bow * bow) / (2.0 * bow);
+        path(
+            [0.0, 0.0],
+            &[
+                line(chord, 0.0),
+                arc([0.0, 0.0], [chord / 2.0, bow - r], CCW),
+            ],
+        )
+    };
+    for chord in [0.3, 1.0, 10.0] {
+        assert_eq!(refused(flat(chord, 0.02), &[]), "E_TRIANGULATION_FAILED");
+        assert_eq!(solid(flat(chord, 0.04), &[], 5.0).faces().count(), 4);
+    }
+    // A thin wall between a hole and a long arc.
+    let hole = [circle(45.5819, 9.0668, 3.0)];
+    assert_eq!(refused(circle(0.0, 0.0, 50.0), &hole), "E_CROSSING_LOOPS");
+    // A cusp between two arcs.
+    let cusp = path(
+        [4.0, 3.0],
+        &[
+            line(2.0, 6.0),
+            arc([5.0, 1.0], [1.0, 2.0], CCW),
+            arc([5.0, 4.0], [-1.0, 2.5], CW),
+            arc([4.0, 3.0], [2.5, 5.5], CW),
+        ],
+    );
+    assert_eq!(refused(cusp, &[]), "E_CROSSING_LOOPS");
+    // Regions that are hardly wider than the resolution.
+    let sliver = polygon(&[[0.0, 0.0], [100.0, 0.0], [0.0, 2e-6]]);
+    assert_eq!(refused(sliver, &[]), "E_MISORIENTED_SHELL");
+    let s = 1.5e-6;
+    let speck = polygon(&[[0.0, 0.0], [s, 0.0], [s, s], [0.0, s]]);
+    assert_eq!(refused(speck, &[]), "E_MISORIENTED_SHELL");
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
@@ -572,9 +631,7 @@ proptest! {
             outer: path(start, &segments),
             holes: vec![circle(at.0, at.1, hole)],
         };
-        let profile = Profile::new(&sketch);
-        prop_assume!(profile.is_ok());
-        let profile = profile.unwrap();
+        let profile = Profile::new(&sketch).unwrap();
         let mut area = -cut - PI * hole * hole;
         for k in 0..count {
             let (a, b) = (corner(k), corner(k + 1));

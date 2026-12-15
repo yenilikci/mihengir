@@ -50,12 +50,15 @@
 //! two edges.
 //!
 //! [`ProfileEdge::index`] names an edge. It is the position of its first
-//! segment in the sketch, counted through the outer loop and then the holes,
-//! in the direction the loops run in the profile. So it does not depend on
-//! which segments a dimension happens to bring onto one line.
+//! segment in the sketch as it was drawn, counted through the outer loop and
+//! then the holes. So it depends neither on which segments a dimension
+//! happens to bring onto one line, nor on which way round a dimension makes
+//! the loop run.
 //!
-//! The direction in which a sketch runs along a loop does not matter: a loop
-//! given the other way round, from the same start, gives the same profile.
+//! The direction in which a sketch runs along a loop does not change the
+//! region: a loop given the other way round, from the same start, gives the
+//! same edges, area and centroid to the last bit. Only the indices follow the
+//! drawing.
 
 mod contact;
 #[cfg(test)]
@@ -158,11 +161,13 @@ impl Turn {
 #[non_exhaustive]
 pub enum Segment {
     /// A straight line.
+    #[serde(deserialize_with = "object::line")]
     Line {
         /// Where it ends.
         end: Point2,
     },
     /// A part of a circle, shorter than a full turn.
+    #[serde(deserialize_with = "object::arc")]
     Arc {
         /// Where it ends.
         end: Point2,
@@ -178,6 +183,7 @@ pub enum Segment {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum SketchLoop {
     /// A full circle.
+    #[serde(deserialize_with = "object::circle")]
     Circle {
         /// The centre.
         centre: Point2,
@@ -187,6 +193,7 @@ pub enum SketchLoop {
     },
     /// Segments, each starting where the one before ends. The last one ends
     /// at `start`.
+    #[serde(deserialize_with = "object::path")]
     Path {
         /// Where the first segment starts.
         start: Point2,
@@ -211,6 +218,82 @@ mod millimetres {
 
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Length, D::Error> {
         f64::deserialize(deserializer).map(Length::from_mm)
+    }
+}
+
+/// The fields of loops and segments, read from an object only. The derived
+/// code would also take them as a list without names.
+mod object {
+    use core::fmt;
+    use core::marker::PhantomData;
+
+    use serde::de::value::MapAccessDeserializer;
+    use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
+
+    use super::{Point2, Segment, Turn, millimetres};
+    use crate::math::Length;
+
+    struct Object<T>(PhantomData<T>);
+
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<T> {
+        type Value = T;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("an object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+            T::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Circle {
+        centre: Point2,
+        #[serde(with = "millimetres")]
+        radius: Length,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Path {
+        start: Point2,
+        segments: Vec<Segment>,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Line {
+        end: Point2,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Arc {
+        end: Point2,
+        centre: Point2,
+        turn: Turn,
+    }
+
+    pub fn circle<'de, D: Deserializer<'de>>(from: D) -> Result<(Point2, Length), D::Error> {
+        let Circle { centre, radius } = from.deserialize_map(Object(PhantomData))?;
+        Ok((centre, radius))
+    }
+
+    pub fn path<'de, D: Deserializer<'de>>(from: D) -> Result<(Point2, Vec<Segment>), D::Error> {
+        let Path { start, segments } = from.deserialize_map(Object(PhantomData))?;
+        Ok((start, segments))
+    }
+
+    pub fn line<'de, D: Deserializer<'de>>(from: D) -> Result<Point2, D::Error> {
+        let Line { end } = from.deserialize_map(Object(PhantomData))?;
+        Ok(end)
+    }
+
+    pub fn arc<'de, D: Deserializer<'de>>(from: D) -> Result<(Point2, Point2, Turn), D::Error> {
+        let Arc { end, centre, turn } = from.deserialize_map(Object(PhantomData))?;
+        Ok((end, centre, turn))
     }
 }
 
@@ -439,6 +522,13 @@ pub enum ProfileError {
         /// The position of the hole around it.
         within: usize,
     },
+    /// Neighbouring arcs all round a loop whose circles differ by about the
+    /// resolution, so that they can be told apart in no order.
+    #[error("the arcs of {boundary} lie on circles that are too close to each other to tell apart")]
+    UnclearCircle {
+        /// The loop.
+        boundary: LoopPlace,
+    },
 }
 
 impl ProfileError {
@@ -457,6 +547,7 @@ impl ProfileError {
             Self::LoopsMeet { .. } => "E_PROFILE_LOOPS_MEET",
             Self::HoleOutside { .. } => "E_PROFILE_HOLE_OUTSIDE",
             Self::NestedHoles { .. } => "E_PROFILE_NESTED_HOLES",
+            Self::UnclearCircle { .. } => "E_PROFILE_UNCLEAR_CIRCLE",
         }
     }
 }
@@ -530,7 +621,7 @@ pub struct ProfileLoop {
 }
 
 impl ProfileLoop {
-    /// The edges, in the direction of the loop, lowest index first.
+    /// The edges, in the direction of the loop.
     #[must_use]
     pub fn edges(&self) -> &[ProfileEdge] {
         &self.edges
@@ -565,7 +656,8 @@ impl Profile {
     ///    [`ProfileError::InconsistentArc`] and [`ProfileError::OutOfExtent`],
     ///    then [`ProfileError::OpenLoop`];
     /// 3. [`ProfileError::SelfIntersection`] and [`ProfileError::LoopsMeet`];
-    /// 4. [`ProfileError::HoleOutside`] and [`ProfileError::NestedHoles`].
+    /// 4. [`ProfileError::HoleOutside`] and [`ProfileError::NestedHoles`];
+    /// 5. [`ProfileError::UnclearCircle`].
     pub fn new(sketch: &Sketch) -> Result<Self, ProfileError> {
         Self::within(sketch, &Work::UNBOUNDED).map_err(Halt::into_failed)
     }
@@ -589,25 +681,44 @@ impl Profile {
         contact::check_meetings(&loops, work)?;
         contact::check_holes(&loops, work)?;
 
-        // Sums about a point of the profile lose no digits to its position.
-        let origin = loops[0][0].from;
+        let mut origin = DVec2::ZERO;
         let (mut area, mut moment) = (0.0, DVec2::ZERO);
         let mut profile_loops = Vec::with_capacity(loops.len());
         let mut first_index = 0;
         for (index, mut pieces) in loops.into_iter().enumerate() {
             // A small loop far away would lose even its direction.
-            let own_origin = pieces[0].from;
-            if (integrals(&pieces, own_origin).0 > 0.0) != (index == 0) {
+            let backwards = (integrals(&pieces, pieces[0].from).0 > 0.0) != (index == 0);
+            if backwards {
                 pieces = pieces.into_iter().rev().map(Piece::reversed).collect();
             }
             // Summed in the final order, so that the direction of the sketch
-            // does not even change the rounding.
+            // does not even change the rounding, and about the middle of the
+            // loop, where the moment of a symmetric one is zero and not a
+            // difference of large numbers. The origin is that of the outer
+            // loop.
+            let own_origin = middle(&pieces);
+            if index == 0 {
+                origin = own_origin;
+            }
             let (own_area, own_moment) = integrals(&pieces, own_origin);
             area += own_area;
             moment += own_moment + (own_origin - origin) * own_area;
             let count = pieces.len();
+            // The position of a piece in the loop as it was drawn.
+            let drawn = |position| {
+                if backwards {
+                    count - 1 - position
+                } else {
+                    position
+                }
+            };
+            let Some(runs) = runs(&pieces, work)? else {
+                return Err(Halt::Failed(ProfileError::UnclearCircle {
+                    boundary: LoopPlace::at(index),
+                }));
+            };
             profile_loops.push(ProfileLoop {
-                edges: merged(&pieces, first_index),
+                edges: merged(&pieces, &runs, drawn, first_index),
             });
             // A sketch of 2³² segments does not fit into memory.
             first_index = first_index.saturating_add(u32::try_from(count).unwrap_or(u32::MAX));
@@ -626,13 +737,19 @@ impl Profile {
         &self.loops
     }
 
-    /// The area of the region, without the holes, in closed form.
+    /// The area of the region, without the holes, in closed form. The holes
+    /// are taken from the outer loop, so the rounding error is a few units in
+    /// the last place of the area of the outer loop, also where the holes
+    /// leave little of it.
     #[must_use]
     pub const fn area(&self) -> Area {
         self.area
     }
 
-    /// The centre of the area, in closed form.
+    /// The centre of the area, in closed form. Its rounding error is that of
+    /// [`area`](Self::area), relative to the area that is left, times the size
+    /// of the profile. So the centroid of a thin ring that is not symmetric
+    /// has fewer digits than that of a plate.
     #[must_use]
     pub const fn centroid(&self) -> Point2 {
         self.centroid
@@ -773,35 +890,61 @@ fn angle_minus_sine(angle: f64) -> f64 {
     sum
 }
 
-/// The edges of a loop: its pieces, with neighbours on one line or circle
-/// made one. The first piece has the index `first_index`.
-fn merged(pieces: &[Piece], first_index: u32) -> Vec<ProfileEdge> {
+/// The middle of the box around `pieces`.
+fn middle(pieces: &[Piece]) -> DVec2 {
+    let [low, high] = contact::bounds(pieces);
+    low.midpoint(high)
+}
+
+/// Neighbouring pieces: the position of the first, and their number.
+type Run = (usize, usize);
+
+/// Runs of neighbours on one line or circle, once round the loop. A piece belongs to a run if it is
+/// on the curve of its first piece, and the first pieces of neighbouring runs
+/// are on different curves.
+///
+/// "On one curve" is not transitive. So a run that goes on over the start of
+/// the loop is not added to the one found there: the search begins again with
+/// it. `None` if that never ends.
+fn runs<E>(
+    pieces: &[Piece],
+    work: &Work<'_, E>,
+) -> Result<Option<Vec<Run>>, Halt<ProfileError, E>> {
     let count = pieces.len();
-    // Runs of pieces on one curve, as the first position and the length. A
-    // piece belongs to a run if it is on the curve of its first piece.
-    let mut runs: Vec<(usize, usize)> = Vec::new();
-    for (index, piece) in pieces.iter().enumerate() {
-        match runs.last_mut() {
-            Some((start, length)) if same_curve(&pieces[*start], piece) => *length += 1,
-            _ => runs.push((index, 1)),
+    let mut start = 0;
+    for _ in 0..count {
+        work.check()?;
+        let mut runs = Vec::new();
+        let (mut first, mut length) = (start, 1);
+        for next in (start + 1..start + count).map(|position| position % count) {
+            if same_curve(&pieces[first], &pieces[next]) {
+                length += 1;
+            } else {
+                runs.push((first, length));
+                (first, length) = (next, 1);
+            }
         }
+        runs.push((first, length));
+        if runs.len() == 1 || !same_curve(&pieces[first], &pieces[start]) {
+            return Ok(Some(runs));
+        }
+        start = first;
     }
-    // The last run may go on into the first.
-    if let [first, .., last] = runs[..]
-        && pieces[..first.1]
-            .iter()
-            .all(|piece| same_curve(&pieces[last.0], piece))
-    {
-        runs.pop();
-        runs[0] = if runs.len() == 1 {
-            (0, count)
-        } else {
-            (last.0, last.1 + first.1)
-        };
-    }
+    Ok(None)
+}
+
+/// The edges of a loop, one for each of its [`runs`]. `drawn` gives the
+/// position in the sketch of the piece at a position; the first segment drawn
+/// has the index `first_index`.
+fn merged(
+    pieces: &[Piece],
+    runs: &[Run],
+    drawn: impl Fn(usize) -> usize,
+    first_index: u32,
+) -> Vec<ProfileEdge> {
+    let count = pieces.len();
     runs.iter()
-        .enumerate()
-        .map(|(k, &(start, length))| {
+        .map(|&(start, length)| {
             let (first, last) = (&pieces[start], &pieces[(start + length - 1) % count]);
             let curve = first
                 .arc
@@ -819,8 +962,11 @@ fn merged(pieces: &[Piece], first_index: u32) -> Vec<ProfileEdge> {
                             .map_or(arc.sweep, |run| run.sweep)
                     }),
                 });
-            // The first run holds the first piece, also if it starts before.
-            let index = if k == 0 { 0 } else { start };
+            // The run over the start of the drawing holds the position 0.
+            let index = (start..start + length)
+                .map(|position| drawn(position % count))
+                .min()
+                .unwrap_or(start);
             ProfileEdge {
                 start: first.from.into(),
                 end: last.to.into(),

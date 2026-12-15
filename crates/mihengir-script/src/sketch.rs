@@ -201,11 +201,19 @@ pub(crate) fn rectangle<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     }
     // Where the round corners start and end.
     let (p, q) = (right - radius, back - radius);
+    // The sides are the segments 0, 2, 4 and 6 with round corners and without,
+    // since the faces of an extrusion and of its holes are named by position.
+    // So a side between sharp corners is two segments, which the kernel makes
+    // one edge with the position of the first.
     let segments = if radius == 0.0 {
         vec![
+            line(0.0, -back),
             line(right, -back),
+            line(right, 0.0),
             line(right, back),
+            line(0.0, back),
             line(-right, back),
+            line(-right, 0.0),
             line(-right, -back),
         ]
     } else {
@@ -224,6 +232,8 @@ pub(crate) fn rectangle<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     Ok(alone(call, SketchLoop::Path { start, segments }))
 }
 
+/// The long sides are the segments 0 and 2 and the half circles 1 and 3,
+/// counter-clockwise from the side that faces -y, or +x for a slot along y.
 pub(crate) fn slot<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     let (x, y) = (call.length("x")?.mm(), call.length("y")?.mm());
     if (x - y).abs() <= tol::LINEAR_RESOLUTION.mm() {
