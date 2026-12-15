@@ -112,6 +112,13 @@ impl Draft {
         let point = self.edges[e].curve.point(t).to_mm_dvec3();
         self.points.push(point);
         let v = self.points.len() - 1;
+        self.split_at(e, t, v);
+        v
+    }
+
+    /// [`split`](Self::split) at the vertex `v`, which lies on edge `e` at
+    /// `t`.
+    fn split_at(&mut self, e: usize, t: f64, v: usize) {
         let edge = &mut self.edges[e];
         let Some(span) = edge.span else {
             let period = edge.curve.domain().period().unwrap_or(0.0);
@@ -121,7 +128,7 @@ impl Draft {
                 from: v,
                 to: v,
             });
-            return v;
+            return;
         };
         edge.span = Some(Span {
             end: t,
@@ -153,7 +160,6 @@ impl Draft {
                 *cycle = split;
             }
         }
-        v
     }
 
     /// Adds a vertex at `point`, or returns the one already there.
@@ -484,6 +490,7 @@ pub(super) fn rebuild(
         });
     }
     // Clean-up of what the offset left.
+    split_at_vertices(&mut draft);
     collapsed_edges += merge_edges(&mut draft);
     for region in draft.regions.iter_mut().filter(|r| r.alive) {
         let had = !region.loops.is_empty();
@@ -948,21 +955,81 @@ fn traced(
 
 /// Whether `p` lies on edge `edge` within the resolution, inside its span.
 fn on_edge(edge: &Edge, p: DVec3) -> bool {
+    parameter_on(edge, p).is_some()
+}
+
+/// The parameter of `p` on edge `edge`, if it lies there within the
+/// resolution, inside its span.
+fn parameter_on(edge: &Edge, p: DVec3) -> Option<f64> {
     let foot = edge.curve.project(Point3::from_mm_dvec3(p));
     if foot.point.to_mm_dvec3().distance(p) > tol::LINEAR_RESOLUTION.mm() {
-        return false;
+        return None;
     }
     let (start, end) = edge.range();
-    match edge.curve.domain().period() {
-        Some(period) => start + (foot.t - start).rem_euclid(period) <= end,
-        None => (start..=end).contains(&foot.t),
-    }
+    let t = match edge.curve.domain().period() {
+        Some(period) => start + (foot.t - start).rem_euclid(period),
+        None => foot.t,
+    };
+    (start..=end).contains(&t).then_some(t)
 }
 
 /// Points of `edge` at a quarter, half and three quarters of its range.
 fn quarters(edge: &Edge) -> [DVec3; 3] {
     let (start, end) = edge.range();
     [0.25, 0.5, 0.75].map(|f| edge.curve.point(start + (end - start) * f).to_mm_dvec3())
+}
+
+/// Splits each edge at the ends of the edges of its component that overlap
+/// it, so that edges overlapping in part become edges that coincide or do
+/// not meet. The offset leaves such overlaps where coplanar faces share a
+/// part of a boundary: a box corner on a cylinder's axis leaves a quarter
+/// arc over the cylinder's whole bottom circle (ADR 0024). The curved
+/// counterpart of the step in the planar reconstruction.
+fn split_at_vertices(draft: &mut Draft) {
+    let mut component = vec![None; draft.edges.len()];
+    for region in draft.regions.iter().filter(|r| r.alive) {
+        for &(e, _) in region.loops.iter().flatten() {
+            component[e] = Some(region.component);
+        }
+    }
+    let mut e = 0;
+    while e < draft.edges.len() {
+        let edge = &draft.edges[e];
+        let hit = (0..draft.edges.len())
+            .filter(|&f| f != e && component[e].is_some() && component[f] == component[e])
+            .find_map(|f| {
+                let other = &draft.edges[f];
+                let ends = other.span.map(|s| [s.from, s.to])?;
+                let (v, t) = ends.into_iter().find_map(|v| {
+                    let p = draft.points[v];
+                    let inside = edge.span.is_none_or(|s| {
+                        [s.from, s.to]
+                            .iter()
+                            .all(|&w| draft.points[w].distance(p) > tol::LINEAR_RESOLUTION.mm())
+                    });
+                    inside
+                        .then(|| parameter_on(edge, p))
+                        .flatten()
+                        .map(|t| (v, t))
+                })?;
+                // Both on one curve with an end of one inside the other:
+                // they overlap there.
+                let along = quarters(other).iter().all(|&p| {
+                    let foot = edge.curve.project(Point3::from_mm_dvec3(p)).point;
+                    foot.to_mm_dvec3().distance(p) <= tol::LINEAR_RESOLUTION.mm()
+                });
+                along.then_some((v, t))
+            });
+        match hit {
+            // The edge keeps the part before the vertex, which may hold
+            // more of them; the part after it, if any, comes later.
+            Some((v, t)) => {
+                draft.split_at(e, t, v);
+                component.resize(draft.edges.len(), component[e]);
+            }
+            None => e += 1,
+        }
+    }
 }
 
 /// Merges edges that coincide: the same end vertices, or none, and each

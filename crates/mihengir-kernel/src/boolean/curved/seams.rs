@@ -15,12 +15,14 @@
 //! - two loops wind once in opposite directions around the same period, a
 //!   band: the seam runs from one to the other;
 //! - one loop winds once around u, and the face reaches a singular point
-//!   beyond it: the seam runs from the loop to that point.
+//!   beyond it: the seam runs from the loop to that point, or to the hole
+//!   that passes through that point, as where a box corner meets a sphere's
+//!   centre (ADR 0024).
 //!
 //! The seam's parameter value is the domain's start if that line crosses
-//! each winding loop once and no other loop, else the middle of the widest
-//! gap between the loops' samples that does. Anything else is
-//! [`Defect::NoSeam`].
+//! each joined loop once and no other loop and runs along none, else the
+//! middle of the widest gap between the loops' samples that does. Anything
+//! else is [`Defect::NoSeam`].
 
 use std::collections::BTreeMap;
 
@@ -64,9 +66,8 @@ struct Traced {
 
 /// Lays out every live region's loops: the outer loop first, with seams.
 #[expect(
-    clippy::many_single_char_names,
     clippy::too_many_lines,
-    reason = "the names follow the formulas; one arm per supported layout, each commented"
+    reason = "one arm per supported layout, each commented"
 )]
 pub(super) fn lay_out(draft: &mut Draft, prepared: &Prepared) -> Result<(), Defect> {
     let mut poles: BTreeMap<[u64; 3], usize> = BTreeMap::new();
@@ -130,53 +131,7 @@ pub(super) fn lay_out(draft: &mut Draft, prepared: &Prepared) -> Result<(), Defe
                 } else {
                     (g, f)
                 };
-                let c = choose(surface, &traced, &[f, g], k)?;
-                let (vf, xf) = cross(draft, surface, &traced[f], r, f, c, k)?;
-                let traced_g = trace(surface, &draft.regions[r].loops[g], draft)?;
-                let (vg, xg) = cross(draft, surface, &traced_g, r, g, c, k)?;
-                let periods = periods(surface);
-                let j = 1 - k;
-                let iso = if k == 0 {
-                    surface.iso_u(c)
-                } else {
-                    surface.iso_v(c)
-                }
-                .ok_or(Defect::NoSeam)?;
-                // k = 0: the seam runs from F to G along +v; k = 1: from G
-                // to F along +u.
-                let (a, b, va, vb) = if k == 0 {
-                    (xf[j], xg[j], vf, vg)
-                } else {
-                    (xg[j], xf[j], vg, vf)
-                };
-                let b = match periods[j] {
-                    Some(p) => a + (b - a).rem_euclid(p),
-                    None => b,
-                };
-                if b <= a {
-                    return Err(Defect::NoSeam);
-                }
-                draft.edges.push(Edge {
-                    curve: iso.curve,
-                    span: Some(Span {
-                        start: iso.scale * a,
-                        end: iso.scale * b,
-                        from: va,
-                        to: vb,
-                    }),
-                });
-                let s = draft.edges.len() - 1;
-                let loops = &mut draft.regions[r].loops;
-                let first = rotated(&loops[f], vf, &draft_firsts(&draft.edges, &loops[f]))?;
-                let second = rotated(&loops[g], vg, &draft_firsts(&draft.edges, &loops[g]))?;
-                let mut joined = first;
-                joined.push((s, k == 0));
-                joined.extend(second);
-                joined.push((s, k != 0));
-                let (hi, lo) = (f.max(g), f.min(g));
-                loops.remove(hi);
-                loops.remove(lo);
-                loops.insert(0, joined);
+                join(draft, surface, &traced, r, (f, g), k)?;
             }
             [l] => {
                 if !holes_only(&[l]) || traced[l].winds[1] != 0 || traced[l].winds[0].abs() != 1 {
@@ -185,21 +140,34 @@ pub(super) fn lay_out(draft: &mut Draft, prepared: &Prepared) -> Result<(), Defe
                 // Winding with the face's orientation, the face lies above
                 // the loop in v and reaches the pole there.
                 let up = (traced[l].winds[0] > 0) == (sigma > 0.0);
-                let c = choose(surface, &traced, &[l], 0)?;
-                let (vl, xl) = cross(draft, surface, &traced[l], r, l, c, 0)?;
+                let level = traced[l].points[0].at[1];
                 let candidates = surface.poles();
                 let target = if up {
                     candidates
                         .iter()
-                        .filter(|p| p.0 > xl[1])
+                        .filter(|p| p.0 > level)
                         .min_by(|a, b| a.0.total_cmp(&b.0))
                 } else {
                     candidates
                         .iter()
-                        .filter(|p| p.0 < xl[1])
+                        .filter(|p| p.0 < level)
                         .max_by(|a, b| a.0.total_cmp(&b.0))
                 };
                 let &(vp, point) = target.ok_or(Defect::NoSeam)?;
+                // A hole through that pole already reaches it for the face;
+                // a seam to the pole would use its vertex twice.
+                let at_pole = |h: &usize| {
+                    let on = |p: &Point| p.singular && (p.at[1] > level) == up;
+                    *h != l && traced[*h].points.iter().any(on)
+                };
+                if let Some(h) = (0..traced.len()).find(at_pole) {
+                    let (f, g) = if up { (l, h) } else { (h, l) };
+                    join(draft, surface, &traced, r, (f, g), 0)?;
+                    r += 1;
+                    continue;
+                }
+                let c = choose(surface, &traced, &[l], 0)?;
+                let (vl, xl) = cross(draft, surface, &traced[l], r, l, c, 0)?;
                 let vertex = pole(draft, &mut poles, point);
                 let iso = surface.iso_u(c).ok_or(Defect::NoSeam)?;
                 let span = if up {
@@ -232,6 +200,72 @@ pub(super) fn lay_out(draft: &mut Draft, prepared: &Prepared) -> Result<(), Defe
         }
         r += 1;
     }
+    Ok(())
+}
+
+/// Joins loops `f` and `g` of region `r` into one by a seam along the
+/// parameter line of constant coordinate `k` between them. The face lies
+/// above `f` and below `g` in the other coordinate for `k` = 0, and the
+/// other way round for `k` = 1.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "the names follow the formulas"
+)]
+fn join(
+    draft: &mut Draft,
+    surface: &Surface,
+    traced: &[Traced],
+    r: usize,
+    (f, g): (usize, usize),
+    k: usize,
+) -> Result<(), Defect> {
+    let c = choose(surface, traced, &[f, g], k)?;
+    let (vf, xf) = cross(draft, surface, &traced[f], r, f, c, k)?;
+    let traced_g = trace(surface, &draft.regions[r].loops[g], draft)?;
+    let (vg, xg) = cross(draft, surface, &traced_g, r, g, c, k)?;
+    let periods = periods(surface);
+    let j = 1 - k;
+    let iso = if k == 0 {
+        surface.iso_u(c)
+    } else {
+        surface.iso_v(c)
+    }
+    .ok_or(Defect::NoSeam)?;
+    // k = 0: the seam runs from F to G along +v; k = 1: from G
+    // to F along +u.
+    let (a, b, va, vb) = if k == 0 {
+        (xf[j], xg[j], vf, vg)
+    } else {
+        (xg[j], xf[j], vg, vf)
+    };
+    let b = match periods[j] {
+        Some(p) => a + (b - a).rem_euclid(p),
+        None => b,
+    };
+    if b <= a {
+        return Err(Defect::NoSeam);
+    }
+    draft.edges.push(Edge {
+        curve: iso.curve,
+        span: Some(Span {
+            start: iso.scale * a,
+            end: iso.scale * b,
+            from: va,
+            to: vb,
+        }),
+    });
+    let s = draft.edges.len() - 1;
+    let loops = &mut draft.regions[r].loops;
+    let first = rotated(&loops[f], vf, &draft_firsts(&draft.edges, &loops[f]))?;
+    let second = rotated(&loops[g], vg, &draft_firsts(&draft.edges, &loops[g]))?;
+    let mut joined = first;
+    joined.push((s, k == 0));
+    joined.extend(second);
+    joined.push((s, k != 0));
+    let (hi, lo) = (f.max(g), f.min(g));
+    loops.remove(hi);
+    loops.remove(lo);
+    loops.insert(0, joined);
     Ok(())
 }
 
@@ -394,7 +428,7 @@ fn trace(surface: &Surface, cycle: &[(usize, bool)], draft: &Draft) -> Result<Tr
 }
 
 /// The parameter value, along coordinate `k`, of a seam line that crosses
-/// each loop in `winding` once and no other loop.
+/// each loop in `winding` once and no other loop, and runs along no edge.
 fn choose(
     surface: &Surface,
     traced: &[Traced],
@@ -433,10 +467,25 @@ fn choose(
         .find(|&c| {
             traced.iter().enumerate().all(|(l, t)| {
                 let n = crossings(t, c, k, period);
-                if winding.contains(&l) { n == 1 } else { n == 0 }
+                (if winding.contains(&l) { n == 1 } else { n == 0 })
+                    && !runs_along(surface, t, c, k)
             })
         })
         .ok_or(Defect::NoSeam)
+}
+
+/// Whether a stretch of the trace between two samples lies on the line at
+/// `c` along coordinate `k`: a seam there would cover an edge of the face,
+/// as where a plane through a cylinder's axis cuts it at the domain's start.
+fn runs_along(surface: &Surface, traced: &Traced, c: f64, k: usize) -> bool {
+    let on = |p: &Point| {
+        let mut foot = p.at;
+        foot[k] = c;
+        let [on_line, at] = [foot, p.at].map(|[u, v]| surface.point(u, v));
+        !p.singular && on_line.distance(at) <= crate::tol::LINEAR_RESOLUTION
+    };
+    let n = traced.points.len();
+    (0..n).any(|i| on(&traced.points[i]) && on(&traced.points[(i + 1) % n]))
 }
 
 /// How often the trace crosses the line at `c` (mod `period`) along
