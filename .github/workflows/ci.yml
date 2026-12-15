@@ -62,6 +62,16 @@ jobs:
           tool: cargo-nextest
       - run: cargo nextest run --workspace --locked
       - run: cargo test --workspace --doc --locked
+      # The dev profile optimizes the dependencies and the kernel. The stack of
+      # a script must also do for a build without optimization, whose frames
+      # are larger.
+      - name: stack tests without optimization
+        if: matrix.os == 'ubuntu-latest'
+        run: >-
+          cargo nextest run --package mihengir-script --lib --locked
+          --config 'profile.dev.package."*".opt-level=0'
+          --config 'profile.dev.package.mihengir-kernel.opt-level=0'
+          nest stack recursion
 
   # The full robustness corpus (ADR 0020). It runs only when code or build
   # inputs change, so documentation-only pull requests do not wait for it.
@@ -180,6 +190,10 @@ jobs:
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
       - run: cargo test --package mihengir-script --target wasm32-wasip1 --locked
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
+      # The reports must equal the snapshots of the native build.
+      - run: cargo test --package mihengir --test examples --target wasm32-wasip1 --locked
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
 
