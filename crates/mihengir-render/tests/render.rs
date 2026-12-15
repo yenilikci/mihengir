@@ -2,7 +2,8 @@
 
 use std::error::Error;
 
-use mihengir_kernel::math::{Length, Point3, UnitVector3};
+use mihengir_kernel::boolean::{BooleanOp, boolean};
+use mihengir_kernel::math::{Angle, Length, Point3, RigidTransform, UnitVector3, Vector3};
 use mihengir_kernel::ops::{self, ROLE_BOTTOM, ROLE_SIDE, ROLE_TOP};
 use mihengir_kernel::tol::ChordDeviation;
 use mihengir_kernel::topo::{Body, FaceId, FeatureId, Role};
@@ -205,6 +206,62 @@ fn b_rep_edges_and_silhouettes_are_drawn_but_seams_are_not() -> Fallible<()> {
     Ok(())
 }
 
+fn moved(body: &Body, x: f64, y: f64, z: f64) -> Body {
+    body.transformed(RigidTransform::translation(Vector3::from_mm(x, y, z)))
+}
+
+fn cut(body: &Body, tool: &Body) -> Fallible<Body> {
+    Ok(boolean(body, tool, BooleanOp::Difference)?.into_body())
+}
+
+/// A block on a plate, flush at the front. The edge between the top of the
+/// plate and the left side of the block starts at a corner of the front face
+/// and runs behind that face.
+#[test]
+fn an_edge_behind_the_face_at_its_end_is_hidden() -> Fallible<()> {
+    let block = ops::cuboid(FeatureId::new(2), mm(10.0), mm(20.0), mm(20.0))?;
+    let block = moved(&block, 10.0, 0.0, 5.0);
+    let body = boolean(&cuboid(30.0, 20.0, 10.0)?, &block, BooleanOp::Union)?.into_body();
+    let image = render(&body, &RenderSettings::new())?;
+    // Seen along (−1, 1, −1), the point (10, d, 10) of the edge lies behind
+    // (10 + d, 0, 10 + d).
+    for d in [1.0, 2.0, 4.0, 6.0, 8.0] {
+        assert!(!edge_near(&image, p(10.0 + d, 0.0, 10.0 + d)), "depth {d}");
+    }
+    // The edges that meet there and are in view.
+    assert!(edge_near(&image, p(10.0, 0.0, 10.0)));
+    assert!(edge_near(&image, p(10.0, 0.0, 15.0)));
+    assert!(edge_near(&image, p(5.0, 0.0, 10.0)));
+    Ok(())
+}
+
+/// The tessellation of this disc has a sliver between the screw hole and the
+/// lower rim, so thin that its projection has no area.
+#[test]
+fn a_sliver_on_the_near_side_is_not_a_silhouette() -> Fallible<()> {
+    let disc = ops::cylinder(FEATURE, mm(16.0), mm(11.0))?;
+    let slit = ops::cuboid(FeatureId::new(2), mm(32.0), mm(1.5), mm(13.0))?;
+    let screw = ops::cylinder(FeatureId::new(3), mm(2.25), mm(34.0))?;
+    let turn = RigidTransform::rotation(UnitVector3::X, Angle::from_degrees(90.0));
+    let screw = moved(
+        &moved(&screw, 0.0, 0.0, -17.0).transformed(turn),
+        11.5,
+        0.0,
+        5.5,
+    );
+    let body = cut(&cut(&disc, &moved(&slit, 0.0, -0.75, -1.0))?, &screw)?;
+    let image = render(&body, &RenderSettings::new())?;
+    // The outer side below the hole, on both sides of the sliver.
+    for z in [1.0, 2.0, 3.0, 4.0] {
+        for step in 0..=10 {
+            let x = 13.6 + 0.1 * f64::from(step);
+            let y = -(256.0 - x * x).sqrt();
+            assert!(!edge_near(&image, p(x, y, z)), "at {x}, {y}, {z}");
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn singular_corners_are_counted() -> Fallible<()> {
     let settings = RenderSettings::new().with_size(64, 64);
@@ -254,12 +311,12 @@ fn golden_hashes() -> Fallible<()> {
         (
             "sphere",
             ops::sphere(FEATURE, mm(10.0))?,
-            0x84b0_7b50_0d36_c4d8,
+            0x59c5_efad_01e8_cdcd,
         ),
         (
             "torus",
             ops::torus(FEATURE, mm(10.0), mm(3.0))?,
-            0x8193_20b7_5ecd_9102,
+            0xfabe_0ff2_5ecd_be18,
         ),
     ];
     let mut failures = Vec::new();

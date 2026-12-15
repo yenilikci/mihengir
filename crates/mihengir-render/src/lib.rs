@@ -38,8 +38,9 @@
 //!    one facing away. A seam inside one face is not an edge. Edges are two
 //!    samples (one pixel) wide. An edge sample is drawn if no triangle
 //!    covers it, if the edge is strictly nearer than the triangle seen
-//!    there, or if that triangle has an end of the edge as a corner, which
-//!    is where the edge lies on the surface; no depth tolerance is needed.
+//!    there, or if that triangle touches the edge and lies beside it on
+//!    the surface; no depth tolerance is needed. A triangle that touches
+//!    one end of an edge and covers the edge from there on hides it.
 //! 6. **Resolve** each pixel from its four samples: the colour is their
 //!    rounded mean; the face is the one seen by most of them, ties going
 //!    to the nearer face, and the depth is that face's nearest sample;
@@ -76,7 +77,7 @@ use std::io::Write;
 
 use glam::DVec3;
 use mihengir_kernel::math::{Length, Point3, UnitVector3};
-use mihengir_kernel::mesh::{self, Tessellation, TessellationSettings};
+use mihengir_kernel::mesh::{self, Tessellation, TessellationSettings, TriMesh};
 use mihengir_kernel::tol::{self, ChordDeviation};
 use mihengir_kernel::topo::{Body, FaceId};
 
@@ -489,7 +490,7 @@ pub fn render(body: &Body, settings: &RenderSettings) -> Result<Image, RenderErr
         .map(|p| frame.vertex(p.to_mm_dvec3()))
         .collect();
     let singular_corners = shade(&mut target, &tessellation, &vertices, light(camera))?;
-    draw_edges(&mut target, &tessellation, &vertices);
+    draw_edges(&mut target, tessellation.mesh(), &vertices);
     let faces: BTreeMap<u32, FaceId> = body.faces().map(|(id, _)| (id.get(), id)).collect();
     let tags: Vec<u32> = tessellation.mesh().tags().iter().map(|t| t.get()).collect();
     resolve(&target, &tags, &faces, frame, width, height).map(|image| Image {
@@ -561,22 +562,87 @@ fn quantize(value: f64) -> u8 {
     libm::round(value) as u8
 }
 
-/// Draws the B-rep edges and silhouettes over the shading.
-fn draw_edges(target: &mut Target, tessellation: &Tessellation, vertices: &[Vertex]) {
-    let mesh = tessellation.mesh();
-    let triangles = mesh.triangles();
-    let tags = mesh.tags();
-    let front: Vec<bool> = triangles
+/// The triangles around each mesh edge, by its ends in ascending order.
+type MeshEdges = BTreeMap<[u32; 2], Vec<usize>>;
+
+/// The edges of a triangle as keys of [`MeshEdges`].
+fn sides([a, b, c]: [u32; 3]) -> [[u32; 2]; 3] {
+    [[a, b], [b, c], [c, a]].map(|[a, b]| [a.min(b), a.max(b)])
+}
+
+/// Which triangles face the camera.
+///
+/// The area of a sliver may lose its sign in the projection. Taken for a
+/// triangle that faces away, a sliver on the near side would draw its two long
+/// sides as silhouettes. So connected slivers of one face go by the triangles
+/// of that face around them: they face the camera if some of those do and
+/// none faces away. Otherwise the silhouette runs along their near side.
+fn facing(mesh: &TriMesh, edges: &MeshEdges, vertices: &[Vertex]) -> Vec<bool> {
+    let (triangles, tags) = (mesh.triangles(), mesh.tags());
+    let sure: Vec<Option<bool>> = triangles
         .iter()
-        .map(|t| raster::doubled_area(t.map(|v| vertices[v as usize])) > 0)
+        .map(|t| raster::facing(t.map(|v| vertices[v as usize])))
         .collect();
-    let mut edges: BTreeMap<[u32; 2], Vec<usize>> = BTreeMap::new();
-    for (index, t) in triangles.iter().enumerate() {
-        for k in 0..3 {
-            let (a, b) = (t[k], t[(k + 1) % 3]);
-            edges.entry([a.min(b), a.max(b)]).or_default().push(index);
+    let mut front: Vec<bool> = sure.iter().map(|&f| f == Some(true)).collect();
+    let mut visited = vec![false; triangles.len()];
+    for start in 0..triangles.len() {
+        if sure[start].is_some() || visited[start] {
+            continue;
+        }
+        visited[start] = true;
+        let mut slivers = vec![start];
+        let mut next = 0;
+        let (mut near, mut far) = (false, false);
+        while let Some(&sliver) = slivers.get(next) {
+            next += 1;
+            for side in sides(triangles[sliver]) {
+                for &other in &edges[&side] {
+                    match sure[other] {
+                        _ if tags[other] != tags[sliver] => {}
+                        Some(true) => near = true,
+                        Some(false) => far = true,
+                        None if !visited[other] => {
+                            visited[other] = true;
+                            slivers.push(other);
+                        }
+                        None => {}
+                    }
+                }
+            }
+        }
+        for sliver in slivers {
+            front[sliver] = near && !far;
         }
     }
+    front
+}
+
+/// Draws the B-rep edges and silhouettes over the shading.
+fn draw_edges(target: &mut Target, mesh: &TriMesh, vertices: &[Vertex]) {
+    let (triangles, tags) = (mesh.triangles(), mesh.tags());
+    let corners = |t: &[u32; 3]| t.map(|v| vertices[v as usize]);
+    let mut edges = MeshEdges::new();
+    // The triangles that face the camera around each vertex, which is their
+    // first corner here.
+    let mut around_vertex: Vec<Vec<[u32; 3]>> = vec![Vec::new(); vertices.len()];
+    for (index, &t) in triangles.iter().enumerate() {
+        for side in sides(t) {
+            edges.entry(side).or_default().push(index);
+        }
+        if raster::doubled_area(corners(&t)) > 0 {
+            let [a, b, c] = t;
+            for turned in [[a, b, c], [b, c, a], [c, a, b]] {
+                around_vertex[turned[0] as usize].push(turned);
+            }
+        }
+    }
+    let front = facing(mesh, &edges, vertices);
+    // Whether the surface around `v` hides the edge from `v` to `w` at `v`.
+    let hidden = |v: u32, w: u32| {
+        around_vertex[v as usize]
+            .iter()
+            .any(|t| !t.contains(&w) && raster::hides_from_corner(corners(t), vertices[w as usize]))
+    };
     for (ends, around) in &edges {
         let drawn = match around.as_slice() {
             &[s, t] => (front[s] || front[t]) && (tags[s] != tags[t] || front[s] != front[t]),
@@ -585,7 +651,9 @@ fn draw_edges(target: &mut Target, tessellation: &Tessellation, vertices: &[Vert
         };
         if drawn {
             let ends_xy = ends.map(|v| vertices[v as usize]);
-            target.edge(*ends, ends_xy, triangles, EDGE);
+            let [a, b] = *ends;
+            let hidden = [hidden(a, b), hidden(b, a)];
+            target.edge(*ends, hidden, ends_xy, triangles, EDGE);
         }
     }
 }
@@ -667,4 +735,46 @@ fn majority(seen: [Option<u32>; 4], depth: [f64; 4]) -> (Option<u32>, f64) {
         }
     }
     (best.0, best.2)
+}
+
+#[cfg(test)]
+mod tests {
+    use mihengir_kernel::mesh::SourceTag;
+
+    use super::*;
+
+    /// A strip of two wide triangles with a sliver between them, whose long
+    /// sides run from (4, 0) to (4, 8). The right one faces the camera if
+    /// `right` is true.
+    fn strip(right: bool, tags: [u32; 3]) -> Vec<bool> {
+        let x = if right { 8.0 } else { 0.0 };
+        let points = [[0.0, 4.0], [4.0, 0.0], [4.0, 8.0], [4.0, 4.0], [x, 4.0]];
+        let positions = points.map(|[x, y]| Point3::from_mm(x, y, 0.0)).to_vec();
+        // 1–3–2 is the sliver: the left triangle shares 1–2 with it, the
+        // right one 1–3.
+        let triangles = vec![[0, 1, 2], [2, 1, 3], [3, 1, 4]];
+        let mesh = TriMesh::new(positions, triangles, tags.map(SourceTag::new).to_vec()).unwrap();
+        let vertices = points.map(|[x, y]| Vertex {
+            x: snap(x * 256.0),
+            y: snap(y * 256.0),
+            depth: 0.0,
+        });
+        let mut edges = MeshEdges::new();
+        for (index, &t) in mesh.triangles().iter().enumerate() {
+            for side in sides(t) {
+                edges.entry(side).or_default().push(index);
+            }
+        }
+        facing(&mesh, &edges, &vertices)
+    }
+
+    #[test]
+    fn a_sliver_goes_by_the_triangles_around_it() {
+        assert_eq!(strip(true, [0; 3]), [true, true, true]);
+        // At the limb of a round face the silhouette is its near side.
+        assert_eq!(strip(false, [0; 3]), [true, false, false]);
+        // The triangles of another face do not count.
+        assert_eq!(strip(false, [0, 0, 1]), [true, true, false]);
+        assert_eq!(strip(true, [0, 1, 0]), [true, false, true]);
+    }
 }
