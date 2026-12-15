@@ -18,7 +18,18 @@ use crate::errors;
 use crate::quantity::{Quantity, units};
 use crate::scan::scan;
 
-/// How deeply source text may nest; see the code `E_NESTING_LIMIT`. Deeper
+/// The syntax that scripts may use. `load` is parsed so that each one gets its
+/// own diagnostic.
+pub(crate) const DIALECT: Dialect = Dialect {
+    enable_keyword_only_arguments: true,
+    enable_positional_only_arguments: true,
+    enable_top_level_stmt: true,
+    enable_f_strings: true,
+    ..Dialect::Standard
+};
+
+/// How deeply source text may nest, counting statements, blocks and
+/// expressions; see the code `E_NESTING_LIMIT`. The count can be too high. Deeper
 /// source would overflow the native stack. The WebAssembly build has the
 /// smallest one, and overflows it between 200 and 300 levels.
 pub const MAX_NESTING: usize = 100;
@@ -269,19 +280,11 @@ fn run(
                 .with_measured("limit", count(limits.source_bytes as u64), Some("bytes")),
         ]);
     }
-    // `load` is parsed so that each one gets its own diagnostic.
-    let dialect = Dialect {
-        enable_keyword_only_arguments: true,
-        enable_positional_only_arguments: true,
-        enable_top_level_stmt: true,
-        enable_f_strings: true,
-        ..Dialect::Standard
-    };
-    let scan = scan(file, source, &dialect, MAX_NESTING);
+    let scan = scan(file, source, &DIALECT, MAX_NESTING);
     if let Some(offset) = scan.too_deep_at {
         return Evaluation::failed(vec![errors::nesting(file, source, offset)]);
     }
-    let ast = match AstModule::parse(file, source.to_owned(), &dialect) {
+    let ast = match AstModule::parse(file, source.to_owned(), &DIALECT) {
         Ok(ast) => ast,
         Err(error) => return Evaluation::failed(vec![errors::syntax(&error)]),
     };

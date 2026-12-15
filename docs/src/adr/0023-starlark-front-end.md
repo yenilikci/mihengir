@@ -79,10 +79,12 @@ Starlark's own checks run only every 1000 steps. In 1000 steps a loop can double
 | Cancellation | none | As for steps. A wall-time limit is a cancellation function that reads a clock |
 | Length of the source | 1 MiB | Exactly |
 | Nested calls | 64 | Exactly |
-| Nesting of the source | 100 levels | Before parsing, by a count that is never too low |
+| Nesting of the source | 100 levels | Before parsing, by a count that a test compares with the parsed tree |
 | Length of a `range` | 100,000 | Exactly |
 
-The nesting limit exists because the parser and the compiler recurse. Without it, an expression with a few hundred `+` ends the process in a debug build. The scan reads the tokens of the parser's own lexer, `starlark_syntax::lexer`, so the two cannot disagree on strings, line breaks or f-strings. Every token counts as a level unless it is known not to nest, and the count falls back only at the end of a bracket, a list element or a statement. It can therefore be too high: `a*b + c*d` counts three levels, not two. A test nests every form of expression on its own and with each other one.
+The nesting limit exists because the parser and the compiler recurse. Without it, an expression with a few hundred `+` ends the process in a debug build. The scan reads the tokens of the parser's own lexer, `starlark_syntax::lexer`, so the two cannot disagree on strings, line breaks or f-strings. A bracket, a list element or a statement is as deep as all its own tokens that may nest and its deepest inner bracket together, so the count can be too high: `a*b + c*d` counts three operators, not two. Statements count as well: an indented block is two levels, and each line starts with the levels its statement can need, so an expression at the top of a script has 94 left.
+
+Two tests check the count. One nests every form of expression on its own and with each other one. The other writes 5,000 random sources from the grammar, parses each on a large stack, and fails if the count is lower than the depth of the syntax tree, where each `for` of a comprehension also counts as a level because the compiler nests them. It cannot see brackets that only group, because the tree does not hold them, and it leaves out `load`, `return` and type annotations. It is evidence, not a proof.
 
 Native builds run a script on its own thread with a 64 MiB stack, so that the limit does not depend on the caller. In WebAssembly the release build handles about 200 levels; a debug build handles about 50, and traps beyond that.
 

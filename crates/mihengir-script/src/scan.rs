@@ -6,9 +6,10 @@
 //! the names in the source, for spelling hints.
 //!
 //! It uses the lexer that the parser uses, so both see the same tokens,
-//! inside f-strings too. The bound errs on the safe side: a token counts as a
-//! level unless it is known not to nest, and the count falls back only at the
-//! end of a bracket, a list element or a statement.
+//! inside f-strings too. The bound errs on the safe side. A path from the root
+//! of the tree to a leaf passes each token at most once, and enters at most
+//! one of several brackets side by side. So a level is as deep as all its own
+//! tokens that may nest and its deepest bracket together.
 
 use std::collections::BTreeSet;
 
@@ -33,15 +34,37 @@ enum Header {
     For,
 }
 
+/// The levels that tokens do not show: in each block, the statement that holds
+/// it and the list of its statements; in a line, the same for statements after
+/// a colon, the statement itself, and a tuple without brackets.
+const BLOCK: usize = 2;
+const LINE: usize = 4;
+
 /// A statement, or the inside of a bracket.
 #[derive(Default)]
 struct Level {
-    /// The tokens that may nest, since the last comma between elements.
+    /// The tokens of this element that may nest.
     nesting: usize,
+    /// The depth of the deepest closed bracket in this element.
+    inner: usize,
+    /// The depth of the deepest element before this one.
+    earlier: usize,
     headers: Vec<Header>,
 }
 
 impl Level {
+    /// The depth, where the bracket that is open in this element, if there is
+    /// one, is `open` deep so far.
+    fn depth(&self, open: usize) -> usize {
+        self.earlier.max(self.nesting + self.inner.max(open))
+    }
+
+    fn end_element(&mut self) {
+        self.earlier = self.depth(0);
+        self.nesting = 0;
+        self.inner = 0;
+    }
+
     /// Counts a token that does not close a bracket.
     fn add(&mut self, token: &Token) {
         match token {
@@ -54,7 +77,7 @@ impl Level {
             | Token::Equal => {}
             Token::Comma => {
                 if self.headers.is_empty() {
-                    self.nesting = 0;
+                    self.end_element();
                 }
             }
             Token::Colon => self.close(Header::Lambda),
@@ -89,7 +112,7 @@ pub(crate) fn scan(file: &str, source: &str, dialect: &Dialect, limit: usize) ->
     // the one before it.
     let mut blocks = vec![0];
     let mut levels = vec![Level::default()];
-    let mut statement_start = true;
+    let mut line_start = true;
     let mut after_dot = false;
     let codemap = CodeMap::new(file.to_owned(), source.to_owned());
     for (start, token, _) in Lexer::new(source, dialect, codemap).map_while(Result::ok) {
@@ -99,7 +122,10 @@ pub(crate) fn scan(file: &str, source: &str, dialect: &Dialect, limit: usize) ->
                 // Line breaks inside brackets are not statements.
                 if levels.len() == 1 {
                     levels = vec![Level::default()];
-                    statement_start = true;
+                }
+                // What follows a semicolon belongs to the same branch.
+                if matches!(token, Token::Newline) {
+                    line_start = true;
                 }
                 continue;
             }
@@ -113,7 +139,7 @@ pub(crate) fn scan(file: &str, source: &str, dialect: &Dialect, limit: usize) ->
             }
             _ => {}
         }
-        if std::mem::take(&mut statement_start)
+        if std::mem::take(&mut line_start)
             && let Some(elifs) = blocks.last_mut()
         {
             match token {
@@ -138,8 +164,16 @@ pub(crate) fn scan(file: &str, source: &str, dialect: &Dialect, limit: usize) ->
                 | Token::FStringEnd
                 | Token::FStringExprEnd
         );
-        if closes && levels.len() > 1 {
-            levels.pop();
+        if closes
+            && levels.len() > 1
+            && let Some(closed) = levels.pop()
+            && let Some(level) = levels.last_mut()
+        {
+            level.inner = level.inner.max(closed.depth(0));
+            // The parts of an f-string lie side by side.
+            if matches!(token, Token::FStringExprEnd) {
+                level.end_element();
+            }
         }
         let is_dot = matches!(token, Token::Dot);
         if !closes && let Some(level) = levels.last_mut() {
@@ -154,8 +188,9 @@ pub(crate) fn scan(file: &str, source: &str, dialect: &Dialect, limit: usize) ->
             levels.push(Level::default());
         }
         after_dot = is_dot;
-        let depth = blocks.iter().map(|elifs| 1 + elifs).sum::<usize>()
-            + levels.iter().map(|level| level.nesting).sum::<usize>();
+        let depth = blocks.iter().map(|elifs| BLOCK + elifs).sum::<usize>()
+            + LINE
+            + levels.iter().rev().fold(0, |open, level| level.depth(open));
         if depth > limit {
             return Scan {
                 too_deep_at: Some(start),

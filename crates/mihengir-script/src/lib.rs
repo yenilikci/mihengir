@@ -24,5 +24,7 @@ pub use eval::{
 };
 pub use quantity::{Dimension, Quantity};
 
+#[cfg(all(test, not(target_family = "wasm")))]
+mod random_tests;
 #[cfg(test)]
 mod tests;

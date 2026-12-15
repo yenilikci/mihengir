@@ -26,6 +26,7 @@ getrandom.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+proptest.workspace = true
 
 # The workspace lints, except that `unsafe_code` is denied and not forbidden:
 # the only public way to make a Starlark value is a derive that expands to an

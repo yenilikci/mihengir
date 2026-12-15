@@ -772,7 +772,7 @@ fn very_deep_nesting_is_refused() {
     }
     assert_snapshot!(problems(&format!("y = 1\nx = {}y", "y + ".repeat(200))), @r"
     error[E_NESTING_LIMIT]: the source nests too deeply
-     --> part.star:2:403
+     --> part.star:2:379
       limit = 100 levels
       hint: split the expression with intermediate names, or use a `for` loop
     ");
@@ -800,7 +800,30 @@ fn nesting_below_the_limit_does_not_overflow() {
 }
 
 #[test]
+fn depth_in_closed_brackets_and_elif_chains_counts() {
+    let n = 2 * MAX_NESTING;
+    for source in [
+        format!("if 0: x = 1\n{}", "elif 0: x = 1; y = 1\n".repeat(n)),
+        format!(
+            "x = {}1{}",
+            "(".repeat(5),
+            ("+1".repeat(40) + ")").repeat(5)
+        ),
+        format!(
+            "x = {}1{}",
+            "(".repeat(5),
+            ("+1".repeat(40) + ", 2)").repeat(5)
+        ),
+    ] {
+        assert_eq!(code(&run(&source)), codes::NESTING_LIMIT, "{source}");
+    }
+}
+
+#[test]
 fn long_flat_sources_are_not_deep() {
+    assert!(run(&format!("y = 1\nx = f\"{}\"", "{y}".repeat(2000))).is_ok());
+    let sum = format!("x = {}", "(1 + 2) * [3][0] + ".repeat(15) + "1");
+    assert!(run(&sum).is_ok());
     let list = format!("x = [{}]", "(1 + 2, 'a(((\\'', {1: 2}),\n".repeat(2000));
     assert!(run(&list).is_ok());
     let lines =

@@ -1121,6 +1121,7 @@ dependencies = [
  "getrandom",
  "insta",
  "mihengir-kernel",
+ "proptest",
  "serde",
  "serde_json",
  "starlark",
