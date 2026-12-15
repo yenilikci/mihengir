@@ -30,7 +30,7 @@ const BISECTIONS: u32 = 64;
 
 /// Edges compared with the rest of their face between two questions whether to
 /// go on, which read the clock.
-const EDGES_PER_CHECK: usize = 64;
+pub(super) const EDGES_PER_CHECK: usize = 64;
 
 /// A contact between two edges: the edges, the parameter on each where it
 /// lies inside the edge rather than at its end, and the point.

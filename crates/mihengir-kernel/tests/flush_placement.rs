@@ -282,6 +282,82 @@ fn a_shared_rim_is_not_a_contact() -> Fallible<()> {
     Ok(())
 }
 
+/// Rims closer than the linear resolution are one rim: the corners stay in
+/// place, whatever slope the rest of the distance gives the one rim against
+/// the other surface.
+#[test]
+fn an_almost_shared_rim_is_shared() -> Fallible<()> {
+    let cone = cone(FeatureId::new(1), MM(5.0), MM(10.0), MM(10.0))?;
+    let rod = cylinder(FeatureId::new(2), MM(5.0), MM(10.0))?;
+    for offset in [1e-9, 1e-8, 5e-7] {
+        let below = moved(&rod, 0.6 * offset, 0.8 * offset, -10.0);
+        let result = boolean(&cone, &below, BooleanOp::Union)
+            .map_err(|e| format!("offset {offset}: {e}"))?;
+        assert_eq!(result.report().attempts.len(), 1, "offset {offset}");
+        let union = run(&cone, &below, BooleanOp::Union, 0.0)?;
+        assert_eq!(union.faces().count(), 4, "offset {offset}");
+        let edges = union.edges().count();
+        assert!(edges < 200, "offset {offset}: {edges} edges");
+    }
+    Ok(())
+}
+
+/// A rim that a cone and a cylinder share, flush with a side of the plate's
+/// top: four surfaces meet at the contact, and the rim lies in three of them.
+#[test]
+fn a_shared_rim_flush_with_a_side() -> Fallible<()> {
+    let block = cuboid(FeatureId::new(1), MM(20.0), MM(10.0), MM(8.0))?;
+    let block = moved(&block, -10.0, -5.0, -6.0);
+    // A cylinder sunk into the block and a cone on it.
+    let plug = run(
+        &moved(&rod()?, 0.0, 0.0, -H),
+        &taper(R, 1.0)?,
+        BooleanOp::Union,
+        0.0,
+    )?;
+    for (side, x, y) in SIDES.into_iter().chain(CORNERS) {
+        let both = PI * R * R * H;
+        run(&block, &moved(&plug, x, y, 2.0), BooleanOp::Union, both)
+            .map_err(|e| format!("{side}, plug: {e}"))?;
+        // A conical pocket that a cylinder closes. The cavity touches the
+        // outside along the whole rim: either as a shell of its own, which
+        // ADR 0017 allows, or the body is refused.
+        let pocket = moved(&taper(1.0, R)?, x, y, 2.0 - H);
+        let hollow = measure(&pocket)?.0;
+        let dented = run(&block, &pocket, BooleanOp::Difference, hollow)
+            .map_err(|e| format!("{side}, pocket: {e}"))?;
+        if let Err(error) = run(&dented, &moved(&rod()?, x, y, 2.0), BooleanOp::Union, 0.0) {
+            let error = error.to_string();
+            assert!(
+                error.contains("E_NON_MANIFOLD_EDGE"),
+                "{side}, lid: {error}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A body whose rim is split into many edges is an operand like any other.
+#[test]
+fn a_split_rim_is_an_operand() -> Fallible<()> {
+    let cone = cone(FeatureId::new(1), MM(5.0), MM(10.0), MM(10.0))?;
+    let rod = cylinder(FeatureId::new(2), MM(5.0), MM(10.0))?;
+    let funnel = run(&cone, &moved(&rod, 0.0, 0.0, -10.0), BooleanOp::Union, 0.0)?;
+    let bore = moved(
+        &cylinder(FeatureId::new(3), MM(2.0), MM(30.0))?,
+        0.0,
+        0.0,
+        -15.0,
+    );
+    check(&funnel, &bore, PI * 4.0 * 20.0)?;
+    // A plate that the rim's plane halves.
+    let plate = cuboid(FeatureId::new(4), MM(40.0), MM(40.0), MM(10.0))?;
+    let (low, high) = (5.0, 7.5);
+    let both = PI * 25.0 * 5.0 + PI * 5.0 * (low * low + low * high + high * high) / 3.0;
+    check(&funnel, &moved(&plate, -20.0, -20.0, -5.0), both)?;
+    Ok(())
+}
+
 /// The result is an operand like any other: taking the plate away leaves
 /// the cylinder.
 #[test]

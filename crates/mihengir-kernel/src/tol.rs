@@ -72,8 +72,11 @@ pub const LINEAR_RESOLUTION: Length = Length::from_mm(1e-6);
 /// two curves coincide and whether the generatrix line of a revolution lies
 /// on its axis, and in
 /// [`RigidTransform::from_rows`](crate::math::RigidTransform::from_rows) to
-/// decide whether a matrix is a rotation; parallelism tests in the analytic intersection
-/// classification (milestone M1) will compare against it.
+/// decide whether a matrix is a rotation. The search for contacts between the
+/// edges of a rebuilt face (ADR 0027) uses it to decide whether two edges run
+/// parallel at a sample, where rounding decides the sign of their angle.
+/// Parallelism tests in the analytic intersection classification (milestone
+/// M1) will compare against it.
 pub const ANGULAR_RESOLUTION: Angle =
     Angle::from_radians(LINEAR_RESOLUTION.mm() / MAX_MODEL_EXTENT.mm());
 
