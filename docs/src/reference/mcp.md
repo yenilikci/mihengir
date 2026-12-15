@@ -16,6 +16,8 @@ The server reads and writes no files. A model that wants to keep a script or a m
 
 Each connection has one session, which keeps the last script, the values of its parameters and the geometry. So a model sends the script once and then only what changes. Calls run one after the other, in the order in which they arrive.
 
+A script that was sent stays the script of the session also if its build failed, was cancelled or met a limit. A build with only `params` then builds that script again. The line `source` of each report names the build that the script came with.
+
 ## build
 
 <!-- tool: build -->
