@@ -1,0 +1,1 @@
+A snowman in one piece, made of three balls exactly above each other. The lowest ball has a radius of 30 mm, the middle one 22 mm and the top one 15 mm. Each ball sinks 5 mm into the one below it, so the snowman is 124 mm high.

@@ -32,7 +32,7 @@ const ENDLESS: &str = "print(int('9' * 10000000) > 1)";
 
 /// The answer to a call that would build or show a script that the client has
 /// replaced since.
-const OUTDATED: &str = "the last source was not built; send the whole source again";
+const OUTDATED: &str = "send the whole source again, with its params";
 
 struct Client {
     process: Child,
@@ -279,7 +279,12 @@ fn a_wrong_script_is_a_result_and_a_call_that_cannot_work_is_an_error() {
 
     for (tool, arguments, message) in [
         ("view", json!({}), "build a script first"),
-        ("build", json!({}), "E_NO_SOURCE"),
+        ("build", json!({ "params": {} }), "E_NO_SOURCE"),
+        (
+            "build",
+            json!({ "sauce": {} }),
+            "`build` has no argument `sauce`",
+        ),
         (
             "build",
             json!({ "params": { "w": [1] } }),
@@ -314,11 +319,6 @@ fn a_wrong_script_is_a_result_and_a_call_that_cannot_work_is_an_error() {
         ),
         // From here on the session waits for a source.
         ("build", json!({ "source": 1 }), "`source` must be a text"),
-        (
-            "build",
-            json!({ "sauce": "" }),
-            "`build` has no argument `sauce`",
-        ),
     ] {
         let result = client.call(tool, &arguments);
         assert_eq!(result["isError"], true, "{result}");
@@ -560,19 +560,53 @@ fn the_documentation_is_there_as_resources() {
 
 /// Some clients let only people read the resources.
 #[test]
-fn a_build_without_a_script_gives_the_cheat_sheet() {
+fn a_build_without_arguments_gives_the_cheat_sheet() {
+    let mut client = Client::start(&[]);
+    let check = |client: &mut Client| {
+        for arguments in [json!({}), json!({ "source": null, "params": null })] {
+            let result = client.call("build", &arguments);
+            assert_eq!(result["isError"], true, "{result}");
+            assert!(text(&result).ends_with(&cheat_sheet()), "{result}");
+            // A client may show this alone.
+            assert!(result.get("structuredContent").is_none(), "{result}");
+        }
+    };
+    check(&mut client);
+    client.call("build", &json!({ "script": PLATE }));
+    check(&mut client);
+    client.call("build", &json!({ "source": 1 }));
+    check(&mut client);
+    client.build(PLATE);
+    check(&mut client);
+    // The script is still there.
+    let result = client.call("build", &json!({ "params": {} }));
+    assert_eq!(result["structuredContent"]["ok"], true, "{result}");
+}
+
+/// The report must not name a script that the session does not use any more.
+#[test]
+fn a_refused_value_drops_the_source_that_came_with_it() {
     let mut client = Client::start(&[]);
     for _ in 0..2 {
-        let result = client.call("build", &json!({}));
+        let result = client.call(
+            "build",
+            &json!({ "source": PLATE, "params": { "w": "5deg" } }),
+        );
         assert_eq!(result["isError"], true, "{result}");
-        assert!(text(&result).contains("E_NO_SOURCE"), "{result}");
-        assert!(text(&result).ends_with(&cheat_sheet()), "{result}");
-        // A client may show this alone.
-        assert!(result.get("structuredContent").is_none(), "{result}");
+        for part in [
+            "nothing of this build was kept",
+            "the session has no source",
+        ] {
+            assert!(text(&result).contains(part), "{result}");
+        }
+        assert!(!text(&result).contains("# Cheat sheet"), "{result}");
+        let report = &result["structuredContent"];
+        assert_eq!(report["refused"], true, "{result}");
+        assert!(report["source"].is_null(), "{result}");
+        let changed = client.call("build", &json!({ "params": { "w": 50 } }));
+        assert!(text(&changed).contains(OUTDATED), "{changed}");
+        client.build(PLATE);
     }
-    client.build(PLATE);
-    let result = client.call("build", &json!({}));
-    assert_eq!(result["structuredContent"]["ok"], true, "{result}");
 }
 
 /// A model that has sent a new script must never get a result of the old one,
@@ -594,17 +628,57 @@ fn an_older_script_never_stands_in_for_a_newer_one() {
     };
     client.build(PLATE);
 
-    // Arguments that do not fit, next to a source or instead of one.
+    // Arguments that do not fit, next to a source.
     for arguments in [
         json!({ "source": PLATE, "params": { "w": "5 inches" } }),
         json!({ "source": PLATE, "params": { "w": "5deg" } }),
         json!({ "source": PLATE, "params": { "v": 5 } }),
         json!({ "source": PLATE, "size": 5 }),
+        // The script in a wrong place.
         json!({ "script": PLATE }),
+        json!({ "Source": PLATE, "params": {} }),
+        json!({ "params": { "source": PLATE } }),
+        json!({ "params": PLATE }),
+        json!({ "part": PLATE }),
+        json!({ "arguments": { "source": PLATE } }),
+        json!({ "script": PLATE.lines().collect::<Vec<_>>() }),
+        json!({ "source": "x = 1", "size": 5 }),
     ] {
         let result = client.call("build", &arguments);
         assert_eq!(result["isError"], true, "{result}");
         assert_refused(&mut client);
+    }
+    for name in ["source", "script", "part"] {
+        let result = client.call("view", &json!({ (name): PLATE }));
+        assert_eq!(result["isError"], true, "{result}");
+        assert_refused(&mut client);
+    }
+    // The same with a tool that does not exist.
+    for arguments in [json!({ "source": PLATE }), json!({ "script": PLATE })] {
+        let answer = client.request(
+            "tools/call",
+            &json!({ "name": "Build", "arguments": arguments }),
+        );
+        assert!(answer["error"].is_object(), "{answer}");
+        assert_refused(&mut client);
+    }
+    // Without one the script stays.
+    for arguments in [
+        json!({ "part": "ball", "from": "top" }),
+        json!({ "format": "stl" }),
+    ] {
+        let call = json!({ "name": "View", "arguments": arguments });
+        assert!(client.request("tools/call", &call)["error"].is_object());
+    }
+    for arguments in [
+        json!({ "parameters": { "w": 5 } }),
+        json!({ "params": { "w": [] } }),
+        json!({ "params": { "w": 60 }, "note": "wider" }),
+    ] {
+        let result = client.call("build", &arguments);
+        assert_eq!(result["isError"], true, "{result}");
+        let changed = client.call("build", &change);
+        assert!(text(&changed).contains("w = 50 mm"), "{changed}");
     }
 
     // Cancelled while it waits for a slow one, which is cancelled after it.
@@ -614,23 +688,24 @@ fn an_older_script_never_stands_in_for_a_newer_one() {
     }
     assert_refused(&mut client);
 
-    // Cancelled at any moment, from before it starts to after its end. With an
-    // answer it was too late, and the new script counts.
-    for delay in 0..20 {
-        let id = client.send_call("build", &json!({ "source": "part('new', box(1, 1, 1))" }));
-        thread::sleep(Duration::from_millis(delay));
+    // Cancelled at any moment, from before it starts to after its answer, with
+    // a source or only with values.
+    for delay in 0..40 {
+        let arguments = if delay % 2 == 0 {
+            json!({ "source": "part('new', box(1, 1, 1))" })
+        } else {
+            change.clone()
+        };
+        let id = client.send_call("build", &arguments);
+        thread::sleep(Duration::from_millis(delay / 2));
         client.notify("notifications/cancelled", &json!({ "requestId": id }));
-        client.send_call("build", &json!({}));
+        client.send_call("build", &json!({ "params": {} }));
         let mut message = client.receive();
         if message["id"] == id {
             message = client.receive();
         }
-        let result = text(&message["result"]);
-        assert!(
-            result.contains(OUTDATED) || result.contains("\nnew "),
-            "{message}"
-        );
-        client.build(PLATE);
+        assert!(text(&message["result"]).contains(OUTDATED), "{message}");
+        assert_refused(&mut client);
     }
 
     // A source that was taken over stays, also if it failed.
@@ -680,7 +755,7 @@ fn unreadable_requests_get_an_error() {
         (
             format!(r#"{{"jsonrpc":"2.0","id":"ID","method":"tools/call","params":{{"name":"build","arguments":{{"params":{{"w":{deep}}}}}}}}}"#),
             "cannot be read",
-            true,
+            false,
         ),
         (
             r#"{"jsonrpc":"2.0","id":"ID","method":"tools/call","params":{"name":"build","arguments":"{}"}}"#.to_owned(),
@@ -700,6 +775,36 @@ fn unreadable_requests_get_an_error() {
         (
             format!(r#"{{"params":{{"arguments":{{"source":"{long}"}},"name":"build"}},"method":"tools/call","id":"ID","jsonrpc":"2.0"}}"#),
             "longer than 16 MiB",
+            true,
+        ),
+        (
+            format!(r#"{{"jsonrpc":"2.0","id":"ID","method":"tools/call","params":["{long}"]}}"#),
+            "longer than 16 MiB",
+            true,
+        ),
+        (
+            format!(r#"{{"jsonrpc":"2.0","id":"ID","method":"tools/call","params":{{"_meta":{{"a":["{long}"]}},"name":"view"}}}}"#),
+            "longer than 16 MiB",
+            false,
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":"ID","method":"tools/call","params":{"name":"build","arguments":{"source":"x"},"_meta":5}}"#.to_owned(),
+            "does not fit",
+            true,
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":"ID","method":"tools/call","params":{"name":"view","_meta":[]}}"#.to_owned(),
+            "does not fit",
+            false,
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":"ID","method":"tools/call","params":{"name":"view"}} and more"#.to_owned(),
+            "trailing characters",
+            false,
+        ),
+        (
+            r#"{"jsonrpc":"2.0","id":"ID","method":"\ud83d"}"#.to_owned(),
+            "cannot be read",
             true,
         ),
         (
@@ -723,6 +828,31 @@ fn unreadable_requests_get_an_error() {
         assert_eq!(text(&changed).contains(OUTDATED), loses_script, "{start}: {changed}");
         client.build(PLATE);
     }
+}
+
+/// With an initialization, which some versions have, and without.
+#[test]
+fn unreadable_requests_get_an_error_in_every_version() {
+    let mut client = Client::connect(&[]);
+    client.write(r#"{"jsonrpc":"2.0","id":7,"method":"tools/list","params":5}"#);
+    let answer = client.receive();
+    assert_eq!(answer["id"], 7, "{answer}");
+    let message = answer["error"]["message"].as_str().unwrap();
+    assert!(message.contains("does not fit the protocol"), "{answer}");
+
+    // In this version a message can have several requests.
+    let mut client = Client::connect(&[]);
+    let hello = client.request(
+        "initialize",
+        &json!({
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": { "name": "test", "version": "1" },
+        }),
+    );
+    assert_eq!(hello["result"]["protocolVersion"], "2024-11-05");
+    client.notify("notifications/initialized", &json!({}));
+    assert_eq!(client.build(PLATE)["isError"], false);
 }
 
 /// A model has to read every answer, so no script can make one long.
@@ -780,13 +910,25 @@ fn every_answer_has_a_limited_length() {
     let view = client.call("view", &json!({}));
     assert!(text(&view).chars().count() < 2_100, "{view}");
 
-    // The mistake that ended the script is there, whatever came before.
-    let source = "for i in range(90):\n    expect(i, -1, 'm' * 1000)\nx = 1 + 'a'";
-    let result = client.build(source);
-    check(&result);
-    assert!(text(&result).contains("error[E_TYPE]"), "{}", text(&result));
-    let first = &result["structuredContent"]["diagnostics"][0];
-    assert_eq!(first["code"], "E_TYPE", "{first}");
+    // The mistake that ended the script comes first, whatever came before.
+    let fail = "for i in range(500):\n    expect(i, -1, 'm' * 1000)\n";
+    let wrong = "for i in range(500):\n    box(-1 - i, 1, 1)\n";
+    let nodes = "for i in range(100000):\n    sphere(r=1 + i)";
+    for (before, end, code) in [
+        (fail, "x = 1 + 'a'", "E_TYPE"),
+        (wrong, "x = 1 + 'a'", "E_TYPE"),
+        (wrong, nodes, "E_NODE_BUDGET_EXCEEDED"),
+    ] {
+        let result = client.build(&format!("{before}{end}"));
+        check(&result);
+        assert!(
+            text(&result).contains(&format!("error[{code}]")),
+            "{}",
+            text(&result)
+        );
+        let first = &result["structuredContent"]["diagnostics"][0];
+        assert_eq!(first["code"], code, "{first}");
+    }
 
     // Many values from outside, with long names.
     let params: serde_json::Map<_, _> = (0..500)

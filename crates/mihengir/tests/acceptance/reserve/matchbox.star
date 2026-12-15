@@ -1,0 +1,5 @@
+sleeve = box(60, 40, 18) - box(62, 38, 16)
+tray = box(60, 37.6, 15.6) - box(58, 35.6, 15.6).move(z=1)
+part("sleeve", sleeve)
+part("tray", tray)
+expect((sleeve & tray).volume, 0*mm3)

@@ -56,3 +56,4 @@
   - [0028 Session and report](adr/0028-session-and-report.md)
   - [0029 Command-line tool](adr/0029-command-line-tool.md)
   - [0031 MCP server](adr/0031-mcp-server.md)
+  - [0033 Acceptance of M2](adr/0033-acceptance-of-m2.md)

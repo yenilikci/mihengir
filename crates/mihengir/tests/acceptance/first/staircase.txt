@@ -1,0 +1,1 @@
+Model a small solid staircase as one part. It has 5 steps. Each step is 30 mm deep, 20 mm high and 80 mm wide. The stairs are solid down to the floor, so there is no empty space below the steps.

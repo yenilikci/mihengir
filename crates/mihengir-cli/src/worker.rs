@@ -15,7 +15,7 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use clap::ValueEnum;
 use mihengir::render::{DEFAULT_IMAGE_SIDE, MAX_IMAGE_SIDE, RenderSettings};
-use mihengir::script::{Dimension, Quantity, cheat_sheet, escaped};
+use mihengir::script::{Dimension, Quantity, escaped};
 use mihengir::{Report, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -165,7 +165,12 @@ fn answer(
                 let mut request = run::request(limits, token);
                 request.source = source.map(|text| (FILE.to_owned(), text));
                 request.params = params;
-                let report = state.session.build(&request);
+                let mut report = state.session.build(&request);
+                if report.refused && request.source.is_some() {
+                    // The client has given up the source that is still there,
+                    // so the server does not use it any more.
+                    report.source = None;
+                }
                 if !report.refused && report.source.is_some() {
                     state.report = Some(report.clone());
                 }
@@ -214,16 +219,10 @@ fn built(result: Result<Option<Product>, Failure>, report: Option<&Report>) -> R
     if let Some(message) = failure.and_then(|failure| failure.message) {
         lines.push(format!("error: {message}"));
     }
-    let has_script = report.is_some_and(|report| report.source.is_some());
-    if report.is_some() && !has_script {
-        // Some clients let only people read the resources.
-        lines.push(format!("\n{}", cheat_sheet()));
-    }
     Reply {
         text: lines.join("\n"),
         is_error,
-        // A client may show the structured content alone.
-        report: report.filter(|_| has_script).map(brief::structured),
+        report: report.map(brief::structured),
         has_taken_source: report.is_some_and(|report| {
             let source = report.source.as_ref();
             !report.refused && source.is_some_and(|source| source.build == report.build)
@@ -341,17 +340,34 @@ impl Arguments {
 }
 
 impl Task {
-    /// Whether the call is meant to bring a script, as far as one can tell.
-    /// The name of the argument can be wrong.
-    pub(crate) fn may_send_source(&self) -> bool {
-        match self {
-            Self::Build(Value::Object(arguments)) => arguments
-                .iter()
-                .any(|(name, value)| name != "params" && !value.is_null()),
-            Self::Build(_) => true,
-            Self::View(_) => false,
+    pub(crate) fn arguments(&self) -> &Value {
+        let (Self::Build(arguments) | Self::View(arguments)) = self;
+        arguments
+    }
+
+    pub(crate) fn has_source(&self) -> bool {
+        matches!(self, Self::Build(arguments) if !arguments["source"].is_null())
+    }
+
+    /// Whether this is a build without any argument.
+    pub(crate) fn is_empty_build(&self) -> bool {
+        matches!(self, Self::Build(Value::Object(arguments))
+            if arguments.values().all(Value::is_null))
+    }
+}
+
+/// Whether the arguments of a refused call bring a script, also in a wrong
+/// place: a text with a line break or a call in it is for nothing else.
+pub(crate) fn may_have_source(arguments: &Value) -> bool {
+    fn has_script(value: &Value) -> bool {
+        match value {
+            Value::String(text) => text.contains(['\n', '(']),
+            Value::Array(list) => list.iter().any(has_script),
+            Value::Object(map) => map.values().any(has_script),
+            _ => false,
         }
     }
+    !arguments["source"].is_null() || has_script(arguments)
 }
 
 /// The value of a parameter, or `Some(None)` for its default.

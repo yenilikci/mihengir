@@ -1,0 +1,1 @@
+A cable spool in one piece: two round flanges with a diameter of 80 mm, each 4 mm thick, and between them a round core with a diameter of 30 mm and a length of 50 mm. A hole with a diameter of 10 mm goes through everything along the axis. The script must check its own volume with a calculation.

@@ -219,7 +219,7 @@ fn a_request_with_a_value_that_does_not_fit_changes_nothing() {
     let narrow = session.build(&request().with_param("w", mm(5.0)));
     assert_snapshot!(narrow, @r#"
     failed  build #7  0 ms  (0 nodes evaluated, 1 cached)
-    refused: a value does not fit, so the session is as it was
+    refused: a value does not fit, so nothing of this build was kept
     source part.star from build #1, with w = 60 mm
     param w = 5 mm  (default 40, min 10)
     b  solid valid  bbox 20 × 20 × 20 mm  vol 4.18879 ±2.2e-7 cm³
@@ -422,7 +422,7 @@ fn a_session_without_a_source_has_nothing_to_build() {
     let report = Session::new().build(&request().with_param("w", mm(1.0)));
     assert_snapshot!(report, @r"
     failed  build #1  0 ms  (0 nodes evaluated, 0 cached)
-    no source
+    the session has no source
     checks 0/0 pass
     error[E_NO_SOURCE]: the session has no script to build
       hint: send the source first

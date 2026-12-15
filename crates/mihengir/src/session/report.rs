@@ -59,6 +59,9 @@ pub struct Report {
     pub checks: Vec<Check>,
     /// The problems, in the order they were found.
     pub diagnostics: Vec<Diagnostic>,
+    /// The place in [`diagnostics`](Self::diagnostics) of the error that ended
+    /// the script, if it ran and one did.
+    pub ended_by: Option<usize>,
     /// What the script printed.
     pub output: String,
 }
@@ -131,6 +134,7 @@ impl Report {
             refused: evaluation.params_refused,
             stopped: evaluation.stopped,
             engine_error: evaluation.engine_error,
+            ended_by: evaluation.ended_by,
             unused_values: unused
                 .filter_map(|name| values.get(&name).map(|value| (name, *value)))
                 .collect(),
@@ -152,6 +156,7 @@ impl Report {
             refused: false,
             stopped: None,
             engine_error: false,
+            ended_by: None,
             unused_values: BTreeMap::new(),
             dropped_values: BTreeMap::new(),
             time: None,
@@ -461,7 +466,7 @@ impl Display for Report {
             None => f.write_str("  (stopped, nodes not counted)")?,
         }
         if self.refused {
-            f.write_str("\nrefused: a value does not fit, so the session is as it was")?;
+            f.write_str("\nrefused: a value does not fit, so nothing of this build was kept")?;
         }
         match &self.source {
             Some(source) => {
@@ -473,7 +478,7 @@ impl Display for Report {
                     write!(f, ", with {}", values_text(&source.values))?;
                 }
             }
-            None => f.write_str("\nno source")?,
+            None => f.write_str("\nthe session has no source")?,
         }
         if !self.unused_values.is_empty() {
             let values = values_text(&self.unused_values);

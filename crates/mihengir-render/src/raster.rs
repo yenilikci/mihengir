@@ -45,6 +45,58 @@ pub(crate) fn doubled_area([a, b, c]: [Vertex; 3]) -> i64 {
     edge(a, b, c.x, c.y)
 }
 
+/// Whether a projected triangle faces the camera, or `None` if it is so thin
+/// that the rounding of its corners to the fixed-point grid may have changed
+/// the sign of its area.
+pub(crate) fn facing(corners: [Vertex; 3]) -> Option<bool> {
+    let area = doubled_area(corners);
+    (2 * area.abs() > rounding(corners)).then_some(area > 0)
+}
+
+/// Four times the most that the rounding of the corners to the grid can
+/// change the area of a projected triangle.
+fn rounding([a, b, c]: [Vertex; 3]) -> i64 {
+    // A corner moves by at most half a step in x and y. That changes twice
+    // the area by at most half the opposite side, as |dx| + |dy|, and the
+    // moves of two corners together by at most half a step² for each pair.
+    let side = |p: Vertex, q: Vertex| (q.x - p.x).abs() + (q.y - p.y).abs();
+    side(a, b) + side(b, c) + side(c, a) + 3
+}
+
+/// Whether a triangle that faces the camera hides the mesh edge from its
+/// corner `v` to `w` next to `v`. `p` and `q` are its other corners,
+/// counter-clockwise from `v`.
+///
+/// Both start at `v`, so the triangle covers the edge there if the edge
+/// leaves `v` between `p` and `q`, and it is nearer along the whole edge if
+/// its plane is nearer at `w`. An edge on the outline of the triangle is
+/// covered as well: a hidden edge may run exactly behind a visible one.
+///
+/// If the edge is so close to the outline that the rounding to the grid may
+/// have put it on this side, the triangle may lie beside the edge on the
+/// surface, behind a sliver. Then its plane must be nearer by more than the
+/// rounding can account for.
+pub(crate) fn hides_from_corner([v, p, q]: [Vertex; 3], w: Vertex) -> bool {
+    // The triangles that `w` forms with the sides. Their areas are the
+    // weights of `q`, `p` and `v` in the depth of the plane at `w`.
+    let parts = [([v, p, w], q), ([q, v, w], p), ([p, q, w], v)];
+    if doubled_area(parts[0].0) < 0 || doubled_area(parts[1].0) < 0 {
+        return false;
+    }
+    let sum = |weight: fn([Vertex; 3]) -> i64, depth: fn(f64) -> f64| -> f64 {
+        parts
+            .iter()
+            .map(|&(part, corner)| exact(weight(part)) * depth(corner.depth - w.depth))
+            .sum()
+    };
+    let nearer = -sum(doubled_area, |depth| depth);
+    if facing(parts[0].0).is_some() && facing(parts[1].0).is_some() {
+        nearer > 0.0
+    } else {
+        2.0 * nearer > sum(rounding, f64::abs)
+    }
+}
+
 /// `n / SUBSAMPLE`, rounded down.
 fn floor_div(n: i64) -> i64 {
     n.div_euclid(SUBSAMPLE)
@@ -162,12 +214,14 @@ impl Target {
     ///
     /// A sample of the edge is visible if no triangle covers it, if the
     /// edge is strictly nearer than the triangle seen there, or if that
-    /// triangle has an end of the edge as a corner: the triangles around an
-    /// edge are where it lies on the surface, so no depth tolerance is
-    /// needed there.
+    /// triangle lies beside the edge on the surface, so that no depth
+    /// tolerance is needed there. These are the triangles with both ends of
+    /// the edge as corners, and those with one end at which no triangle
+    /// hides the edge, as `hidden` says for each end.
     pub(crate) fn edge(
         &mut self,
         ends: [u32; 2],
+        hidden: [bool; 2],
         [a, b]: [Vertex; 2],
         triangles: &[[u32; 3]],
         colour: [u8; 3],
@@ -211,9 +265,14 @@ impl Target {
                 let seen = self.triangle[sample];
                 let visible = seen == NO_TRIANGLE
                     || depth < self.depth[sample]
-                    || triangles
-                        .get(seen as usize)
-                        .is_some_and(|t| t.contains(&ends[0]) || t.contains(&ends[1]));
+                    || triangles.get(seen as usize).is_some_and(|t| {
+                        match ends.map(|end| t.contains(&end)) {
+                            [true, true] => true,
+                            [true, false] => !hidden[0],
+                            [false, true] => !hidden[1],
+                            [false, false] => false,
+                        }
+                    });
                 if visible {
                     self.colour[sample] = colour;
                     self.edge[sample] = true;
@@ -320,6 +379,7 @@ mod tests {
         let triangles = [[0, 1, 2]];
         target.edge(
             [7, 8],
+            [false; 2],
             [v(0.0, 4.0, 2.0), v(8.0, 4.0, 2.0)],
             &triangles,
             [0, 0, 0],
@@ -333,11 +393,42 @@ mod tests {
         // The same edge in front of the triangle is drawn everywhere.
         target.edge(
             [7, 8],
+            [false; 2],
             [v(0.0, 4.0, 0.5), v(8.0, 4.0, 0.5)],
             &triangles,
             [0, 0, 0],
         );
         assert!((0..8).all(|col| target.colour[3 * 8 + col] == [0, 0, 0]));
         assert!((0..8).all(|col| target.colour[4 * 8 + col] == [0, 0, 0]));
+    }
+
+    #[test]
+    fn a_triangle_hides_the_edges_behind_it_from_its_corner() {
+        let t = [v(0.0, 0.0, 1.0), v(8.0, 0.0, 1.0), v(0.0, 8.0, 1.0)];
+        // Between the two sides, behind and in front.
+        assert!(hides_from_corner(t, v(9.0, 9.0, 1.5)));
+        assert!(!hides_from_corner(t, v(9.0, 9.0, 0.5)));
+        // Exactly behind a side.
+        assert!(hides_from_corner(t, v(16.0, 0.0, 1.5)));
+        // Beside the triangle, and on the far side of the corner.
+        assert!(!hides_from_corner(t, v(8.0, -1.0, 1.5)));
+        assert!(!hides_from_corner(t, v(-8.0, -8.0, 1.5)));
+        // The plane goes on beyond the triangle: at (16, 0) it has depth 3.
+        let sloping = [v(0.0, 0.0, 1.0), v(8.0, 0.0, 2.0), v(0.0, 8.0, 1.0)];
+        assert!(hides_from_corner(sloping, v(16.0, 0.0, 3.5)));
+        assert!(!hides_from_corner(sloping, v(16.0, 0.0, 2.5)));
+    }
+
+    #[test]
+    fn the_side_of_a_sliver_is_unknown() {
+        let (a, b) = (v(0.0, 0.0, 0.0), v(8.0, 0.0, 0.0));
+        assert_eq!(facing([a, b, v(4.0, 1.0, 0.0)]), Some(true));
+        assert_eq!(facing([b, a, v(4.0, 1.0, 0.0)]), Some(false));
+        assert_eq!(facing([a, b, v(4.0, 0.0, 0.0)]), None);
+        // One step of the grid off the line, to either side.
+        let step = 1.0 / exact(SUBSAMPLE);
+        assert_eq!(facing([a, b, v(4.0, step, 0.0)]), None);
+        assert_eq!(facing([a, b, v(4.0, -step, 0.0)]), None);
+        assert_eq!(facing([a, b, v(4.0, 2.0 * step, 0.0)]), Some(true));
     }
 }
