@@ -23,6 +23,7 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use glam::DVec3;
 
@@ -90,7 +91,9 @@ pub(super) struct Region {
     pub surface: usize,
     pub positive: bool,
     pub component: usize,
-    pub tags: BTreeSet<u32>,
+    /// The tag and the centre of each of its proxy triangles. Shared, as
+    /// drafts are cloned.
+    pub pieces: Rc<Vec<(u32, DVec3)>>,
     /// Loops of edge uses: the edge and whether the loop runs along it.
     pub loops: Vec<Vec<(usize, bool)>>,
     /// The area-weighted centre of its proxy triangles, for naming.
@@ -429,11 +432,11 @@ pub(super) fn rebuild<E>(
             }
         }
         let (surface, positive) = keys[region];
-        let mut tags = BTreeSet::new();
+        let mut pieces = Vec::new();
         let (mut centre, mut weight) = (DVec3::ZERO, 0.0);
         for t in (0..count).filter(|&t| region_of[t] == region) {
-            tags.insert(mesh.tags()[t].get());
             let [a, b, c] = triangles[t].map(|i| positions[i as usize]);
+            pieces.push((mesh.tags()[t].get(), (a + b + c) / 3.0));
             let area = (b - a).cross(c - a).length() / 2.0;
             centre += (a + b + c) / 3.0 * area;
             weight += area;
@@ -448,7 +451,7 @@ pub(super) fn rebuild<E>(
             surface,
             positive,
             component: component_of[region],
-            tags,
+            pieces: Rc::new(pieces),
             loops,
             centre: if weight > 0.0 {
                 centre / weight
@@ -469,11 +472,11 @@ pub(super) fn rebuild<E>(
     }
     for region in whole {
         let (surface, positive) = keys[region];
-        let mut tags = BTreeSet::new();
+        let mut pieces = Vec::new();
         let (mut centre, mut weight) = (DVec3::ZERO, 0.0);
         for t in (0..count).filter(|&t| region_of[t] == region) {
-            tags.insert(mesh.tags()[t].get());
             let [a, b, c] = triangles[t].map(|i| positions[i as usize]);
+            pieces.push((mesh.tags()[t].get(), (a + b + c) / 3.0));
             let area = (b - a).cross(c - a).length() / 2.0;
             centre += (a + b + c) / 3.0 * area;
             weight += area;
@@ -482,7 +485,7 @@ pub(super) fn rebuild<E>(
             surface,
             positive,
             component: component_of[region],
-            tags,
+            pieces: Rc::new(pieces),
             loops: Vec::new(),
             centre: if weight > 0.0 {
                 centre / weight
@@ -1387,14 +1390,14 @@ fn merge_regions(draft: &mut Draft) -> usize {
             break;
         };
         let other = core::mem::take(&mut draft.regions[j].loops);
-        let (tags, centre, weight) = {
+        let (pieces, centre, weight) = {
             let region = &draft.regions[j];
-            (region.tags.clone(), region.centre, region.weight)
+            (Rc::clone(&region.pieces), region.centre, region.weight)
         };
         draft.regions[j].alive = false;
         let region = &mut draft.regions[i];
         region.loops.extend(other);
-        region.tags.extend(tags);
+        Rc::make_mut(&mut region.pieces).extend_from_slice(&pieces);
         let total = region.weight + weight;
         if total > 0.0 {
             region.centre = (region.centre * region.weight + centre * weight) / total;
@@ -1539,6 +1542,16 @@ fn inside_mesh(triangles: &[[u32; 3]], positions: &[DVec3], p: DVec3) -> bool {
     false
 }
 
+/// A region to number: the feature and role it claims, its place in the
+/// parameter plane, its tag, and the region.
+type Claim = (
+    crate::topo::FeatureId,
+    crate::topo::Role,
+    [f64; 2],
+    u32,
+    usize,
+);
+
 /// The origin of each region, as in the planar reconstruction (ADR 0011):
 /// the smallest origin among its sources; where several regions claim one
 /// origin, they are numbered anew by the position of their centre in the
@@ -1550,9 +1563,9 @@ fn origins(
 ) -> Result<BTreeMap<usize, FaceOrigin>, crate::boolean::rebuild::Defect> {
     let primary = |r: usize| {
         draft.regions[r]
-            .tags
+            .pieces
             .iter()
-            .map(|&t| (prepared.sources[t as usize].origin, t))
+            .map(|&(t, _)| (prepared.sources[t as usize].origin, t))
             .min()
     };
     let mut claims: BTreeMap<FaceOrigin, usize> = BTreeMap::new();
@@ -1567,27 +1580,40 @@ fn origins(
         .map(|(o, _)| (o.feature, o.role, o.ordinal))
         .collect();
     let mut result = BTreeMap::new();
-    let mut renumber = Vec::new();
+    let mut renumber: Vec<Claim> = Vec::new();
     for &r in live {
         let (origin, tag) = primary(r).ok_or(Defect::OpenBoundary)?;
         if claims[&origin] == 1 {
             result.insert(r, origin);
         } else {
             let surface = &prepared.surfaces[prepared.sources[tag as usize].surface];
-            let at = surface
-                .project(Point3::from_mm_dvec3(draft.regions[r].centre))
-                .map_or([0.0, 0.0], |f| [f.u, f.v]);
+            let at = place(surface, draft.regions[r].centre, prepared.reach());
             renumber.push((origin.feature, origin.role, at, tag, r));
         }
     }
-    renumber.sort_by(|a, b| {
+    let order = |a: &Claim, b: &Claim| {
         (a.0, a.1)
             .cmp(&(b.0, b.1))
             .then(a.2[0].total_cmp(&b.2[0]))
             .then(a.2[1].total_cmp(&b.2[1]))
             .then(a.3.cmp(&b.3))
             .then(a.4.cmp(&b.4))
-    });
+    };
+    renumber.sort_by(order);
+    // Where two centres are as close in the first parameter as they are
+    // accurate, the second decides.
+    for i in 1..renumber.len() {
+        let (before, this) = (renumber[i - 1], renumber[i]);
+        let surface = |claim: &Claim| prepared.sources[claim.3 as usize].surface;
+        if (before.0, before.1, surface(&before)) == (this.0, this.1, surface(&this)) {
+            let [a, b] = [before.2[0], this.2[0]]
+                .map(|u| prepared.surfaces[surface(&this)].point(u, this.2[1]));
+            if a.distance(b).mm() <= prepared.reach() {
+                renumber[i].2[0] = before.2[0];
+            }
+        }
+    }
+    renumber.sort_by(order);
     for (feature, role, _, _, r) in renumber {
         let ordinal = (0..=u32::MAX)
             .find(|&o| !reserved.contains(&(feature, role, o)))
@@ -1603,6 +1629,36 @@ fn origins(
         );
     }
     Ok(result)
+}
+
+/// Where `centre` lies in the parameter plane of `surface`, for numbering. It
+/// is as accurate as the proxies, to `reach` millimetres. So where it is that
+/// close to a seam, where rounding decides between the start and the end of
+/// the period, or to the axis, where every angle fits, the start counts.
+fn place(surface: &Surface, centre: DVec3, reach: f64) -> [f64; 2] {
+    let Ok(foot) = surface.project(Point3::from_mm_dvec3(centre)) else {
+        return [0.0, 0.0];
+    };
+    let mut at = [foot.u, foot.v];
+    for (k, domain) in [surface.domain_u(), surface.domain_v()]
+        .into_iter()
+        .enumerate()
+    {
+        let Some(period) = domain.period() else {
+            continue;
+        };
+        let mut across = at;
+        across[k] += period / 2.0;
+        let [here, there] = [at, across].map(|[u, v]| surface.point(u, v).to_mm_dvec3());
+        let axis = here.midpoint(there);
+        let radius = (centre - axis).dot((here - axis).normalize_or_zero());
+        let turn = at[k] - domain.start();
+        let angle = turn.min(period - turn) / period * core::f64::consts::TAU;
+        if angle * radius <= reach {
+            at[k] = domain.start();
+        }
+    }
+    at
 }
 
 /// Collects the body, not yet checked: one solid per outer shell, with its
@@ -1716,7 +1772,7 @@ mod tests {
                 surface: 0,
                 positive: true,
                 component: 0,
-                tags: BTreeSet::new(),
+                pieces: Rc::default(),
                 loops: (0..count).map(|e| vec![(e, true)]).collect(),
                 centre: DVec3::ZERO,
                 weight: 1.0,

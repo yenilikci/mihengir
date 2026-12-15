@@ -2,13 +2,15 @@
 //! same height crosses a rod, and each side of the rod becomes a face.
 
 use core::f64::consts::{FRAC_PI_2, PI, TAU};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 
+use glam::DVec3;
 use mihengir_kernel::boolean::{BooleanOp, boolean};
+use mihengir_kernel::geom::Surface;
 use mihengir_kernel::math::{Angle, Area, Length, RigidTransform, UnitVector3, Vector3};
 use mihengir_kernel::mesh::{TessellationSettings, tessellate};
-use mihengir_kernel::ops::{cuboid, cylinder};
+use mihengir_kernel::ops::{cone, cuboid, cylinder, sphere, torus};
 use mihengir_kernel::props::mass_properties;
 use mihengir_kernel::tol::{self, ChordDeviation};
 use mihengir_kernel::topo::{Body, FaceOrigin, FeatureId};
@@ -176,4 +178,237 @@ fn a_hole_stays_in_its_patch() -> Fallible<()> {
 
 fn measure(body: &Body) -> Fallible<f64> {
     Ok(mass_properties(body)?.volume.value.mm3())
+}
+
+/// A box from `low` to `high`.
+fn block(feature: u64, low: [f64; 3], high: [f64; 3]) -> Fallible<Body> {
+    let [x, y, z] = [0, 1, 2].map(|k| MM(high[k] - low[k]));
+    let body = cuboid(FeatureId::new(feature), x, y, z)?;
+    Ok(
+        body.transformed(RigidTransform::translation(Vector3::from_mm(
+            low[0], low[1], low[2],
+        ))),
+    )
+}
+
+/// The centre of each face that `on` accepts by its surface and its centre, by
+/// the number of its feature and its ordinal.
+fn centres(
+    body: &Body,
+    on: impl Fn(&Surface, DVec3) -> bool,
+) -> Fallible<BTreeMap<(u64, u32), [f64; 3]>> {
+    let tessellation = tessellate(body, &TessellationSettings::new(ChordDeviation::PREVIEW))?;
+    let mesh = tessellation.mesh();
+    let mut sums: BTreeMap<u32, (DVec3, f64)> = BTreeMap::new();
+    for (corners, tag) in mesh.triangles().iter().zip(mesh.tags()) {
+        let [a, b, c] = corners.map(|i| mesh.positions()[i as usize].to_mm_dvec3());
+        let area = (b - a).cross(c - a).length();
+        let sum = sums.entry(tag.get()).or_default();
+        sum.0 += (a + b + c) / 3.0 * area;
+        sum.1 += area;
+    }
+    let mut centres = BTreeMap::new();
+    for (id, face) in body.faces() {
+        let (sum, area) = sums[&id.get()];
+        let centre = sum / area;
+        let surface = body.surfaces().get(face.surface()).ok_or("no surface")?;
+        if on(surface, centre) {
+            let origin = face.origin();
+            let key = (origin.feature.get(), origin.ordinal);
+            centres.insert(key, centre.to_array());
+        }
+    }
+    Ok(centres)
+}
+
+/// Whether a face with this centre lies in the plane y = 0.
+fn at_front(surface: &Surface, centre: DVec3) -> bool {
+    matches!(surface, Surface::Plane(_)) && centre.y.abs() <= tol::LINEAR_RESOLUTION.mm()
+}
+
+/// Each part of a face is named after the faces that cover it. A rail joins
+/// the fronts of two arms in the proxy, by a strip above the rod between
+/// them, and is hidden in them.
+#[test]
+fn each_part_has_the_origin_of_its_own_face() -> Fallible<()> {
+    for [left, middle, right] in [[1, 2, 3], [3, 2, 1], [2, 3, 1]] {
+        let arms = [
+            block(left, [-30.0, 0.0, 0.0], [-5.0, 10.0, H])?,
+            moved(&cylinder(FeatureId::new(middle), MM(R), MM(H))?, 0.0, H),
+            block(right, [5.0, 0.0, 0.0], [30.0, 10.0, H])?,
+        ];
+        let arms = union(&arms)?;
+        let rail = block(4, [-20.0, 0.0, 4.0], [20.0, 3.0, H])?;
+        for parts in [[&arms, &rail], [&rail, &arms]] {
+            let body = union(&parts.map(Clone::clone))?;
+            let found = centres(&body, at_front)?;
+            assert_eq!(found.len(), 2, "{found:?}");
+            assert!(
+                found[&(left, 0)][0] < -5.0,
+                "{left} {middle} {right}: {found:?}"
+            );
+            assert!(
+                found[&(right, 0)][0] > 5.0,
+                "{left} {middle} {right}: {found:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The patches of a round face are numbered by the angle of their centres,
+/// and then along the axis. Rounding does not decide, where a patch lies
+/// across the seam or two lie at one angle.
+#[test]
+fn patches_are_numbered_by_place() -> Fallible<()> {
+    let z = [0.0, 0.0, 1.0];
+    for step in 0..6 {
+        let turn = 0.7 * f64::from(step);
+        let place = |body: &Body| -> Fallible<Body> {
+            Ok(moved(&turned(body, z, turn)?, 13.7 * f64::from(step), 2.0))
+        };
+        // The angle and height of a face of the rod, in the rod's own frame.
+        let local = |at: [f64; 3]| {
+            let (x, y) = (at[0] - 13.7 * f64::from(step), at[1] - 2.0);
+            let angle = libm::atan2(y, x) - turn;
+            (libm::cos(angle), at[2])
+        };
+        let side = |s: &Surface, _: DVec3| matches!(s, Surface::Cylinder(_) | Surface::Cone(_));
+        // Along y, so that the patches lie at 0 and half a turn.
+        let along = block(1, [-2.0, -30.0, 0.0], [2.0, 30.0, H])?;
+        let across = block(3, [-12.0, -12.0, 2.0], [12.0, 12.0, 3.0])?;
+        let crossed = union(&[along.clone(), across])?;
+        let pointed = cone(ROD, MM(R), MM(0.7 * R), MM(H))?;
+        for (tool, bar, levels) in [
+            (rod(R)?, &along, 1),
+            (pointed, &along, 1),
+            (rod(R)?, &crossed, 2),
+        ] {
+            let (tool, bar) = (place(&tool)?, place(bar)?);
+            for parts in [[&tool, &bar], [&bar, &tool]] {
+                let found = centres(&union(&parts.map(Clone::clone))?, side)?;
+                assert_eq!(found.len(), 2 * levels, "{found:?}");
+                let places: Vec<(f64, f64)> = found.values().map(|&at| local(at)).collect();
+                for (k, &(cosine, height)) in places.iter().enumerate() {
+                    let at_start = k < levels;
+                    assert_eq!(cosine > 0.0, at_start, "turn {turn}, face {k}: {places:?}");
+                    if k % levels > 0 {
+                        assert!(
+                            height > places[k - 1].1,
+                            "turn {turn}, face {k}: {places:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // Rings around the axis have no angle, and are numbered along it.
+    for step in 0..6 {
+        let (r, z) = (2.0 + 0.7 * f64::from(step), 4.0 + 3.0 * f64::from(step));
+        let shaft = cylinder(ROD, MM(r), MM(30.0))?;
+        let collar = cylinder(BAR, MM(r + 3.0), MM(H))?
+            .transformed(RigidTransform::translation(Vector3::from_mm(0.0, 0.0, z)));
+        for parts in [[&shaft, &collar], [&collar, &shaft]] {
+            let found = centres(&union(&parts.map(Clone::clone))?, |s, _| {
+                matches!(s, Surface::Cylinder(_))
+            })?;
+            assert!(
+                found[&(2, 0)][2] < found[&(2, 1)][2],
+                "radius {r}: {found:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A bar of the same height crosses a cone, and a ball and a ring cut to that
+/// height: each leaves two patches of every round face.
+#[test]
+fn other_round_faces_fall_into_parts() -> Fallible<()> {
+    let slab = block(5, [-20.0, -20.0, 0.0], [20.0, 20.0, H])?;
+    let raised = |body: Body| {
+        body.transformed(RigidTransform::translation(Vector3::from_mm(
+            0.0,
+            0.0,
+            H / 2.0,
+        )))
+    };
+    let cut = |body: Body| -> Fallible<Body> {
+        Ok(boolean(&raised(body), &slab, BooleanOp::Intersection)?.into_body())
+    };
+    let bar = bar(60.0, 4.0)?;
+    for (name, round, patches) in [
+        ("cone", cone(ROD, MM(R), MM(0.6 * R), MM(H))?, 2),
+        ("ball", cut(sphere(ROD, MM(R))?)?, 2),
+        ("ring", cut(torus(ROD, MM(R), MM(3.0))?)?, 4),
+    ] {
+        let both = boolean(&round, &bar, BooleanOp::Intersection)
+            .map_err(|e| format!("{name}: {e}"))?
+            .into_body();
+        let volume = measure(&round)? + measure(&bar)? - measure(&both)?;
+        for parts in [[&round, &bar], [&bar, &round]] {
+            let body = union(&parts.map(Clone::clone)).map_err(|e| format!("{name}: {e}"))?;
+            let curved = |s: &Surface, _: DVec3| !matches!(s, Surface::Plane(_));
+            let found = centres(&body, curved)?;
+            assert_eq!(found.len(), patches, "{name}: {found:?}");
+            assert!(found.keys().all(|key| key.0 == 2), "{name}: {found:?}");
+            verify(&body, volume, body.faces().count()).map_err(|e| format!("{name}: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// A patch that lies in a hole of another patch of its face. A raised frame
+/// parts the front of a plate, up to a window in the frame's way; a rail
+/// hidden in the plate, flush with the window's sill, joins the two in the
+/// proxy.
+#[test]
+fn a_patch_lies_in_a_hole_of_another() -> Fallible<()> {
+    let take = |body: &Body, tool: &Body| -> Fallible<Body> {
+        Ok(boolean(body, tool, BooleanOp::Difference)?.into_body())
+    };
+    let window = block(5, [5.0, -9.0, 0.0], [9.0, 9.0, 6.0])?;
+    let frame = block(2, [-9.0, -2.0, -9.0], [9.0, 1.0, 9.0])?;
+    let frame = take(&frame, &block(6, [-5.0, -9.0, -5.0], [5.0, 9.0, 5.0])?)?;
+    let frame = take(&frame, &window)?;
+    let plate = take(&block(1, [-20.0, 0.0, -20.0], [20.0, 4.0, 20.0])?, &window)?;
+    // The inner patch comes from another body.
+    let plate = take(&plate, &block(8, [-5.0, -9.0, -5.0], [5.0, 9.0, 5.0])?)?;
+    let inner = block(7, [-5.0, 0.0, -5.0], [5.0, 4.0, 5.0])?;
+    // With a hole of its own, which lies in both patches' outer loops.
+    let drill = cylinder(FeatureId::new(3), MM(1.0), MM(40.0))?;
+    let drill = moved(&turned(&drill, [1.0, 0.0, 0.0], FRAC_PI_2)?, -2.0, 20.0)
+        .transformed(RigidTransform::translation(Vector3::from_mm(0.0, 0.0, 2.0)));
+    let plate = take(&union(&[plate, frame, inner])?, &drill)?;
+    let rail = block(9, [2.0, 0.0, -3.0], [12.0, 3.0, 0.0])?;
+    let raised = 18.0 * 18.0 - 10.0 * 10.0 - 4.0 * 6.0;
+    let volume = (40.0 * 40.0 - 4.0 * 6.0) * 4.0 + 2.0 * raised - 4.0 * PI;
+    for parts in [[&plate, &rail], [&rail, &plate]] {
+        let body = union(&parts.map(Clone::clone))?;
+        verify(&body, volume, plate.faces().count())?;
+        let found = centres(&body, at_front)?;
+        assert_eq!(found.keys().copied().collect::<Vec<_>>(), [(1, 0), (7, 0)]);
+    }
+    Ok(())
+}
+
+/// A groove right through a rod leaves two faces of its side, numbered as
+/// those beside a bar.
+#[test]
+fn a_difference_splits_a_face() -> Fallible<()> {
+    let groove = block(1, [-2.0, -30.0, 2.0], [2.0, 30.0, H])?;
+    let deep = block(1, [-2.0, -30.0, 0.0], [2.0, 30.0, H])?;
+    let side = |s: &Surface, _: DVec3| matches!(s, Surface::Cylinder(_));
+    let grooved = boolean(&rod(R)?, &groove, BooleanOp::Difference)?.into_body();
+    verify(&grooved, PI * R * R * H - 3.0 * strip(2.0), 7)?;
+    assert_eq!(centres(&grooved, side)?.len(), 1);
+    let halves = boolean(&rod(R)?, &deep, BooleanOp::Difference)?.into_body();
+    verify(&halves, PI * R * R * H - H * strip(2.0), 8)?;
+    let found = centres(&halves, side)?;
+    assert_eq!(found.len(), 2);
+    assert!(
+        found[&(2, 0)][0] > 0.0 && found[&(2, 1)][0] < 0.0,
+        "{found:?}"
+    );
+    Ok(())
 }

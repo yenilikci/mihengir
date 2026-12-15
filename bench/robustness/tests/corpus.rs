@@ -156,7 +156,7 @@ const CURVED_CI_CASES: u64 = 10;
 
 /// The hash of every output of the curved CI subset, identical on every
 /// platform.
-const CURVED_CI_HASH: u64 = 0xE3FE_D221_B7B7_9618;
+const CURVED_CI_HASH: u64 = 0x83CF_3513_070E_768C;
 
 #[test]
 fn curved_ci_subset_is_exact_with_the_pinned_output() {
