@@ -1,0 +1,13 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: check(stringify! (countersunk_plate))
+---
+ok  build #1  0 ms  (23 nodes evaluated, 0 cached)
+source countersunk_plate.star from build #1, with default parameters
+param x = 80 mm  (default 80, min 40, max 200)
+param y = 50 mm  (default 50, min 40, max 200)
+param t = 6 mm  (default 6, min 4, max 20)
+plate (stainless_steel_304)  solid valid  bbox 80 × 50 × 6 mm  vol 23.0813 ±4.8e-5 cm³  mass 182 g
+  from (-40, -25, -3) to (40, 25, 3) mm
+  faces 14: 4 cone, 4 cylinder, 6 plane   edges 32
+checks 1/1 pass

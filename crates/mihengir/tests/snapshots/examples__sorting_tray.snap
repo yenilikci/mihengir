@@ -1,0 +1,13 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: check(stringify! (sorting_tray))
+---
+ok  build #1  0 ms  (29 nodes evaluated, 0 cached)
+source sorting_tray.star from build #1, with default parameters
+param rows = 3  (default 3, min 1, max 5)
+param columns = 4  (default 4, min 1, max 6)
+param pocket = 24 mm  (default 24, min 10, max 40)
+tray (petg)  solid valid  bbox 106 × 80 × 16.6 mm  vol 37.088 ±3e-13 cm³  mass 47.1 g
+  from (-53, -40, -8.3) to (53, 40, 8.3) mm
+  faces 66: 66 plane   edges 156
+checks 2/2 pass

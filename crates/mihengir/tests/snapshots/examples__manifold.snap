@@ -1,0 +1,13 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: check(stringify! (manifold))
+---
+ok  build #1  0 ms  (15 nodes evaluated, 0 cached)
+source manifold.star from build #1, with default parameters
+param ports = 3  (default 3, min 1, max 5)
+param gallery_d = 14 mm  (default 14, min 11, max 20)
+param port_d = 8 mm  (default 8, min 4, max 10)
+manifold (aluminium_7075)  solid valid  bbox 80 × 32 × 32 mm  vol 68.2027 ±3.7e-5 cm³  mass 192 g
+  from (-40, -16, -16) to (40, 16, 16) mm
+  faces 10: 4 cylinder, 6 plane   edges 24
+checks 3/3 pass

@@ -63,7 +63,7 @@ fn a_report_shows_the_parts_and_the_checks() {
     ok  build #1  0 ms  (14 nodes evaluated, 0 cached)
     source bracket.star from build #1, with default parameters
     param width = 40 mm  (default 40, min 30, max 120)
-    param t = 4 mm  (default 4, min 2, max 10)
+    param t = 4 mm  (default 4, min 2, max 6)
     bracket (aluminium_6061)  solid valid  bbox 40 × 20 × 25 mm  vol 4.68993 ±3.8e-6 cm³  mass 12.7 g
       from (-20, -10, -2) to (20, 10, 23) mm
       faces 10: 2 cylinder, 8 plane   edges 24
@@ -99,7 +99,7 @@ fn a_report_shows_the_parts_and_the_checks() {
         },
         {
           "default": 4.0,
-          "max": 10.0,
+          "max": 6.0,
           "min": 2.0,
           "name": "t",
           "unit": "mm",

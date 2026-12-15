@@ -1,0 +1,13 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: report
+---
+ok  build #1  0 ms  (9 nodes evaluated, 0 cached)
+source hex_standoff.star from build #1, with default parameters
+param flats = 10 mm  (default 10, min 8, max 24)
+param length = 20 mm  (default 20, min 3, max 60)
+param hole = 4.3 mm  (default 4.3, min 2, max 5)
+standoff (brass_c36000)  solid valid  bbox 10 × 11.547005 × 20 mm  vol 1.44161 ±6e-7 cm³  mass 12.3 g
+  from (-5, -5.773503, -10) to (5, 5.773503, 10) mm
+  faces 9: 1 cylinder, 8 plane   edges 21
+checks 2/2 pass

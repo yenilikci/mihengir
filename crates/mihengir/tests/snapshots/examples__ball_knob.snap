@@ -1,0 +1,12 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: check(stringify! (ball_knob))
+---
+ok  build #1  0 ms  (10 nodes evaluated, 0 cached)
+source ball_knob.star from build #1, with default parameters
+param d = 30 mm  (default 30, min 20, max 50)
+param hole = 6 mm  (default 6, min 3, max 8)
+knob (pom_homopolymer)  solid valid  bbox 30 × 30 × 37 mm  vol 14.5745 ±2e-5 cm³  mass 20.7 g
+  from (-15, -15, -22) to (15, 15, 15) mm
+  faces 5: 2 cylinder, 2 plane, 1 sphere   edges 7
+checks 2/2 pass

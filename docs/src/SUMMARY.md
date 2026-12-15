@@ -15,6 +15,7 @@
 - [Reference](reference/README.md)
   - [Cheat sheet](reference/cheat-sheet.md)
   - [Builtins](reference/builtins.md)
+  - [Examples](reference/examples.md)
 
 # Explanation
 

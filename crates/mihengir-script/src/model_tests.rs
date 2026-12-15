@@ -1050,7 +1050,10 @@ fn the_bracket_builds_and_meets_its_expectations() {
             .iter()
             .all(|check| check.passed == Some(true))
     );
-    let wide = run_with(BRACKET, &with_params(&[("width", 60.0, Dimension::LENGTH)]));
+    // The volume of the default width does not fit another one.
+    let fixed = BRACKET.replace("approx(volume,", "approx(4689.93*mm3,");
+    assert_ne!(fixed, BRACKET);
+    let wide = run_with(&fixed, &with_params(&[("width", 60.0, Dimension::LENGTH)]));
     assert_eq!(code(&wide), codes::EXPECTATION_FAILED);
     let measured = &wide.diagnostics[0].measured[0];
     assert!((measured.value - 6289.93).abs() < 0.01, "{measured:?}");

@@ -1,0 +1,12 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: check(stringify! (flange))
+---
+ok  build #1  0 ms  (24 nodes evaluated, 0 cached)
+source flange.star from build #1, with default parameters
+param bolts = 6  (default 6, min 3, max 12)
+param bore = 20 mm  (default 20, min 8, max 30)
+flange (stainless_steel_304)  solid valid  bbox 80 × 80 × 35 mm  vol 66.8688 ±3.9e-7 cm³  mass 528 g
+  from (-40, -40, -5) to (40, 40, 30) mm
+  faces 12: 9 cylinder, 3 plane   edges 27
+checks 2/2 pass

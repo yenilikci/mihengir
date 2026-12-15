@@ -1,0 +1,14 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: check(stringify! (flat_belt_pulley))
+---
+ok  build #1  0 ms  (27 nodes evaluated, 0 cached)
+source flat_belt_pulley.star from build #1, with default parameters
+param rim_d = 90 mm  (default 90, min 80, max 160)
+param belt_w = 20 mm  (default 20, min 12, max 40)
+param bore = 10 mm  (default 10, min 5, max 14)
+param holes = 5  (default 5, min 3, max 6)
+pulley (aluminium_6061)  solid valid  bbox 90 × 90 × 45 mm  vol 67.5788 ±4.5e-7 cm³  mass 182 g
+  from (-45, -45, -22.5) to (45, 45, 22.5) mm
+  faces 17: 11 cylinder, 6 plane   edges 33
+checks 2/2 pass

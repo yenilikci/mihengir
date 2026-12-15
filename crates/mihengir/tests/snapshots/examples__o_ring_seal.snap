@@ -1,0 +1,15 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: check(stringify! (o_ring_seal))
+---
+ok  build #1  0 ms  (13 nodes evaluated, 0 cached)
+source o_ring_seal.star from build #1, with default parameters
+param ring_r = 17 mm  (default 17, min 10, max 20)
+param cord = 3 mm  (default 3, min 1.5, max 4)
+cover (stainless_steel_316)  solid valid  bbox 56 × 56 × 8 mm  vol 18.7307 ±2.6e-5 cm³  mass 150 g
+  from (-28, -28, -4) to (28, 28, 4) mm
+  faces 7: 3 cylinder, 4 plane   edges 9
+o_ring  solid valid  bbox 37 × 37 × 3 mm  vol 0.755025 ±2.8e-7 cm³
+  from (-18.5, -18.5, 1.75) to (18.5, 18.5, 4.75) mm
+  faces 1: 1 torus   edges 0
+checks 3/3 pass
