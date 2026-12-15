@@ -328,6 +328,12 @@ pub static CODES: &[CodeInfo] = &[
         CHECK_BODY,
     ),
     entry(
+        "E_EMPTY_BODY",
+        "empty solid",
+        "The bounding box of a solid without any material was asked for.",
+        "Check the operations that make the solid: a cut may remove all of it, or an intersection have nothing in common.",
+    ),
+    entry(
         "E_EMPTY_LOOP",
         "face boundary without edges",
         "A boundary loop has no edge.",

@@ -33,10 +33,12 @@
 //! on their faces' surfaces only within [`tol::LINEAR_RESOLUTION`], so the
 //! solid itself is known only within [`tol::volume_resolution`] of its area.
 
+mod bounds;
 mod integrate;
 
 use glam::DVec3;
 
+pub use self::bounds::{BoundingBox, bounding_box};
 use self::integrate::{AREA, COMPONENTS, FIRST, Integral, SECOND, VOLUME, integrate};
 use crate::geom::GeomError;
 use crate::math::{Area, Interval, Length, MathError, Point3, Volume};
@@ -131,6 +133,9 @@ pub enum PropsError {
         /// The computed volume.
         volume: Volume,
     },
+    /// The body has no faces, so it has no extent.
+    #[error("the body is empty")]
+    EmptyBody,
     /// The body refers to a missing entity.
     #[error(transparent)]
     Topology(#[from] TopoError),
@@ -152,6 +157,7 @@ impl PropsError {
             Self::NonFinite { .. } => "E_NON_FINITE_INTEGRAND",
             Self::BudgetExceeded { .. } => "E_INTEGRATION_BUDGET_EXCEEDED",
             Self::ZeroVolume { .. } => "E_ZERO_VOLUME",
+            Self::EmptyBody => "E_EMPTY_BODY",
             Self::Topology(error) => error.code(),
             Self::Geometry(error) => error.code(),
             Self::Math(error) => error.code(),

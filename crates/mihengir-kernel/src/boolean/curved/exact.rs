@@ -173,9 +173,9 @@ pub(super) struct ExactFace {
 
 /// A body as exact faces for classification.
 #[derive(Clone, Debug)]
-pub(super) struct ExactSolid {
-    pub faces: Vec<ExactFace>,
-    pub edges: Vec<ExactEdge>,
+pub(crate) struct ExactSolid {
+    pub(super) faces: Vec<ExactFace>,
+    pub(super) edges: Vec<ExactEdge>,
     pub lo: DVec3,
     pub hi: DVec3,
 }
@@ -276,6 +276,27 @@ impl ExactSolid {
             lo,
             hi,
         })
+    }
+
+    /// The faces of `body` for [`Self::face_holds`] alone, without boxes.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    pub fn trims(body: &Body) -> Result<Self, FaceId> {
+        let everywhere = (DVec3::NEG_INFINITY, DVec3::INFINITY);
+        Self::new(body, &vec![everywhere; body.faces().count()])
+    }
+
+    /// Whether `p`, a point on the surface of the `face`-th face, lies inside
+    /// the face: `None` if it lies within the membership tolerance of an edge,
+    /// or the face's loops do not tell.
+    pub fn face_holds(&self, face: usize, p: DVec3) -> Option<bool> {
+        let face = self.faces.get(face)?;
+        if face.whole && !face.loops.is_empty() {
+            return None;
+        }
+        face.contains(self, p)
     }
 
     /// Whether `p` lies inside the solid: `None` if it lies within the
