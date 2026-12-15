@@ -28,6 +28,8 @@ struct Entry {
     text: String,
     /// The limit that ended the build early, or `null`.
     stopped: Value,
+    /// Whether the engine made a mistake, or `null` without a report.
+    engine_error: Value,
     /// `checks` and `diagnostics` of the report, or `null` without one.
     checks: Value,
     diagnostics: Value,
@@ -41,6 +43,7 @@ impl Entry {
             exit: exit as u8,
             text: String::new(),
             stopped: Value::Null,
+            engine_error: Value::Null,
             checks: Value::Null,
             diagnostics: Value::Null,
             message: Some(message.into()),
@@ -54,6 +57,7 @@ impl Entry {
             exit: u8::try_from(value["exit_code"].as_u64()?).ok()?,
             text: value["text"].as_str()?.to_owned(),
             stopped: value["stopped"].take(),
+            engine_error: value["engine_error"].take(),
             checks: value["checks"].take(),
             diagnostics: value["diagnostics"].take(),
             message: value["message"].as_str().map(str::to_owned),
@@ -99,6 +103,7 @@ pub(crate) fn one(name: String, limits: LimitArgs) -> Result<(), Failure> {
         "message": message,
         "text": text.unwrap_or_default(),
         "stopped": report["stopped"].take(),
+        "engine_error": report["engine_error"].take(),
         "checks": report["checks"].take(),
         "diagnostics": report["diagnostics"].take(),
     });
@@ -139,6 +144,7 @@ pub(crate) fn all(scripts: &[PathBuf], limits: LimitArgs, json: bool) -> Result<
                 "exit_code": entry.exit,
                 "message": entry.message,
                 "stopped": entry.stopped,
+                "engine_error": entry.engine_error,
                 "checks": entry.checks,
                 "diagnostics": entry.diagnostics,
             }));

@@ -45,7 +45,7 @@ Results go to the standard output, everything else to the standard error.
 
 ## Results and messages
 
-`build`, `view` and `export` print the report of the build; for `check` see [below](#check). With `--json` it has the same content as JSON. `view` and `export` add what they wrote: a last line in the text, and the field `written` in JSON, which is `null` if there is no file. Reports also go to the standard output if the build failed, so a caller always finds them in the same place. `stopped` in JSON, and the line `stopped early` in the text, name the limit that ended a build, also if there were too many errors to list its own. `engine_error` in JSON, and the line `engine error` in the text, say that the engine made a mistake; the code is then 101. In JSON, control characters, characters without a width and those that change the writing direction are written as `\u` sequences. The standard error has only problems that the report does not know, such as a file that cannot be written. If the process had to end inside a step that cannot be interrupted, there may be no report at all.
+`build`, `view` and `export` print the report of the build; for `check` see [below](#check). With `--json` it has the same content as JSON. `view` and `export` add what they wrote: a last line in the text, and the field `written` in JSON, which is `null` if there is no file. Reports also go to the standard output if the build failed, so a caller always finds them in the same place. `stopped` in JSON, and the line `stopped early` in the text, name the limit that ended a build, also if there were too many errors to list its own. `engine_error` in JSON, and the line `engine error` in the text, say that the engine made a mistake; the code is then 101. In JSON, control characters, marks of the writing direction and invisible characters, such as the zero-width space, variation selectors and tags, are written as `\u` sequences. The standard error has only problems that the report does not know, such as a file that cannot be written. If the process had to end inside a step that cannot be interrupted, there may be no report at all.
 
 ## Exit codes
 
@@ -111,7 +111,7 @@ error[E_EXPECTATION_FAILED]: wall thickness: the value is not as expected
 checked 2 scripts: 1 ok, 1 failed
 ```
 
-Nothing that happens to one script keeps the others from being checked. Each has a process of its own, so the limits count for each script, also if its process has to be ended. The last line has the totals, and the exit code is the most serious one of all scripts. Reading a script counts towards its time limit. Ctrl-C ends the check: the script that is being checked and those after it count as stopped.
+Nothing that happens to one script keeps the others from being checked. Each has a process of its own, so the limits count for each script, also if its process has to be ended. The last line has the totals, and the exit code is the most serious one of all scripts. Reading a script counts towards its time limit. Do not run two commands at the same time that read one file as their shared standard input: they can disturb each other. Ctrl-C ends the check: the script that is being checked and those after it count as stopped.
 
 | State | Code | |
 |---|---|---|
@@ -121,7 +121,7 @@ Nothing that happens to one script keeps the others from being checked. Each has
 | `stopped` | 4 | A limit or an interruption |
 | `crashed` | 101 | The engine has a bug, or the operating system ended the process, for example for its use of memory |
 
-With `--json` there is one document at the end. `files` has an entry for each script in the order of the arguments, with `file`, `state`, `exit_code`, `message`, `stopped`, `checks` and `diagnostics`; the last three are those of the report, or `null` if there is none. `totals` has the number of scripts in each state, `exit_code` the one of the command, and `ok` whether all are ok. A script that cannot be read is part of the result, so `check` reports it on the standard output.
+With `--json` there is one document at the end. `files` has an entry for each script in the order of the arguments, with `file`, `state`, `exit_code`, `message`, `stopped`, `engine_error`, `checks` and `diagnostics`; the last four are those of the report, or `null` if there is none. `totals` has the number of scripts in each state, `exit_code` the one of the command, and `ok` whether all are ok. A script that cannot be read is part of the result, so `check` reports it on the standard output.
 
 ## view
 

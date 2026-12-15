@@ -4,7 +4,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::run::{interrupted, is_stdin};
+use crate::run::interrupted;
 use crate::{Exit, Failure, shown};
 
 /// Fails if there is something at `path`, also a link that leads nowhere.
@@ -16,19 +16,16 @@ pub(crate) fn check_free(path: &Path) -> Result<(), Failure> {
     }
 }
 
-/// Fails if `path` is the script itself, also through a link or as the
-/// standard input.
+/// Fails if `path` is the script itself, also through a link. A file that the
+/// standard input reads counts as the script whatever the script is called:
+/// names such as `/dev/stdin` do not always show which file they stand for.
 pub(crate) fn check_other(path: &Path, script: &Path) -> Result<(), Failure> {
-    let is_same = if is_stdin(script) {
-        is_input(path)
-    } else {
-        // Whatever cannot be found is not the same, or fails later.
-        match (fs::canonicalize(path), fs::canonicalize(script)) {
-            (Ok(path), Ok(script)) => path == script || is_same_file(&path, &script),
-            _ => false,
-        }
+    // Whatever cannot be found is not the same, or fails later.
+    let is_script = match (fs::canonicalize(path), fs::canonicalize(script)) {
+        (Ok(path), Ok(script)) => path == script || is_same_file(&path, &script),
+        _ => false,
     };
-    if is_same {
+    if is_script || is_input(path) {
         let message = format!("the output file `{}` is the script", shown(path));
         return Err(Failure::new(Exit::Usage, message));
     }

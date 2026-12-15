@@ -17,13 +17,11 @@ const CUBE: &str = "a = param('a', 10*mm, max=50*mm)\npart('cube', box(a, a, a))
 
 const TWO: &str = "part('ball', sphere(r=3))\npart('cube', box(1, 2, 3))\n";
 
-/// Turns a number of 13 million bits into decimal text. That is one step, and
-/// takes far longer than any time limit here.
-const ENDLESS: &str =
-    "x = 3\nfor i in range(23):\n    x = x * x\nprint(len(str(x)))\npart('a', box(1, 1, 1))\n";
+/// Reads a number of ten million digits. That is one step, and takes minutes
+/// also where the dependencies are optimized.
+const ENDLESS: &str = "print(int('9' * 10000000) > 1)\npart('a', box(1, 1, 1))\n";
 
-/// At the default tolerance, its mesh has 100,000 triangles and takes several
-/// seconds in a debug build.
+/// At the default tolerance, its mesh has 100,000 triangles.
 const RING: &str = "part('ring', torus(30, 10))";
 
 /// A new folder, with a name that is easy to get wrong.
@@ -434,7 +432,16 @@ fn a_parameter_that_does_not_fit_gives_2_and_the_report() {
 fn the_time_limit_holds_for_meshes() {
     let folder = Folder::new("late");
     folder.put("ring.star", RING);
-    let args = ["export", "ring.star", "-o", "a.stl", "--time-limit", "0.5"];
+    let args = [
+        "export",
+        "ring.star",
+        "-o",
+        "a.stl",
+        "--tolerance",
+        "0.001",
+        "--time-limit",
+        "0.5",
+    ];
     let (code, report, errors) = folder.run(&args);
     assert_eq!(code, 4, "{report}{errors}");
     assert_eq!(folder.names(), ["cube.star", "ring.star"]);
@@ -476,6 +483,7 @@ fn a_limit_counts_after_more_errors_than_a_report_lists() {
     let json = folder.run(&["check", "many.star", "--json"]).1;
     let json: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(json["files"][0]["stopped"], "steps");
+    assert_eq!(json["files"][0]["engine_error"], false);
     assert_eq!(json["exit_code"], 4);
 }
 
@@ -616,13 +624,13 @@ fn the_standard_input_is_never_the_output() {
     let folder = Folder::new("input");
     folder.put("a.stl", CUBE);
     let input = || fs::File::open(folder.0.join("a.stl")).unwrap();
-    let mut command = folder.command(&["export", "-", "-o", "a.stl", "--force"]);
-    let (code, _, errors) = text(&command.stdin(input()).output().unwrap());
-    assert_eq!(
-        (code, errors.as_str()),
-        (2, "error: the output file `a.stl` is the script\n")
-    );
-    assert_eq!(fs::read(folder.0.join("a.stl")).unwrap(), CUBE.as_bytes());
+    for name in ["-", "/dev/stdin", "/dev/fd/0"] {
+        let mut command = folder.command(&["export", name, "-o", "a.stl", "--force"]);
+        let (code, _, errors) = text(&command.stdin(input()).output().unwrap());
+        let message = "error: the output file `a.stl` is the script\n";
+        assert_eq!((code, errors.as_str()), (2, message), "{name}");
+        assert_eq!(fs::read(folder.0.join("a.stl")).unwrap(), CUBE.as_bytes());
+    }
     let mut command = folder.command(&["export", "-", "-o", "b.stl", "--force"]);
     assert_eq!(text(&command.stdin(input()).output().unwrap()).0, 0);
 }

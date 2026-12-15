@@ -302,8 +302,9 @@ mod tests {
 
     #[test]
     fn json_shows_every_character() {
-        let text = "a\n\u{7f}é\u{9b}\u{202e}\u{61c}\u{200b}\u{feff}\u{e0041}😀";
-        let shown = "a\n\\u007fé\\u009b\\u202e\\u061c\\u200b\\ufeff\\udb40\\udc41😀";
+        let text = "a\n\u{7f}é\u{9b}\u{202e}\u{61c}\u{200b}\u{feff}\u{fe0f}\u{e0041}\u{e0100}😀";
+        let shown =
+            "a\n\\u007fé\\u009b\\u202e\\u061c\\u200b\\ufeff\\ufe0f\\udb40\\udc41\\udb40\\udd00😀";
         assert_eq!(visible(text), shown);
         let read: String = serde_json::from_str(&format!("\"{}\"", &shown[2..])).unwrap();
         assert_eq!(read, text[2..]);
