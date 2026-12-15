@@ -107,6 +107,22 @@ fn a_cuboid_and_a_sphere_at_its_far_corner() -> Fallible<()> {
     )
 }
 
+/// The octant's hole reaches from the north pole almost to the south pole:
+/// the sphere's face must be split in the narrow gap below the hole, not
+/// through the hole just under the pole.
+#[test]
+fn a_cuboid_from_near_one_pole_past_the_other() -> Fallible<()> {
+    let (r, low) = (4.0, 3.95);
+    let down = RigidTransform::translation(Vector3::from_mm(0.0, 0.0, -low));
+    let h = r - low;
+    let cap = PI * h * h * (3.0 * r - h) / 3.0;
+    check(
+        &a_box(10.0, 10.0, 10.0)?.transformed(down),
+        &ball(r)?,
+        Some((4.0 / 3.0 * PI * r * r * r - cap) / 4.0),
+    )
+}
+
 /// The box is lower than the sphere, so its top cuts the octant off below
 /// the pole.
 #[test]

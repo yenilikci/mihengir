@@ -284,9 +284,9 @@ fn split_at_latitude(
     let spans: Vec<(f64, f64)> = traced
         .iter()
         .map(|t| {
+            // At a pole only u is arbitrary: a hole through it reaches it.
             t.points
                 .iter()
-                .filter(|p| !p.singular)
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
                     (lo.min(p.at[1]), hi.max(p.at[1]))
                 })

@@ -21,6 +21,7 @@ These refine the "Seams" and "Collapse" rules of ADR 0014. No check changes, and
 
 - A seam line must not run along an edge: no two consecutive samples of a loop may lie within `LINEAR_RESOLUTION` of it. If the domain's start does, the widest gap between the samples is tried next, as before.
 - A cap whose pole lies on a hole gets its seam from the loop around the axis to that hole instead of to the pole. The joined loop then passes through the pole once.
+- The latitude that splits a sphere face counts a hole through a pole as reaching that pole. Before, the hole seemed to end one sample short of it, and the split could pass through the hole.
 - Before coincident edges merge, every edge is split at the ends of the edges of its component that overlap it on the same curve.
 
 ## Measurements
@@ -53,13 +54,21 @@ The full curved corpus gained as well: 25 of its 110 pinned errors now pass, all
 
 `crates/mihengir-kernel/tests/default_placement.rs` keeps a part of these as regression tests, with closed-form volumes for the cuboid pairs.
 
+Splitting compares the edges of a component pairwise. A union of a cylinder with a 200 × 200 mm plate with square holes took, best of three in a release build on an Apple M4:
+
+| Holes | Result edges | Without splitting | With |
+|---|---|---|---|
+| 25 | 315 | 0.076 s | 0.077 s |
+| 100 | 1,215 | 0.256 s | 0.265 s |
+| 400 | 4,815 | 2.20 s | 2.52 s |
+
 ## Limits
 
 The remaining 75 operations fail with `E_BOOLEAN_UNVERIFIED` for other reasons, which this ADR leaves open:
 
 - **Torus with holes only** (21, cuboid and torus). A torus face that is the complement of a disk needs two seams, a limit already recorded in ADR 0014.
 - **Three surfaces through one circle** (36), as a cylinder and a cone of the same bottom radius, or a sphere whose equator is the cylinder's bottom circle. Every point of that circle counts as a corner, and no three of its surfaces fix a point.
-- **Cone apex on an edge of the other body** (6, `cuboid(10, 10, 10)` and `cone(4, 0, 8)`). The cone has no normal at its apex (`E_SINGULAR_POINT`).
+- **Cone apex on the boundary of the other body** (6, `cuboid(10, 10, 10)` and `cone(4, 0, 8)`, whose apex lies on an edge of the cuboid). The cone has no normal at its apex (`E_SINGULAR_POINT`). The apex fails the same way inside a face, as with that cuboid moved by (−5, 0, 0).
 - **Tangent contact** (12), refused by design: the torus of outer radius 10 or inner radius 6 against a box or sphere that it touches.
 
 A sphere face whose loop passes through both poles, as where a plane through the axis halves a sphere, is not supported by the tessellation either (`UnsupportedLoop`). It does not occur at default placement, but it does where a sphere's centre lies on a vertical face or edge of a cuboid.
