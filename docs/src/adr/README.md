@@ -53,3 +53,4 @@ What becomes easier or harder, and what follow-up work this creates.
 | [0018](0018-start-releases-when-the-maintainer-enables-them.md) | Start releases when the maintainer enables them | accepted |
 | [0019](0019-disclose-ai-assistance-in-one-line.md) | Disclose AI assistance in one line | accepted |
 | [0020](0020-run-the-full-corpus-in-ci.md) | Run the full corpus in CI | accepted |
+| [0021](0021-accept-m1-with-pinned-typed-errors.md) | Accept M1 with pinned typed errors | accepted |
