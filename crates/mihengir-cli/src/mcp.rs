@@ -18,11 +18,13 @@ use mihengir::render::{DEFAULT_IMAGE_SIDE, MAX_IMAGE_SIDE};
 use mihengir::script::{cheat_sheet, codes, escaped, reference};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    ListResourcesResult, ListToolsResult, PaginatedRequestParams, ProgressNotificationParam,
-    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
-    ResourceContents, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
+    ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
+    ProgressNotificationParam, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
+    Resource, ResourceContents, ResourceTemplate, ServerCapabilities, ServerConfig, Tool,
+    ToolAnnotations,
 };
 use rmcp::service::RequestContext;
+use rmcp::transport::async_rw::AsyncRwTransport;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
@@ -31,7 +33,9 @@ use tokio::sync::Mutex;
 use tokio::time::{Instant, interval_at};
 
 use crate::args::LimitArgs;
-use crate::worker::{CANCEL, LOST, MIN_IMAGE_SIDE, Reply, Task, sides};
+use crate::brief::shortened;
+use crate::input::{self, UNREADABLE};
+use crate::worker::{CANCEL, LOST, MESSAGE, MIN_IMAGE_SIDE, Reply, Task, sides};
 use crate::{Exit, Failure, run};
 
 /// What every model reads before it uses the tools.
@@ -46,6 +50,7 @@ mihengir builds solid models from scripts in Starlark, a small Python.
 4. To change only parameters, call `build` with `params` and without `source`.
 5. Look at a part with `view`.
 
+If you cannot read resources, call `build` without arguments to get the cheat sheet.
 Lengths are in mm and angles in degrees.";
 
 const CHEAT_SHEET: &str = "mihengir://docs/cheat-sheet";
@@ -68,25 +73,40 @@ pub(crate) fn serve(limits: LimitArgs) -> Result<(), Failure> {
     let result = runtime.block_on(async {
         let server = Server {
             limits,
-            worker: Mutex::new(None),
+            session: Mutex::default(),
         };
+        let input = input::listen().map_err(|error| failure(&error))?;
+        // The limit for a message is in `input`.
+        let transport =
+            AsyncRwTransport::new(input, tokio::io::stdout()).with_max_line_length(usize::MAX);
         let service = server
-            .serve(rmcp::transport::stdio())
+            .serve(transport)
             .await
             .map_err(|error| failure(&error))?;
         service.waiting().await.map_err(|error| failure(&error))
     });
-    // A read from the standard input cannot be cancelled.
+    // Writing to the standard output cannot be cancelled.
     runtime.shutdown_background();
     result.map(drop)
 }
 
 struct Server {
     limits: LimitArgs,
+    session: Mutex<SessionPlace>,
+}
+
+#[derive(Default)]
+struct SessionPlace {
     /// The process with the session. `None` before the first call, and after
     /// a process that ended.
-    worker: Mutex<Option<Worker>>,
+    worker: Option<Worker>,
+    /// Whether a source was sent after the one that the session has. Then a
+    /// change of parameters would build a script that the client has given up.
+    is_outdated: bool,
 }
+
+/// The answer to a call that needs the script of the session.
+const OUTDATED: &str = "the last source was not built; send the whole source again";
 
 /// The process ends if this is dropped.
 struct Worker {
@@ -156,42 +176,60 @@ impl Worker {
 
 impl Server {
     async fn call(&self, task: &Task, context: &RequestContext<RoleServer>) -> Reply {
-        let mut place = self.worker.lock().await;
-        let failed = |message: String| Reply {
-            text: format!("error: {message}"),
-            is_error: true,
-            ..Reply::default()
-        };
+        let mut session = self.session.lock().await;
+        let may_send_source = task.may_send_source();
+        if session.is_outdated && !may_send_source {
+            return Reply::error(OUTDATED);
+        }
+        // Until the session has it, whatever happens to this call.
+        session.is_outdated |= may_send_source;
         if context.ct.is_cancelled() {
-            return failed("cancelled before it started".to_owned());
+            return Reply::error("cancelled before it started");
         }
         // Out of its place, so that a call that is dropped takes it along: its
         // answer would belong to the next call.
-        let worker = match place.take() {
+        let worker = match session.worker.take() {
             Some(worker) => Ok(worker),
             None => Worker::start(self.limits),
         };
         let mut worker = match worker {
             Ok(worker) => worker,
-            Err(error) => return failed(format!("cannot start a process: {error}")),
+            Err(error) => return Reply::error(&format!("cannot start a process: {error}")),
         };
         match worker.run(task, context).await {
             Ok(reply) => {
-                if !reply.is_last {
-                    *place = Some(worker);
+                if reply.is_last {
+                    session.is_outdated = true;
+                } else {
+                    session.worker = Some(worker);
+                }
+                // A cancelled source can have been early or late. It never
+                // counts, so that the moment makes no difference.
+                if reply.has_taken_source && !reply.is_last && !context.ct.is_cancelled() {
+                    session.is_outdated = false;
                 }
                 reply
             }
             Err(error) => {
+                session.is_outdated = true;
                 let reason = match worker.process.try_wait() {
                     Ok(Some(status)) => status.to_string(),
                     _ => error.to_string(),
                 };
-                failed(format!(
+                Reply::error(&format!(
                     "the process that builds ended without a result: {reason}\n{LOST}"
                 ))
             }
         }
+    }
+
+    /// The answer to a request that [`input`] could not read.
+    async fn refuse(&self, arguments: &Value) -> ErrorData {
+        // In its turn, as the calls before it still have their script.
+        let mut session = self.session.lock().await;
+        session.is_outdated |= arguments["may_send_source"] == true;
+        let reason = arguments["reason"].as_str().unwrap_or("unreadable");
+        ErrorData::invalid_request(shortened(reason, MESSAGE), None)
     }
 }
 
@@ -223,9 +261,13 @@ impl ServerHandler for Server {
         let task = match &*request.name {
             "build" => Task::Build(arguments),
             "view" => Task::View(arguments),
+            UNREADABLE => return Err(self.refuse(&arguments).await),
             name => {
                 let message = format!("there is no tool `{}`", escaped(name));
-                return Err(ErrorData::invalid_params(message, None));
+                return Err(ErrorData::invalid_params(
+                    shortened(&message, MESSAGE),
+                    None,
+                ));
             }
         };
         let reply = self.call(&task, &context).await;
@@ -254,7 +296,7 @@ impl ServerHandler for Server {
                 .with_description(description)
                 .with_mime_type("text/markdown")
         };
-        let mut pages = vec![
+        std::future::ready(Ok(ListResourcesResult::with_all_items(vec![
             page(
                 CHEAT_SHEET,
                 "cheat-sheet",
@@ -265,13 +307,19 @@ impl ServerHandler for Server {
                 "reference",
                 "Every function of the script language.",
             ),
-        ];
-        pages.extend(
-            codes::CODES
-                .iter()
-                .map(|info| page(&format!("{CODES}{}", info.code), info.code, info.title)),
-        );
-        std::future::ready(Ok(ListResourcesResult::with_all_items(pages)))
+        ])))
+    }
+
+    /// The codes are too many for a list that a client may give to a model.
+    fn list_resource_templates(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> impl Future<Output = Result<ListResourceTemplatesResult, ErrorData>> + Send + '_ {
+        let page = ResourceTemplate::new(format!("{CODES}{{code}}"), "code")
+            .with_description("The cause of an error code and what to do, as for E_EMPTY_BODY.")
+            .with_mime_type("text/markdown");
+        std::future::ready(Ok(ListResourceTemplatesResult::with_all_items(vec![page])))
     }
 
     fn read_resource(
@@ -292,7 +340,10 @@ impl ServerHandler for Server {
             Ok(ReadResourceResult::new(vec![page]).into())
         } else {
             let message = format!("there is no resource `{}`", escaped(&request.uri));
-            Err(ErrorData::resource_not_found(message, None))
+            Err(ErrorData::resource_not_found(
+                shortened(&message, MESSAGE),
+                None,
+            ))
         })
     }
 }
@@ -372,8 +423,9 @@ fn output() -> Value {
             "checks": { "type": "object" },
             "diagnostics": { "type": "array" },
             "output": { "type": "string" },
+            "left_out": { "type": "object", "description": "How many entries are missing from each list." },
         },
-        "required": ["ok", "build", "stopped", "params", "parts", "checks", "diagnostics", "output"],
+        "required": ["ok", "build", "stopped", "params", "parts", "checks", "diagnostics", "output", "left_out"],
     })
 }
 

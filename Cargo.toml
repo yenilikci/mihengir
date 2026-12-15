@@ -31,7 +31,7 @@ libm = "0.2.16"
 png = "0.18.1"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 rayon = "1.12.0"
-rmcp = { version = "3.14.0", default-features = false, features = ["server", "transport-io"] }
+rmcp = { version = "3.14.0", default-features = false, features = ["server"] }
 robust = "1.2.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
@@ -39,7 +39,7 @@ spade = "2.15.1"
 starlark = "=0.14.3"
 starlark_syntax = "=0.14.2"
 thiserror = "2.0.21"
-tokio = { version = "1", default-features = false, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+tokio = { version = "1", default-features = false, features = ["io-std", "io-util", "macros", "process", "rt", "sync", "time"] }
 wasm-bindgen = "0.2.130"
 
 [workspace.lints.rust]

@@ -16,7 +16,9 @@ The server reads and writes no files. A model that wants to keep a script or a m
 
 Each connection has one session, which keeps the last script, the values of its parameters and the geometry. So a model sends the script once and then only what changes. Calls run one after the other, in the order in which they arrive.
 
-A script that was sent stays the script of the session also if its build failed, was cancelled or met a limit. A build with only `params` then builds that script again. The line `source` of each report names the build that the script came with.
+A script whose build failed stays the script of the session, and a build with only `params` builds it again. The line `source` of each report names the build that the script came with.
+
+A script that the session did not take over is different: its call was cancelled, its arguments were wrong, a value did not fit, or the request could not be read. The session then has no valid script. Until a whole source is taken over, a build with only `params` and a `view` are refused with "the last source was not built; send the whole source again". So the result of an older script never looks like that of a newer one.
 
 ## build
 
@@ -29,7 +31,11 @@ Build a script and report on its parts: validity, size, volume, mass, checks and
 | `source` | string | The whole script. Leave it out to build the last one again with other params. |
 <!-- end -->
 
-The result has the report as text and the same content as structured data. The fields are those of `mihengir build --json`.
+The result has the report as text and the same content as structured data. The fields are those of `mihengir build --json`, and `left_out`.
+
+A model has to read the whole answer, so its length is limited. The text has at most 4000 characters of what the script prints and 6000 of each other section, with at most 500 in a line. The structured content has at most 30,000 characters. Where something is cut, the text says how much, and `left_out` counts the missing entries of each list. If not all mistakes fit, the one that ended the script comes first. The command line always shows everything.
+
+A build without arguments in a session without a script answers with an error and the [cheat sheet](cheat-sheet.md), because in some clients a model cannot read resources.
 
 A script with mistakes is a normal result: its report says `failed`, has `"ok": false` and names the mistakes. The result has `isError` only if the tool could not do its work: the arguments are wrong, a value does not fit the parameter, there is no script yet, a limit ended the build, or the engine has a bug.
 
@@ -53,11 +59,13 @@ The result is the image and a line that says which build it shows. A part can al
 |---|---|
 | `mihengir://docs/cheat-sheet` | The [cheat sheet](cheat-sheet.md) |
 | `mihengir://docs/reference` | The [builtins](builtins.md) |
-| `mihengir://codes/CODE` | The page of one error code, such as `mihengir://codes/E_EMPTY_BODY` |
+| `mihengir://codes/{code}` | The page of one error code, such as `mihengir://codes/E_EMPTY_BODY`. It is a resource template, so the list of resources does not name each code. |
 
 ## Limits
 
 `--time-limit` and `--memory-limit` hold for each call and have the meaning that [they have for the other commands](cli.md#limits). A model cannot change them.
+
+A message can have 16 MiB. A longer request gets an error that names this limit.
 
 The building happens in a second process. If a step cannot be interrupted, that process ends about a second after the time limit or the cancellation, and the next call starts a new one. The session is lost then, and the result says so: the next build needs the whole source again, and the numbers of the builds start anew. The same holds after a crash.
 

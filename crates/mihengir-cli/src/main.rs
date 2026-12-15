@@ -4,7 +4,9 @@
 //! error. The exit codes are in [`Exit`] and in the help of the tool.
 
 mod args;
+mod brief;
 mod check;
+mod input;
 mod mcp;
 mod output;
 mod run;

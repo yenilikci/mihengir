@@ -15,13 +15,13 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use clap::ValueEnum;
 use mihengir::render::{DEFAULT_IMAGE_SIDE, MAX_IMAGE_SIDE, RenderSettings};
-use mihengir::script::{Dimension, Quantity, escaped};
+use mihengir::script::{Dimension, Quantity, cheat_sheet, escaped};
 use mihengir::{Report, Session};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::args::{LimitArgs, Side};
+use crate::brief::{self, shortened};
 use crate::run::{self, Event, Events, Format, Product, Target, Wait};
 use crate::{Exit, Failure};
 
@@ -53,34 +53,24 @@ pub(crate) struct Reply {
     pub(crate) report: Option<Value>,
     /// The image as PNG in Base64, after a view.
     pub(crate) image: Option<String>,
+    /// Whether the session has the source of this call now.
+    pub(crate) has_taken_source: bool,
     /// Whether the process ends now, and the session with it.
     pub(crate) is_last: bool,
 }
 
 impl Reply {
-    fn error(message: &str) -> Self {
+    pub(crate) fn error(message: &str) -> Self {
         Self {
-            text: format!("error: {message}"),
+            text: shortened(&format!("error: {message}"), MESSAGE),
             is_error: true,
             ..Self::default()
         }
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BuildArguments {
-    source: Option<String>,
-    params: Option<BTreeMap<String, Value>>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ViewArguments {
-    part: Option<String>,
-    from: Option<String>,
-    size: Option<u32>,
-}
+/// The most characters of a message that is not a report.
+pub(crate) const MESSAGE: usize = 2_000;
 
 /// The script and its last build.
 #[derive(Default)]
@@ -220,14 +210,24 @@ fn built(result: Result<Option<Product>, Failure>, report: Option<&Report>) -> R
         .as_ref()
         .is_some_and(|failure| failure.exit > Exit::Failed)
         || report.is_none_or(|report| report.source.is_none());
-    let mut lines: Vec<_> = report.iter().map(ToString::to_string).collect();
+    let mut lines: Vec<_> = report.map(brief::text).into_iter().collect();
     if let Some(message) = failure.and_then(|failure| failure.message) {
         lines.push(format!("error: {message}"));
+    }
+    let has_script = report.is_some_and(|report| report.source.is_some());
+    if report.is_some() && !has_script {
+        // Some clients let only people read the resources.
+        lines.push(format!("\n{}", cheat_sheet()));
     }
     Reply {
         text: lines.join("\n"),
         is_error,
-        report: report.map(Report::to_json),
+        // A client may show the structured content alone.
+        report: report.filter(|_| has_script).map(brief::structured),
+        has_taken_source: report.is_some_and(|report| {
+            let source = report.source.as_ref();
+            !report.refused && source.is_some_and(|source| source.build == report.build)
+        }),
         ..Reply::default()
     }
 }
@@ -236,7 +236,7 @@ fn built(result: Result<Option<Product>, Failure>, report: Option<&Report>) -> R
 fn picture(result: Result<Option<Product>, Failure>, shown: Option<&Report>) -> Reply {
     let mut reply = match result {
         Ok(Some(product)) => Reply {
-            text: format!("part {}", escaped(&product.part)),
+            text: shortened(&format!("part {}", escaped(&product.part)), MESSAGE),
             image: Some(BASE64_STANDARD.encode(&product.bytes)),
             ..Reply::default()
         },
@@ -259,11 +259,16 @@ fn picture(result: Result<Option<Product>, Failure>, shown: Option<&Report>) -> 
 fn prepare(task: Task) -> Result<Work, String> {
     match task {
         Task::Build(arguments) => {
-            let arguments: BuildArguments = read("build", arguments)?;
-            let params = arguments.params.unwrap_or_default().into_iter();
+            let mut arguments = Arguments::new("build", arguments, &["source", "params"])?;
+            let params = match arguments.take("params") {
+                None => Map::new(),
+                Some(Value::Object(params)) => params,
+                Some(_) => return Err("`params` must be an object with values by name".to_owned()),
+            };
             Ok(Work::Build {
-                source: arguments.source,
+                source: arguments.text("source")?,
                 params: params
+                    .into_iter()
                     .map(|(name, value)| match quantity(&value) {
                         Some(value) => Ok((name, value)),
                         None => Err(format!(
@@ -275,34 +280,78 @@ fn prepare(task: Task) -> Result<Work, String> {
             })
         }
         Task::View(arguments) => {
-            let arguments: ViewArguments = read("view", arguments)?;
-            let from = arguments.from.as_deref().unwrap_or("iso");
-            let direction = Side::from_str(from, true)
+            let mut arguments = Arguments::new("view", arguments, &["part", "from", "size"])?;
+            let from = arguments.text("from")?;
+            let direction = Side::from_str(from.as_deref().unwrap_or("iso"), true)
                 .map_err(|_| format!("`from` must be one of {}", sides().join(", ")))?;
-            let size = arguments.size.unwrap_or(DEFAULT_IMAGE_SIDE);
-            if !(MIN_IMAGE_SIDE..=MAX_IMAGE_SIDE).contains(&size) {
-                return Err(format!(
-                    "`size` must be from {MIN_IMAGE_SIDE} to {MAX_IMAGE_SIDE} pixels"
-                ));
-            }
+            let size = match arguments.take("size") {
+                None => DEFAULT_IMAGE_SIDE,
+                // A whole number can also be written as 512.0.
+                Some(size) => (MIN_IMAGE_SIDE..=MAX_IMAGE_SIDE)
+                    .find(|side| size.as_f64() == Some(f64::from(*side)))
+                    .ok_or_else(|| {
+                        format!(
+                            "`size` must be a whole number from {MIN_IMAGE_SIDE} to {MAX_IMAGE_SIDE}, in pixels"
+                        )
+                    })?,
+            };
             let settings = RenderSettings::new()
                 .with_view(direction.into())
                 .with_size(size, size);
             Ok(Work::View(Target {
-                part: arguments.part,
+                part: arguments.text("part")?,
                 format: Format::Png(settings),
             }))
         }
     }
 }
 
-fn read<T: DeserializeOwned>(tool: &str, arguments: Value) -> Result<T, String> {
-    serde_json::from_value(arguments).map_err(|error| {
-        format!(
-            "wrong arguments for `{tool}`: {}",
-            escaped(&error.to_string())
-        )
-    })
+/// The arguments of a call. `null` is the same as no argument.
+struct Arguments(Map<String, Value>);
+
+impl Arguments {
+    fn new(tool: &str, arguments: Value, known: &[&str]) -> Result<Self, String> {
+        let Value::Object(arguments) = arguments else {
+            return Err(format!("the arguments of `{tool}` must be an object"));
+        };
+        match arguments
+            .keys()
+            .find(|name| !known.contains(&name.as_str()))
+        {
+            Some(name) => Err(format!(
+                "`{tool}` has no argument `{}`, only: {}",
+                escaped(name),
+                known.join(", ")
+            )),
+            None => Ok(Self(arguments)),
+        }
+    }
+
+    fn take(&mut self, name: &str) -> Option<Value> {
+        self.0.remove(name).filter(|value| !value.is_null())
+    }
+
+    fn text(&mut self, name: &str) -> Result<Option<String>, String> {
+        match self.take(name) {
+            None => Ok(None),
+            Some(Value::String(text)) => Ok(Some(text)),
+            Some(_) => Err(format!("`{name}` must be a text")),
+        }
+    }
+}
+
+impl Task {
+    /// Whether the call is meant to bring a script, as far as one can tell.
+    /// The name of the argument can be wrong.
+    pub(crate) fn may_send_source(&self) -> bool {
+        match self {
+            Self::Build(Value::Object(arguments)) => arguments
+                .iter()
+                .any(|(name, value)| name != "params" && !value.is_null()),
+            Self::Build(_) => true,
+            Self::View(_) => false,
+        }
+    }
 }
 
 /// The value of a parameter, or `Some(None)` for its default.
