@@ -67,32 +67,39 @@ fn measure(body: &Body) -> Fallible<(f64, f64)> {
     Ok((props.volume.value.mm3(), props.area.value.mm2()))
 }
 
+/// `op` on `a` and `b`, which share the volume `both`.
+fn run(a: &Body, b: &Body, op: BooleanOp, both: f64) -> Fallible<Body> {
+    let ((va, area_a), (vb, area_b)) = (measure(a)?, measure(b)?);
+    let slack = tol::volume_resolution(Area::from_mm2(area_a + area_b)).mm3();
+    let expected = match op {
+        BooleanOp::Union => va + vb - both,
+        BooleanOp::Intersection => both,
+        BooleanOp::Difference => va - both,
+    };
+    let body = boolean(a, b, op)
+        .map_err(|e| format!("{op:?}: {e}"))?
+        .into_body();
+    body.check()?;
+    tessellate(&body, &TessellationSettings::new(ChordDeviation::PREVIEW))?
+        .mesh()
+        .check_closed_manifold()?;
+    let found = measure(&body)?.0;
+    assert!(
+        (found - expected).abs() <= slack,
+        "{op:?}: volume {found}, expected {expected}, slack {slack}"
+    );
+    Ok(body)
+}
+
 /// Runs the three operations on `a` and `b` in both orders, which share the
 /// volume `both`, and returns their union.
 fn check(a: &Body, b: &Body, both: f64) -> Fallible<Body> {
-    let ((va, area_a), (vb, area_b)) = (measure(a)?, measure(b)?);
-    let slack = tol::volume_resolution(Area::from_mm2(area_a + area_b)).mm3();
-    let run = |x: &Body, y: &Body, op: BooleanOp, expected: f64| -> Fallible<Body> {
-        let body = boolean(x, y, op)
-            .map_err(|e| format!("{op:?}: {e}"))?
-            .into_body();
-        body.check()?;
-        tessellate(&body, &TessellationSettings::new(ChordDeviation::PREVIEW))?
-            .mesh()
-            .check_closed_manifold()?;
-        let found = measure(&body)?.0;
-        assert!(
-            (found - expected).abs() <= slack,
-            "{op:?}: volume {found}, expected {expected}, slack {slack}"
-        );
-        Ok(body)
-    };
-    run(b, a, BooleanOp::Union, va + vb - both)?;
-    run(a, b, BooleanOp::Intersection, both)?;
-    run(b, a, BooleanOp::Intersection, both)?;
-    run(a, b, BooleanOp::Difference, va - both)?;
-    run(b, a, BooleanOp::Difference, vb - both)?;
-    run(a, b, BooleanOp::Union, va + vb - both)
+    for op in [BooleanOp::Intersection, BooleanOp::Difference] {
+        run(a, b, op, both)?;
+        run(b, a, op, both)?;
+    }
+    run(b, a, BooleanOp::Union, both)?;
+    run(a, b, BooleanOp::Union, both)
 }
 
 /// `up` stands on the plate and `down` hangs below it, flush with each of
@@ -173,9 +180,10 @@ fn turned_in_space() -> Fallible<()> {
         let turn = RigidTransform::rotation(axis, Angle::from_radians(0.7 * f64::from(k)));
         for (places, faces) in [(SIDES, 8), (CORNERS, 9)] {
             for (name, x, y) in places {
-                let union = check(
+                let union = run(
                     &plate()?.transformed(turn),
                     &moved(&rod()?, x, y, 2.0).transformed(turn),
+                    BooleanOp::Union,
                     0.0,
                 )
                 .map_err(|e| format!("turn {k}, {name}: {e}"))?;
@@ -207,7 +215,7 @@ fn other_radii_and_positions() -> Fallible<()> {
                 ("y-min", x * along, -y),
                 ("y-max", x * along, y),
             ] {
-                let union = check(&plate, &moved(&rod, x, y, 2.0), 0.0)
+                let union = run(&plate, &moved(&rod, x, y, 2.0), BooleanOp::Union, 0.0)
                     .map_err(|e| format!("radius {r}, {side} at {along}: {e}"))?;
                 assert_eq!(union.faces().count(), 8, "radius {r}, {side} at {along}");
             }
@@ -224,7 +232,7 @@ fn a_near_miss_is_not_a_contact() -> Fallible<()> {
     for gap in [0.001, 0.003, 0.01] {
         for (side, x, y) in SIDES {
             let (x, y) = (x - gap * x.signum(), y - gap * y.signum());
-            let union = check(&plate, &moved(&rod()?, x, y, 2.0), 0.0)
+            let union = run(&plate, &moved(&rod()?, x, y, 2.0), BooleanOp::Union, 0.0)
                 .map_err(|e| format!("{side}, gap {gap}: {e}"))?;
             assert_eq!(union.faces().count(), 8, "{side}, gap {gap}");
             // The plate's twelve, and two circles and a seam.

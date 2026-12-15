@@ -2,7 +2,7 @@
 
 use core::convert::Infallible;
 
-use crate::boolean::{BooleanError, Rejection};
+use crate::boolean::{BooleanError, Defect, Rejection};
 use crate::mesh::{
     DEFAULT_TRIANGLE_BUDGET, Tessellation, TessellationError, TessellationSettings,
     tessellate_while,
@@ -108,6 +108,7 @@ macro_rules! from_failure {
 from_failure!(
     TessellationError,
     TopoError,
+    Defect,
     Rejection,
     BooleanError,
     PropsError

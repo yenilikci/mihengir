@@ -38,6 +38,7 @@ use crate::math::newton::NewtonSettings;
 use crate::mesh::TriMesh;
 use crate::tol;
 use crate::topo::{BodyBuilder, EdgeId, FaceOrigin, ParamRange, VertexId};
+use crate::work::{Halt, Work};
 
 /// How far apart, in proxy chord deviations, the proxy points an
 /// intersection curve is refined from are kept at least. Not a tolerance:
@@ -192,11 +193,12 @@ struct Chain {
     clippy::too_many_lines,
     reason = "the steps of reconstruction, in order, each commented; the larger ones are functions"
 )]
-pub(super) fn rebuild(
+pub(super) fn rebuild<E>(
     mesh: &TriMesh,
     prepared: &Prepared,
     op: BooleanOp,
-) -> Result<Rebuilt, Defect> {
+    work: &Work<'_, E>,
+) -> Result<Rebuilt, Halt<Defect, E>> {
     if mesh.is_empty() {
         return Ok(Rebuilt {
             body: BodyBuilder::new(),
@@ -281,7 +283,7 @@ pub(super) fn rebuild(
                 g = next_in_triangle(twin[g]);
                 turns += 1;
                 if turns > 3 * count {
-                    return Err(Defect::OpenBoundary);
+                    return Err(Defect::OpenBoundary.into());
                 }
             }
             h = g;
@@ -289,7 +291,7 @@ pub(super) fn rebuild(
                 break;
             }
             if visited[h] {
-                return Err(Defect::OpenBoundary);
+                return Err(Defect::OpenBoundary.into());
             }
         }
         cycles.entry(region_of[start / 3]).or_default().push(cycle);
@@ -397,7 +399,7 @@ pub(super) fn rebuild(
                 let last_half = chain.half_edges[chain.half_edges.len() - 1];
                 let found = if let Some(found) = use_of.get(&twin[last_half]) {
                     if use_of.get(&twin[first_half]) != Some(found) {
-                        return Err(Defect::OpenBoundary);
+                        return Err(Defect::OpenBoundary.into());
                     }
                     found.map(|(e, along)| (e, !along))
                 } else {
@@ -503,7 +505,7 @@ pub(super) fn rebuild(
         }
     }
     collapsed_edges += merge_regions(&mut draft);
-    contacts::share(&mut draft, &prepared.surfaces);
+    contacts::share(&mut draft, &prepared.surfaces, work)?;
     // Seams, loop order, and the vertices of closed edges.
     seams::lay_out(&mut draft, prepared)?;
     let used: BTreeSet<usize> = draft

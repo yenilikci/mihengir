@@ -13,9 +13,11 @@ use glam::DVec3;
 
 use super::rebuild::{Draft, parameter_on};
 use super::seams::{Traced, trace};
+use crate::boolean::rebuild::Defect;
 use crate::geom::{Curve, ParametricCurve, ParametricSurface, Surface};
 use crate::math::{Point3, UnitVector3};
 use crate::tol;
+use crate::work::{Halt, Work};
 
 /// Parts an edge is divided into when looking for contacts. Not a tolerance:
 /// the tangents of two lines, circles or ellipses of at most one turn are
@@ -25,6 +27,10 @@ const PARTS: u32 = 16;
 /// Halvings of a part when locating a contact. Not a tolerance: 64 halvings
 /// reach the resolution of an `f64` on any range.
 const BISECTIONS: u32 = 64;
+
+/// Edges compared with the rest of their face between two questions whether to
+/// go on, which read the clock.
+const EDGES_PER_CHECK: usize = 64;
 
 /// A contact between two edges: the edges, the parameter on each where it
 /// lies inside the edge rather than at its end, and the point.
@@ -78,23 +84,36 @@ impl Reach {
 }
 
 /// Shares a vertex wherever two edges of a face touch with the face between
-/// them, and turns the face's loops there.
-pub(super) fn share(draft: &mut Draft, surfaces: &[Surface]) {
+/// them, and turns the face's loops there, while `work` goes on.
+pub(super) fn share<E>(
+    draft: &mut Draft,
+    surfaces: &[Surface],
+    work: &Work<'_, E>,
+) -> Result<(), Halt<Defect, E>> {
     let mut r = 0;
     // A face cut in two is looked at again, and its other part after it.
     while r < draft.regions.len() {
         let surface = &surfaces[draft.regions[r].surface];
-        while draft.regions[r].alive && share_one(draft, r, surface) {}
+        while draft.regions[r].alive && share_one(draft, r, surface, work)? {}
         r += 1;
     }
+    Ok(())
 }
 
 /// Shares the first contact found in region `r`, if any.
-fn share_one(draft: &mut Draft, r: usize, surface: &Surface) -> bool {
+fn share_one<E>(
+    draft: &mut Draft,
+    r: usize,
+    surface: &Surface,
+    work: &Work<'_, E>,
+) -> Result<bool, Halt<Defect, E>> {
     let region = &draft.regions[r];
     let uses: Vec<(usize, bool)> = region.loops.iter().flatten().copied().collect();
     let reach: Vec<Reach> = uses.iter().map(|&(e, _)| Reach::new(draft, e)).collect();
     for i in 0..uses.len() {
+        if (i + 1) % EDGES_PER_CHECK == 0 {
+            work.check()?;
+        }
         for j in i + 1..uses.len() {
             if uses[i].0 == uses[j].0 || !reach[i].meets(&reach[j]) {
                 continue;
@@ -107,12 +126,12 @@ fn share_one(draft: &mut Draft, r: usize, surface: &Surface) -> bool {
             ) {
                 if let Some(next) = turned(draft, r, surface, &contact) {
                     *draft = next;
-                    return true;
+                    return Ok(true);
                 }
             }
         }
     }
-    false
+    Ok(false)
 }
 
 /// The points where two edges on `surface` touch and at least one of them
@@ -388,4 +407,49 @@ fn encloses(outer: &Traced, at: [f64; 2]) -> bool {
         .count()
         % 2
         == 1
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::boolean::curved::rebuild::{Edge, Region};
+    use crate::geom::{Circle, Plane};
+    use crate::math::{Frame, Length, Vector3};
+
+    /// The search asks `work` whether to go on, and ends where it says no.
+    #[test]
+    fn the_search_stops_when_told() {
+        let z = UnitVector3::new(Vector3::from_mm(0.0, 0.0, 1.0)).unwrap();
+        let x = UnitVector3::new(Vector3::from_mm(1.0, 0.0, 0.0)).unwrap();
+        let frame = Frame::new(Point3::from_mm(0.0, 0.0, 0.0), z, x).unwrap();
+        let circle = Circle::new(frame, Length::from_mm(1.0)).unwrap();
+        let mut draft = Draft {
+            points: Vec::new(),
+            edges: vec![Edge {
+                curve: Curve::Circle(circle),
+                span: None,
+            }],
+            regions: vec![Region {
+                surface: 0,
+                positive: true,
+                component: 0,
+                tags: BTreeSet::new(),
+                loops: vec![vec![(0, true)]; EDGES_PER_CHECK],
+                centre: DVec3::ZERO,
+                weight: 1.0,
+                alive: true,
+            }],
+        };
+        let surfaces = [Surface::Plane(Plane::new(frame))];
+        let work = |check| Work {
+            limit: 0,
+            past_limit: None,
+            check,
+        };
+        assert!(share(&mut draft, &surfaces, &work(&|| Ok(()))).is_ok());
+        let stopped = share(&mut draft, &surfaces, &work(&|| Err("stop")));
+        assert!(matches!(stopped, Err(Halt::Stopped("stop"))));
+    }
 }

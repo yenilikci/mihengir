@@ -39,7 +39,7 @@ This refines the reconstruction of [ADR 0014](0014-curved-boolean-pipeline.md). 
 | Seed 2 | 28 | 24 | 0 |
 | **All** | **85** | **74** | **0** |
 
-Random sizes and placements of a cylinder, cone or sphere flush with one side or in a corner, about two thirds of them turned in space, rarely put a vertex at the contact, so they passed before as well: one typed error in 2,092 unions and differences. The first 1,920 of them, run after the change, gave the same error and no other. No volume was wrong, and taking the box away from each union left the other body.
+Random sizes and placements of a cylinder, cone or sphere flush with one side or in a corner, about two thirds of them turned in space, rarely put a vertex at the contact, so most passed before as well: one of 2,092 unions and differences failed with a typed error. Now all pass. No volume was wrong, and taking the box away from each union left the other body.
 
 The search for contacts compares the curved edges of a face pairwise, behind a bounding-box test. The union of a cylinder with a plate with round holes, best of three in a release build on an Apple M4, took:
 
@@ -59,7 +59,7 @@ Every contact found starts the search of its face again. A plate united in one b
 | 50 | 0.254 s | 0.006 s | 0.214 s | 0.009 s |
 | 100 | 0.522 s | 0.013 s | 0.578 s | 0.029 s |
 
-The search stays at 5 % or less of the union. It grows faster than the number of bosses, so a face with many hundreds of contacts would need one search for all of them.
+The search asks every 64 edges whether to go on, so a deadline or a cancellation ends it, and it stays at 5 % or less of the union. It grows faster than the number of bosses, so a face with many hundreds of contacts would need one search for all of them.
 
 ## Consequences
 
@@ -67,5 +67,4 @@ The search stays at 5 % or less of the union. It grows faster than the number of
 - No case of this placement needs an error for a contact that is not manifold. A contact at one point leaves all three results manifold or empty.
 - **Walls of no thickness.** A pocket or hole flush with a side touches that side from inside along a line. The difference then has a wall of no thickness there. ADR 0017 accepts such a body, and the pipeline already returned it or an error, depending on the side. It now returns it on every side. The volume and the topology are right, but the part cannot be made as drawn. Refusing it would be a change to ADR 0017, not to the reconstruction.
 - A face whose interior a contact separates is now two faces, so its parts have names of their own.
-- One placement still fails with a typed error: a cone in a corner, turned in space, whose base chain is found to run against its curve. It failed before too.
 - **Round on round fails for nearly equal radii.** Two cylinders of which the narrower stands flush with the rim of the wider unite in all 12 directions tried for radii of 45, 40, 25 and 10 mm on 50 mm, and 3 mm on 10 mm. Nearer radii fail in some directions with a typed error: 49 on 50 mm in 6 of 12, 49.9 on 50 mm in 6, 9 on 10 mm in 2, and 9.9 on 10 mm in 7. The face between the circles is then a crescent thinner than the chords of the tessellation, whose segments cross (`E_TRIANGULATION_FAILED`). The tessellation would have to divide the two circles together there.

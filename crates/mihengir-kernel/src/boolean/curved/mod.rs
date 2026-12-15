@@ -167,7 +167,8 @@ fn accept<E>(
     (va, vb, area): (Bounded<Volume>, Bounded<Volume>, Area),
     work: &Work<'_, E>,
 ) -> Result<Body, Halt<Rejection, E>> {
-    let rebuilt = rebuild::rebuild(output, prepared, op).map_err(Rejection::Reconstruction)?;
+    let rebuilt = rebuild::rebuild(output, prepared, op, work)
+        .map_err(|halt| halt.map_failed(Rejection::Reconstruction))?;
     let body = rebuilt
         .body
         .build_within(work)
