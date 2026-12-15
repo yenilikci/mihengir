@@ -79,7 +79,7 @@ Four attempts, the proxy refined in the last two to `ChordDeviation::BOOLEAN_PRO
 
 ### Limits
 
-- **Tangent contact** has no pre-pass. Surfaces that touch tangentially give a typed error through `TangentSurfaces`, `TangentContact`, conditioning or verification.
+- **Tangent contact** has no pre-pass, except along an edge that an operand already has ([ADR 0032](0032-tangent-edges-of-an-operand.md)). Surfaces that touch tangentially give a typed error through `TangentSurfaces`, `TangentContact`, conditioning or verification.
 - **Intersection-curve evaluation** between points falls back to the chord point if Newton refinement fails there. That point is within the recorded chord deviation of the curve.
 - **Small pieces.** Operand face pieces smaller than a proxy triangle are not sampled by the membership test.
 - **Tori.** A torus face that is the complement of a disk, with no winding loop, is not laid out (`E_BOOLEAN_UNVERIFIED` through `NoSeam`).

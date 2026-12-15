@@ -409,8 +409,8 @@ pub(super) fn rebuild<E>(
                         chain,
                         &positions,
                         (keys[region].0, keys[neighbour(first_half)].0),
-                        &ends,
-                        &vertex,
+                        (&ends, &vertex),
+                        work,
                     )?;
                     if created.is_none() {
                         collapsed_edges += 1;
@@ -750,17 +750,20 @@ fn parallel(
     clippy::too_many_lines,
     reason = "the candidates, the fit and the traced fallback of one chain, in order"
 )]
-fn chain_edge(
+fn chain_edge<E>(
     prepared: &Prepared,
     draft: &mut Draft,
     chain: &Chain,
     positions: &[DVec3],
     pair: (usize, usize),
-    ends: &impl Fn(usize) -> (u32, u32),
-    vertex: &impl Fn(u32) -> Option<usize>,
-) -> Result<Option<(usize, bool)>, Defect> {
+    (ends, vertex): (
+        &impl Fn(usize) -> (u32, u32),
+        &impl Fn(u32) -> Option<usize>,
+    ),
+    work: &Work<'_, E>,
+) -> Result<Option<(usize, bool)>, Halt<Defect, E>> {
     if pair.0 == pair.1 {
-        return Err(Defect::Fold);
+        return Err(Defect::Fold.into());
     }
     let reach = prepared.reach();
     let mut points: Vec<DVec3> = chain
@@ -809,18 +812,29 @@ fn chain_edge(
     if samples.is_empty() {
         samples.push((points[0] + points[n - 1]) / 2.0);
     }
-    let mut allowance = Vec::with_capacity(samples.len());
+    let mut sines = Vec::with_capacity(samples.len());
     for &p in &samples {
         let (_, na) = signed_distance(sa, p).map_err(|e| Defect::NoCurve { reason: e.code() })?;
         let (_, nb) = signed_distance(sb, p).map_err(|e| Defect::NoCurve { reason: e.code() })?;
-        let sine = na.cross(nb).length();
-        if sine < tol::MIN_SPANNING_ANGLE.sin() {
-            return Err(Defect::NoCurve {
-                reason: "E_TANGENT_SURFACES",
-            });
-        }
-        allowance.push(2.0 * reach / sine + tol::LINEAR_RESOLUTION.mm());
+        sines.push(na.cross(nb).length());
     }
+    if sines.iter().any(|&s| s < tol::MIN_SPANNING_ANGLE.sin()) {
+        if let Some(corners) = corners
+            && let Some((edge, along)) =
+                operand_edge(prepared, draft, (sa, sb), &points, corners, work)?
+        {
+            draft.edges.push(edge);
+            return Ok(Some((draft.edges.len() - 1, along)));
+        }
+        return Err(Defect::NoCurve {
+            reason: "E_TANGENT_SURFACES",
+        }
+        .into());
+    }
+    let allowance: Vec<f64> = sines
+        .iter()
+        .map(|sine| 2.0 * reach / sine + tol::LINEAR_RESOLUTION.mm())
+        .collect();
     let key = (pair.0.min(pair.1), pair.0.max(pair.1));
     let mut candidates: Vec<Curve> = prepared.inherited.get(&key).cloned().unwrap_or_default();
     let inherited = candidates.len();
@@ -915,6 +929,61 @@ fn chain_edge(
         transversal(sa, sb, &draft.edges[edge.0], least)?;
     }
     Ok(Some(edge))
+}
+
+/// The edge of an operand, of any two faces, that the chain through `points`
+/// between the vertices `corners` follows and that lies on both `surfaces`,
+/// and whether the chain runs along it. Where the surfaces are tangent, as a
+/// side of a box and a cylinder of its width, the proxies cannot tell where
+/// they meet, but such an edge can (ADR 0032).
+fn operand_edge<E>(
+    prepared: &Prepared,
+    draft: &Draft,
+    surfaces: (&Surface, &Surface),
+    points: &[DVec3],
+    corners: (usize, usize),
+    work: &Work<'_, E>,
+) -> Result<Option<(Edge, bool)>, Halt<Defect, E>> {
+    let resolution = tol::LINEAR_RESOLUTION.mm();
+    let allowance = 2.0 * prepared.reach() + resolution;
+    let near = |curve: &Curve, p: DVec3, distance: f64| {
+        let foot = curve.project(Point3::from_mm_dvec3(p)).point;
+        foot.to_mm_dvec3().distance(p) <= distance
+    };
+    let on = |surface: &Surface, p: DVec3| {
+        signed_distance(surface, p).is_ok_and(|(d, _)| d.abs() <= resolution)
+    };
+    for (i, curve) in prepared.inherited.values().flatten().enumerate() {
+        if i % contacts::EDGES_PER_CHECK == 0 {
+            work.check()?;
+        }
+        if ![corners.0, corners.1]
+            .iter()
+            .all(|&v| near(curve, draft.points[v], resolution))
+            || !points.iter().all(|&p| near(curve, p, allowance))
+        {
+            continue;
+        }
+        let Ok((span, along)) = span(curve, points, corners, draft) else {
+            continue;
+        };
+        // All of it, not only where the proxies have points: a chord of a
+        // cylinder has both ends on it.
+        let lies = (0..=TANGENCY_SAMPLES).all(|k| {
+            let t =
+                span.start + (span.end - span.start) * f64::from(k) / f64::from(TANGENCY_SAMPLES);
+            let p = curve.point(t).to_mm_dvec3();
+            on(surfaces.0, p) && on(surfaces.1, p)
+        });
+        if lies {
+            let edge = Edge {
+                curve: curve.clone(),
+                span: Some(span),
+            };
+            return Ok(Some((edge, along)));
+        }
+    }
+    Ok(None)
 }
 
 /// Samples per edge in the search for its least normal angle, at least,
@@ -1709,5 +1778,65 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// An edge counts where all of it lies on both surfaces: the line on
+    /// which a side touches a cylinder, but not a chord of the cylinder,
+    /// though both its ends lie on it. The search asks whether to go on.
+    #[test]
+    fn an_operand_edge_lies_on_both_surfaces() {
+        let mm = Length::from_mm;
+        let shift = |x, y, z| RigidTransform::translation(Vector3::from_mm(x, y, z));
+        // Its edges at x = 3 run along the cylinder of radius 5 at y = 4 and
+        // touch it; the top edge between them is a chord.
+        let block = cuboid(FeatureId::new(1), mm(6.0), mm(4.0), mm(2.0))
+            .unwrap()
+            .transformed(shift(-3.0, 0.0, 0.0));
+        let rod = cylinder(FeatureId::new(2), mm(5.0), mm(8.0)).unwrap();
+        let prepared = prepare(
+            &block,
+            &rod,
+            BooleanOp::Union,
+            true,
+            false,
+            &Work::UNBOUNDED,
+        )
+        .map_err(Halt::into_failed)
+        .unwrap();
+        let through = |points: &[DVec3; 3]| {
+            prepared
+                .surfaces
+                .iter()
+                .find(|s| {
+                    let on = |&p: &DVec3| signed_distance(s, p).unwrap().0.abs() < 1.0e-9;
+                    points.iter().all(on)
+                })
+                .unwrap()
+        };
+        let [low, high, across] =
+            [(3.0, 2.0), (3.0, 0.0), (-3.0, 2.0)].map(|(x, z)| DVec3::new(x, 4.0, z));
+        let side = through(&[low, high, across]);
+        let round = through(&[low, high, DVec3::new(-5.0, 0.0, 1.0)]);
+        let find = |from: DVec3, to: DVec3, work: &Work<'_, &'static str>| {
+            let draft = Draft {
+                points: vec![from, to],
+                ..Draft::default()
+            };
+            operand_edge(&prepared, &draft, (side, round), &[from, to], (0, 1), work)
+        };
+        let check = || Ok(());
+        let on = Work {
+            limit: 0,
+            past_limit: None,
+            check: &check,
+        };
+        assert!(matches!(find(low, high, &on), Ok(Some(_))));
+        assert!(matches!(find(low, across, &on), Ok(None)));
+        let check = || Err("stop");
+        let stop = Work {
+            check: &check,
+            ..on
+        };
+        assert!(matches!(find(low, high, &stop), Err(Halt::Stopped("stop"))));
     }
 }
