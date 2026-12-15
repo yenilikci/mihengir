@@ -370,6 +370,7 @@ pub(super) fn rebuild(
         });
     }
     clean_up(&mut faces, &mut counts, &points, prepared);
+    refit(&faces, &mut points, prepared);
     split_where_components_touch(&mut faces, &mut points);
     on_source_planes(&faces, &points, prepared)?;
     let mut pieces = split_faces(&faces, &points, prepared)?;
@@ -527,6 +528,31 @@ fn planes_of<'a>(
     planes
 }
 
+/// Moves each vertex farther than the resolution from one of its planes
+/// toward the least-squares point of all of them. The clean-up can put a
+/// vertex on a face it was not re-anchored on: an edge of that face passes
+/// within the resolution of it, from corners that merged (ADR 0016). The
+/// step leaves out each principal direction along which it would move the
+/// vertex farther than the vertex misses its planes: there nearly parallel
+/// planes do not locate it. Vertices that lie on their planes keep their position, and
+/// [`on_source_planes`] checks the result.
+fn refit(faces: &[Region], points: &mut [DVec3], prepared: &Prepared) {
+    let resolution = tol::LINEAR_RESOLUTION.mm();
+    let items = faces.iter().map(|f| (f.plane, &f.tags, f.loops.as_slice()));
+    for (v, planes) in planes_of(items, prepared, points.len())
+        .into_iter()
+        .enumerate()
+    {
+        let off = planes
+            .iter()
+            .map(|&(n, d)| (n.dot(points[v]) - d).abs())
+            .fold(0.0, f64::max);
+        if off > resolution {
+            points[v] = fit(points[v], &planes);
+        }
+    }
+}
+
 /// `point` moved toward the least-squares point of `planes`, leaving out
 /// each principal direction along which it would move farther than it
 /// misses them: there nearly parallel planes do not locate it.
@@ -640,7 +666,7 @@ fn on_source_planes(faces: &[Region], points: &[DVec3], prepared: &Prepared) -> 
 /// Collapses degenerate edges and faces, merges coplanar faces of one
 /// orientation that share an edge, and drops vertices left on two planes.
 fn clean_up(faces: &mut [Region], counts: &mut Counts, points: &[DVec3], prepared: &Prepared) {
-    split_at_vertices(faces, points);
+    split_at_vertices(faces, points, false);
     loop {
         for face in faces.iter_mut() {
             let had = !face.loops.is_empty();
@@ -662,13 +688,48 @@ fn clean_up(faces: &mut [Region], counts: &mut Counts, points: &[DVec3], prepare
         if split_pinches(faces) {
             continue;
         }
+        // A collapse or merge can leave a vertex on an edge that formed
+        // after the split, where the loop then encloses no area: split
+        // again (ADR 0016). Only then, so that loops which close keep the
+        // vertices they had.
+        let degenerate = faces.iter().any(|face| {
+            face.loops.iter().any(|cycle| {
+                degenerate_area(cycle, points, prepared, face.plane, face.positive).is_some()
+            })
+        });
+        if degenerate && split_at_vertices(faces, points, true) {
+            continue;
+        }
         return;
     }
 }
 
+/// The signed area of a loop narrower on average than the accuracy of
+/// re-anchored points, in its plane's 2D frame: a loop that should have
+/// collapsed, whose orientation means nothing. A sliver above it is real
+/// geometry (ADR 0015).
+fn degenerate_area(
+    cycle: &[usize],
+    points: &[DVec3],
+    prepared: &Prepared,
+    plane: usize,
+    positive: bool,
+) -> Option<f64> {
+    let flat = flatten(cycle, points, prepared, plane, positive);
+    let area = signed_area(&flat);
+    let perimeter: f64 = (0..flat.len())
+        .map(|i| flat[i].distance(flat[(i + 1) % flat.len()]))
+        .sum();
+    (area.abs() <= tol::CLOSED_FORM_ACCURACY.mm() * perimeter).then_some(area)
+}
+
 /// Inserts into every loop edge the vertices of its component that lie on
 /// it, so that edges which re-anchoring made overlap become equal pieces.
-fn split_at_vertices(faces: &mut [Region], points: &[DVec3]) {
+/// Returns whether it inserted any. With `near_ends`, a vertex near an end
+/// of the edge counts when it is farther than the resolution from both
+/// ends and projects inside the edge (ADR 0016).
+fn split_at_vertices(faces: &mut [Region], points: &[DVec3], near_ends: bool) -> bool {
+    let mut inserted = false;
     let mut by_component: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for face in faces.iter() {
         by_component
@@ -683,11 +744,14 @@ fn split_at_vertices(faces: &mut [Region], points: &[DVec3]) {
             for k in 0..cycle.len() {
                 let (u, v) = (cycle[k], cycle[(k + 1) % cycle.len()]);
                 split.push(u);
-                split.extend(inside_edge(points, u, v, candidates.iter().copied()));
+                let inner = inside_edge(points, u, v, candidates.iter().copied(), near_ends);
+                inserted |= !inner.is_empty();
+                split.extend(inner);
             }
             *cycle = split;
         }
     }
+    inserted
 }
 
 /// Inserts into every loop edge a copy of each vertex of another component
@@ -730,7 +794,7 @@ fn split_where_components_touch(faces: &mut [Region], points: &mut Vec<DVec3>) {
                     .iter()
                     .copied()
                     .filter(|w| line.len() >= 2 && line.is_subset(&planes_at[w]));
-                for w in inside_edge(points, u, v, on_line) {
+                for w in inside_edge(points, u, v, on_line, false) {
                     let copy = *copies.entry((face.component, w)).or_insert_with(|| {
                         points.push(points[w]);
                         points.len() - 1
@@ -744,7 +808,9 @@ fn split_where_components_touch(faces: &mut [Region], points: &mut Vec<DVec3>) {
 }
 
 /// The vertices among `candidates` that lie on the edge from `u` to `v`,
-/// farther than the resolution from its ends, in order along it.
+/// farther than the resolution from its ends, in order along it; with
+/// `near_ends`, also those nearer an end along the edge but farther than
+/// the resolution from it (ADR 0016).
 #[expect(
     clippy::many_single_char_names,
     reason = "u, v, w are vertices and a, b, p their points, as in the comments"
@@ -754,6 +820,7 @@ fn inside_edge(
     u: usize,
     v: usize,
     candidates: impl Iterator<Item = usize>,
+    near_ends: bool,
 ) -> Vec<usize> {
     let resolution = tol::LINEAR_RESOLUTION.mm();
     let (a, b) = (points[u], points[v]);
@@ -773,7 +840,12 @@ fn inside_edge(
             }
             let t = (p - a).dot(ab) / length;
             let off = (p - a - ab * (t / length)).length();
-            (t > resolution && t < length - resolution && off <= resolution).then_some((t, w))
+            let clear = if near_ends {
+                p.distance(a) > resolution && p.distance(b) > resolution && t > 0.0 && t < length
+            } else {
+                t > resolution && t < length - resolution
+            };
+            (clear && off <= resolution).then_some((t, w))
         })
         .collect();
     inner.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
@@ -1286,26 +1358,8 @@ fn pair_edges(
             .collect();
         around.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
         let k = around.len();
-        // Faces nearly coplanar about the edge may sort in the wrong order
-        // by rounding: around a valid edge, material and empty wedges
-        // alternate. Restore that by swapping the closest neighbours that
-        // break it, so that material lies between them.
-        let alternates = |a: &[(f64, usize, bool)]| (0..k).all(|i| a[i].2 != a[(i + 1) % k].2);
-        let mut swaps = 0;
-        while !alternates(&around) {
-            let closest = (0..k - 1)
-                .filter(|&i| !around[i].2 && around[i + 1].2)
-                .min_by(|&i, &j| {
-                    (around[i + 1].0 - around[i].0).total_cmp(&(around[j + 1].0 - around[j].0))
-                });
-            match closest {
-                Some(i) if swaps < k * k => {
-                    around.swap(i, i + 1);
-                    swaps += 1;
-                }
-                _ => return None,
-            }
-        }
+        // Around a valid edge, material and empty wedges alternate.
+        let around = alternating(around)?;
         for i in 0..k {
             let (_, o, material) = around[i];
             let (_, next, _) = around[(i + 1) % k];
@@ -1322,6 +1376,47 @@ fn pair_edges(
         }
     }
     (!mate.contains(&usize::MAX)).then_some(mate)
+}
+
+/// The faces around an edge, `(angle, occurrence, material)` sorted by
+/// angle, reordered so that material and empty wedges alternate. Faces
+/// nearly coplanar about the edge may sort in the wrong order by rounding.
+/// Two repairs: swapping the closest neighbours that put material between
+/// them, as often as that helps; and swapping the single closest pair of
+/// neighbours whose swap alone restores the order, which can leave an empty
+/// wedge between them, as between solids that nearly touch (ADR 0016). The
+/// second is tried only where the first fails. `None` if neither works.
+fn alternating(around: Vec<(f64, usize, bool)>) -> Option<Vec<(f64, usize, bool)>> {
+    let k = around.len();
+    let alternates = |a: &[(f64, usize, bool)]| (0..k).all(|i| a[i].2 != a[(i + 1) % k].2);
+    let gap = |a: &[(f64, usize, bool)], i: usize| a[i + 1].0 - a[i].0;
+    let mut greedy = around.clone();
+    let mut swaps = 0;
+    while !alternates(&greedy) && swaps < k * k {
+        let Some(i) = (0..k - 1)
+            .filter(|&i| !greedy[i].2 && greedy[i + 1].2)
+            .min_by(|&i, &j| gap(&greedy, i).total_cmp(&gap(&greedy, j)))
+        else {
+            break;
+        };
+        greedy.swap(i, i + 1);
+        swaps += 1;
+    }
+    let single = (0..k - 1)
+        .filter(|&i| {
+            let mut swapped = around.clone();
+            swapped.swap(i, i + 1);
+            alternates(&swapped)
+        })
+        .min_by(|&i, &j| gap(&around, i).total_cmp(&gap(&around, j)));
+    match single {
+        Some(i) if !alternates(&greedy) => {
+            let mut swapped = around;
+            swapped.swap(i, i + 1);
+            Some(swapped)
+        }
+        _ => alternates(&greedy).then_some(greedy),
+    }
 }
 
 /// The signed volume and the area of a shell of pieces.
