@@ -5,7 +5,7 @@
 
 ## Context
 
-A cuboid's constructor puts one corner at the origin. The other primitives have their axis on the z axis, and the sphere and the torus their centre at the origin. At default placement a cuboid's faces therefore pass through the axis of the other primitive, through its seam at u = 0 and through the poles of a sphere, and its bottom lies in the plane of a cylinder's or cone's bottom. The random corpus of [ADR 0014](0014-curved-boolean-pipeline.md) never draws this placement.
+A cuboid's constructor puts one corner at the origin. The other primitives have their axis on the z axis, and the sphere and the torus their centre at the origin. At default placement a cuboid's faces therefore pass through the axis of the other primitive, through its seam at u = 0 and through the poles of a sphere, and its bottom lies in the plane of a cylinder's or cone's bottom. The random corpus of [ADR 0014](0014-curved-boolean-pipeline.md) does not aim at this placement.
 
 `cuboid(10, 10, 10) ∪ sphere(4)` and `cuboid(10, 10, 10) ∪ cylinder(4, 20)` returned `E_BOOLEAN_UNVERIFIED`. So did the differences with the curved body first. No wrong body was returned: `Body::check` rejected every attempt. The engine's mesh was right each time. Reconstruction gave the large remaining part of the curved face a wrong boundary. The intersection, and the difference with the cuboid first, passed because they keep only the small quarter or octant, which needs no seam.
 
@@ -41,6 +41,15 @@ The five primitives in 16 sizes at default placement, every ordered pair, three 
 | **All** | **768** | **623** | **693** |
 
 Wherever all three operations of a pair passed, their volumes agree with each other within 10⁻³ mm³.
+
+The full curved corpus gained as well: 25 of its 110 pinned errors now pass, all of a cylinder and a box, and none was added.
+
+| Curved corpus, 3,000 operations per seed | Typed errors before | After | Wrong |
+|---|---|---|---|
+| CI seed | 42 | 35 | 0 |
+| Seed 1 | 35 | 22 | 0 |
+| Seed 2 | 33 | 28 | 0 |
+| **All** | **110** | **85** | **0** |
 
 `crates/mihengir-kernel/tests/default_placement.rs` keeps a part of these as regression tests, with closed-form volumes for the cuboid pairs.
 

@@ -1,8 +1,8 @@
 //! Booleans of primitives exactly where their constructors put them (ADR
 //! 0024). A cuboid has a corner at the origin, and every other primitive has
 //! its axis on the z axis, so the cuboid's faces pass through the axis, the
-//! seam and the poles of the other: the first scripts anyone writes, and the
-//! placement a random corpus never draws.
+//! seam and the poles of the other: the first scripts anyone writes, and a
+//! placement the random corpus does not aim at.
 
 use core::f64::consts::PI;
 use std::error::Error;
