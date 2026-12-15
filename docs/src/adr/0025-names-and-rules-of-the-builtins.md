@@ -52,10 +52,10 @@ Each call of a primitive makes one feature. Its id is the first 8 bytes of a BLA
 
 ### Failed values
 
-A builtin reports its problem and returns a value of type `failed`. Every operator, attribute and call on it gives another one and reports nothing, so one run reports several independent errors and no follow-ups. The limits of this:
+A builtin reports its problem and returns a value of type `<failed>`. Every operator, attribute and call on it gives another one and reports nothing, so one run reports several independent errors and no follow-ups. The limits of this:
 
 - A comparison must give `True` or `False`. Once a script has compared a failed value, its conditions mean nothing, so from then on `expect` does not judge a condition. Expectations with an expected value are still checked. Starlark does not tell us about every use of a failed value: `0 != failed` is `True` without a call of our code. So once any value has failed, no check is recorded as passed any more. `Check::passed` is then `None` (`null` in JSON), or `false` if the check does not hold, which is still reported.
-- An operation that cannot give a failed value, such as a loop over it or `//`, ends the script. The error is dropped if it is about the failed value.
+- An operation that cannot give a failed value, such as a loop over it or `//`, ends the script. If the error is about the failed value, the warning `E_FAILED_VALUE` takes its place and says where the script ended. Starlark gives its errors no public type, so the text decides: the type and the text of a failed value are `<failed>`, which no name in a script can be. What a list or dict holds does not count, and a script that writes `<failed>` itself gets every error.
 - A problem that a loop repeats word for word is reported once, and a report ends after 100 problems with `E_TOO_MANY_PROBLEMS`.
 - An operator does not know its column, so its problem is reported for the whole statement.
 

@@ -15,7 +15,7 @@ use crate::eval::{Context, MAX_CALL_DEPTH, MAX_NESTING, count, exceeded};
 use crate::quantity::mismatch;
 use crate::registry::{Form, find};
 use crate::scan::closest;
-use crate::values::guessed;
+use crate::values::{FAILED, guessed};
 
 /// The most undefined names that one evaluation reports.
 const MAX_UNDEFINED: usize = 20;
@@ -149,13 +149,30 @@ pub(crate) fn limit(
         .flatten()
 }
 
-/// Whether an error only says that a value which has failed cannot be used.
-pub(crate) fn is_about_failed(error: &Diagnostic) -> bool {
-    error.code != codes::SCRIPT_FAILED
-        && error
-            .message
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|word| word == "failed")
+/// The warning that takes the place of an error which only says that a value
+/// that has failed cannot be used. `None` if the error says anything else.
+///
+/// The errors of `starlark` have private types, so this looks for [`FAILED`]
+/// in the text, but not in what a list or dict has in it: that is printed
+/// after the type of a value, or after the dict in which a key is missing. A
+/// script that writes the same text itself gets every error.
+pub(crate) fn ended_by_failed(error: &Diagnostic, source: &str) -> Option<Diagnostic> {
+    let message = error.message.as_str();
+    let contents = [" (repr: ", " in dictionary `"]
+        .iter()
+        .filter_map(|start| message.find(start))
+        .min();
+    let is_about_failed = error.code != codes::SCRIPT_FAILED
+        && !source.contains(FAILED)
+        && message[..contents.unwrap_or(message.len())].contains(FAILED);
+    is_about_failed.then(|| Diagnostic {
+        span: error.span.clone(),
+        ..Diagnostic::warning(
+            codes::FAILED_VALUE,
+            "the script ended here, because it used a value that had failed",
+        )
+        .with_hint("correct the other errors first; nothing after this place ran")
+    })
 }
 
 /// The names that no parameter has. If the script stopped early, `rest` is its

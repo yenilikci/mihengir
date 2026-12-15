@@ -660,6 +660,9 @@ fn an_error_after_a_failed_value_is_not_reported_if_it_is_about_it() {
     error[E_INVALID_DIMENSION]: `x` must be greater than zero
      --> part.star:1:5
       x = -1 mm
+    warning[E_FAILED_VALUE]: the script ended here, because it used a value that had failed
+     --> part.star:2:5
+      hint: correct the other errors first; nothing after this place ran
     ");
     assert_snapshot!(problems("a = box(-1, 1, 1)\nfail('failed for good')"), @r"
     error[E_INVALID_DIMENSION]: `x` must be greater than zero
@@ -672,7 +675,87 @@ fn an_error_after_a_failed_value_is_not_reported_if_it_is_about_it() {
     error[E_INVALID_DIMENSION]: `x` must be greater than zero
      --> part.star:1:5
       x = -1 mm
+    warning[E_FAILED_VALUE]: the script ended here, because it used a value that had failed
+     --> part.star:2:1
+      hint: correct the other errors first; nothing after this place ran
     ");
+}
+
+/// The codes of the errors after the first, and whether the script says that a
+/// failed value ended it.
+fn after_failure(line: &str) -> (Vec<&'static str>, bool) {
+    let source =
+        format!("v = box(-1, 1, 1).volume\ns = box(1, 1, 1)\nd = {{}}\n{line}\nprint('went on')");
+    let evaluation = run(&source);
+    assert_eq!(evaluation.output, "", "{line}");
+    let end = &evaluation.diagnostics[evaluation.ended_by.unwrap()];
+    assert_eq!(end.span.as_ref().unwrap().line, 4, "{line}");
+    let ended = end.code == codes::FAILED_VALUE;
+    let errors = evaluation
+        .diagnostics
+        .iter()
+        .filter(|one| one.severity == crate::Severity::Error)
+        .map(|one| one.code);
+    (errors.skip(1).collect(), ended)
+}
+
+#[test]
+fn an_error_that_is_not_about_a_failed_value_is_always_reported() {
+    for (line, code) in [
+        ("d['failed']", codes::KEY_NOT_FOUND),
+        ("s.failed", codes::UNKNOWN_ATTRIBUTE),
+        ("int('failed')", codes::EVALUATION),
+        ("int('a failed test')", codes::EVALUATION),
+        ("len(failed=1)", codes::CALL_ARGUMENTS),
+        ("['failed'].index('x')", codes::EVALUATION),
+        ("fail('failed')", codes::SCRIPT_FAILED),
+        // The text of a failed value, but written by the script.
+        ("d['<failed>']", codes::KEY_NOT_FOUND),
+        // A list is wrong here, whatever it has in it.
+        ("range([v])", codes::TYPE),
+        ("[1][[v]]", codes::EVALUATION),
+        ("{'a': v}.pop('b')", codes::EVALUATION),
+    ] {
+        assert_eq!(after_failure(line), (vec![code], false), "{line}");
+    }
+    // Found before the script runs, so before any value can fail.
+    assert_eq!(
+        code(&run("v = box(-1, 1, 1)\nfailed")),
+        codes::UNDEFINED_NAME
+    );
+}
+
+#[test]
+fn a_failed_value_that_ends_the_script_is_no_new_error() {
+    for line in [
+        "range(v)",
+        "len(v)",
+        "[x for x in v]",
+        "a, b = v",
+        "v[0]",
+        "[1][v]",
+        "'abc'[v]",
+        "d[v]",
+        "{v: 1}",
+        "v // 2",
+        "1 - v",
+        "1 < v",
+        "1 | v",
+        "~v",
+        "max(1, v)",
+        "int(v)",
+        "ord(v)",
+        "'a'.join([v])",
+        "'%d' % v",
+        "1 in v",
+        "v in d",
+        "[1, 2].index(v)",
+        "[1, 2].remove(v)",
+        "int(str(v))",
+        "d[str(v)]",
+    ] {
+        assert_eq!(after_failure(line), (vec![], true), "{line}");
+    }
 }
 
 #[test]

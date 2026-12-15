@@ -156,8 +156,8 @@ pub struct Evaluation {
     pub stopped: Option<Stop>,
     /// Whether the engine made a mistake, which may not be shown either.
     pub engine_error: bool,
-    /// The place in [`diagnostics`](Self::diagnostics) of the error that ended
-    /// the script, if it ran and one did.
+    /// The place in [`diagnostics`](Self::diagnostics) of what ended the
+    /// script, if it ran and did not reach its end.
     pub ended_by: Option<usize>,
 }
 
@@ -418,10 +418,11 @@ fn run(
     let rest = errors.is_some().then_some(source);
     for error in errors.into_iter().flatten() {
         // What happens to a failed value after it was reported.
-        let follows = (limit.is_some() || state.has_errors()) && errors::is_about_failed(&error);
-        let again = limit.as_ref().is_some_and(|limit| limit.code == error.code);
-        if !follows && !again {
-            state.report_end(error);
+        match (errors::ended_by_failed(&error, source), &limit) {
+            (Some(_), Some(_)) => {}
+            (None, Some(limit)) if limit.code == error.code => {}
+            (Some(end), None) if state.has_errors() => state.report_end(end),
+            _ => state.report_end(error),
         }
     }
     let known = |code| state.diagnostics.iter().any(|known| known.code == code);

@@ -64,7 +64,7 @@ mod failed {
 
     use crate::model::Model;
 
-    /// The result of a builtin that failed; the Starlark type `failed`.
+    /// The result of a builtin that failed; the Starlark type [`FAILED`](super::FAILED).
     #[derive(Clone, Debug, ProvidesStaticType, NoSerialize, Allocative, StarlarkPagable)]
     pub(crate) struct Failed {
         #[allocative(skip)]
@@ -123,6 +123,10 @@ starlark_simple_value!(Failed);
 starlark_simple_value!(Function);
 starlark_simple_value!(Approx);
 
+/// The Starlark type of [`Failed`] and its text. No name in a script can look
+/// like it, so it tells the errors about such a value from all others.
+pub(crate) const FAILED: &str = "<failed>";
+
 impl Failed {
     pub(crate) fn alloc<'v>(model: &Arc<Model>, heap: Heap<'v>) -> Value<'v> {
         model.lock().any_failed = true;
@@ -148,7 +152,7 @@ impl Display for Solid {
 
 impl Display for Failed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("<failed>")
+        f.write_str(FAILED)
     }
 }
 
@@ -332,7 +336,7 @@ pub(crate) fn not_available(name: &str, hint: &str) -> Diagnostic {
     .with_hint(hint)
 }
 
-#[starlark_value(type = "failed")]
+#[starlark_value(type = FAILED)]
 impl<'v> StarlarkValue<'v> for Failed {
     fn equals(&self, _other: Value<'v>) -> starlark::Result<bool> {
         self.compared();

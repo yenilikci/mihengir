@@ -37,7 +37,7 @@ Build a script and report on its parts: validity, size, volume, mass, checks and
 
 The result has the report as text and the same content as structured data. The fields are those of `mihengir build --json`, and `left_out`.
 
-A model has to read the whole answer, so its length is limited. The text has at most 4000 characters of what the script prints and 6000 of each other section, with at most 500 in a line. The structured content has at most 30,000 characters. Where something is cut, the text says how much, and `left_out` counts the missing entries of each list. If not all mistakes fit, the one that ended the script comes first, then the other errors, then failed expectations. The command line always shows everything.
+A model has to read the whole answer, so its length is limited. The text has at most 4000 characters of what the script prints and 6000 of each other section, with at most 500 in a line. The structured content has at most 30,000 characters. Where something is cut, the text says how much, and `left_out` counts the missing entries of each list. If not all mistakes fit, what ended the script comes first, then the errors, then failed expectations, then warnings. The command line always shows everything.
 
 A build without arguments builds nothing. It answers with an error and the [cheat sheet](cheat-sheet.md), because in some clients a model cannot read resources. To build the last script again, send `"params": {}`.
 
