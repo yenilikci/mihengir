@@ -173,6 +173,10 @@ jobs:
       - run: cargo test --package mihengir-io --target wasm32-wasip1 --locked
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
+      # WASI has no threads either, so this also runs the evaluator without.
+      - run: cargo test --package mihengir-kernel --test feature_graph --target wasm32-wasip1 --locked
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
 
   docs:
     name: docs

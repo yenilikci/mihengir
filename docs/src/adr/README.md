@@ -54,3 +54,4 @@ What becomes easier or harder, and what follow-up work this creates.
 | [0019](0019-disclose-ai-assistance-in-one-line.md) | Disclose AI assistance in one line | accepted |
 | [0020](0020-run-the-full-corpus-in-ci.md) | Run the full corpus in CI | accepted |
 | [0021](0021-accept-m1-with-pinned-typed-errors.md) | Accept M1 with pinned typed errors | accepted |
+| [0022](0022-feature-graph-and-evaluator.md) | Feature graph and evaluator | accepted |

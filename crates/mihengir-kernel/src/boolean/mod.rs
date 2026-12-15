@@ -17,6 +17,7 @@
 mod contracts;
 mod curved;
 mod engine;
+mod estimate;
 mod pipeline;
 mod planar;
 mod prepass;
@@ -25,6 +26,7 @@ mod verify;
 
 pub use contracts::ContractViolation;
 pub use engine::{BooleanError, BooleanOp, MeshBoolean, Operand, mesh_boolean};
+pub(crate) use estimate::proxy_triangles;
 pub use pipeline::{
     Attempt, BooleanReport, BooleanResult, MAX_ATTEMPTS, Rejection, boolean, verify_engine_output,
 };

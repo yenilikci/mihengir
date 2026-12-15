@@ -43,3 +43,4 @@
   - [0019 Disclose AI assistance in one line](adr/0019-disclose-ai-assistance-in-one-line.md)
   - [0020 Run the full corpus in CI](adr/0020-run-the-full-corpus-in-ci.md)
   - [0021 Accept M1 with pinned typed errors](adr/0021-accept-m1-with-pinned-typed-errors.md)
+  - [0022 Feature graph and evaluator](adr/0022-feature-graph-and-evaluator.md)

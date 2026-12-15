@@ -44,6 +44,15 @@ pub enum MathError {
         /// The upper bound.
         hi: f64,
     },
+    /// A matrix that is not a proper rigid motion: it scales, shears,
+    /// mirrors or is not finite.
+    #[error("the matrix is not a rigid motion: its rotation deviates by {deviation} from an orthonormal one with determinant 1; at most {max} is allowed", max = tol::ANGULAR_RESOLUTION.radians())]
+    NotRigid {
+        /// The largest deviation of the dot products of two columns, and of
+        /// the determinant, from those of a rotation; NaN if an entry is
+        /// not finite.
+        deviation: f64,
+    },
 }
 
 impl MathError {
@@ -56,6 +65,7 @@ impl MathError {
             Self::InvalidInterval { .. } => "E_INVALID_INTERVAL",
             Self::IntervalDivisionByZero { .. } => "E_INTERVAL_DIVISION_BY_ZERO",
             Self::IntervalSqrtOfNegative { .. } => "E_INTERVAL_SQRT_OF_NEGATIVE",
+            Self::NotRigid { .. } => "E_NOT_RIGID",
         }
     }
 }
@@ -75,6 +85,7 @@ mod tests {
             MathError::InvalidInterval { lo, hi },
             MathError::IntervalDivisionByZero { lo, hi },
             MathError::IntervalSqrtOfNegative { lo, hi },
+            MathError::NotRigid { deviation: 1.0 },
         ]
         .map(|e| e.code());
         assert_eq!(
@@ -85,6 +96,7 @@ mod tests {
                 "E_INVALID_INTERVAL",
                 "E_INTERVAL_DIVISION_BY_ZERO",
                 "E_INTERVAL_SQRT_OF_NEGATIVE",
+                "E_NOT_RIGID",
             ]
         );
     }
