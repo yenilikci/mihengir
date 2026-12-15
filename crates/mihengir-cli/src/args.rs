@@ -53,10 +53,12 @@ pub(crate) enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// What `check` runs for each script; its output is not for people
+    /// What `check` runs for each script, which it gets on the standard
+    /// input; its output is not for people
     #[command(hide = true)]
     CheckOne {
-        script: PathBuf,
+        /// The name of the script in the report
+        name: String,
         #[command(flatten)]
         limits: LimitArgs,
     },

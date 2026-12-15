@@ -45,7 +45,7 @@ Results go to the standard output, everything else to the standard error.
 
 ## Results and messages
 
-`build`, `view` and `export` print the report of the build; for `check` see [below](#check). With `--json` it has the same content as JSON. `view` and `export` add what they wrote: a last line in the text, and the field `written` in JSON, which is `null` if there is no file. Reports also go to the standard output if the build failed, so a caller always finds them in the same place. `stopped` in JSON, and the line `stopped early` in the text, name the limit that ended a build, also if there were too many errors to list its own. In JSON, characters that a terminal does not show or acts on, such as marks of the writing direction, are written as `\u` sequences. The standard error has only problems that the report does not know, such as a file that cannot be written. If the process had to end inside a step that cannot be interrupted, there may be no report at all.
+`build`, `view` and `export` print the report of the build; for `check` see [below](#check). With `--json` it has the same content as JSON. `view` and `export` add what they wrote: a last line in the text, and the field `written` in JSON, which is `null` if there is no file. Reports also go to the standard output if the build failed, so a caller always finds them in the same place. `stopped` in JSON, and the line `stopped early` in the text, name the limit that ended a build, also if there were too many errors to list its own. `engine_error` in JSON, and the line `engine error` in the text, say that the engine made a mistake; the code is then 101. In JSON, control characters, characters without a width and those that change the writing direction are written as `\u` sequences. The standard error has only problems that the report does not know, such as a file that cannot be written. If the process had to end inside a step that cannot be interrupted, there may be no report at all.
 
 ## Exit codes
 
@@ -111,7 +111,7 @@ error[E_EXPECTATION_FAILED]: wall thickness: the value is not as expected
 checked 2 scripts: 1 ok, 1 failed
 ```
 
-Nothing that happens to one script keeps the others from being checked. Each has a process of its own, so the limits count for each script, also if its process has to be ended. The last line has the totals, and the exit code is the most serious one of all scripts. Reading the standard input counts towards its time limit. Ctrl-C ends the check: the script that is being checked and those after it count as stopped.
+Nothing that happens to one script keeps the others from being checked. Each has a process of its own, so the limits count for each script, also if its process has to be ended. The last line has the totals, and the exit code is the most serious one of all scripts. Reading a script counts towards its time limit. Ctrl-C ends the check: the script that is being checked and those after it count as stopped.
 
 | State | Code | |
 |---|---|---|
@@ -177,7 +177,7 @@ The end of the file name gives the format: `.stl` for binary STL in millimetres,
 
 The tolerance in the report is how far the file can be from the exact shape: the one that was asked for, and the rounding of the coordinates to the 32-bit numbers of both formats. The rounding matters for large parts: near 100,000 mm it is several thousandths of a millimetre.
 
-`--force` replaces a link with the new file and leaves the target of the link alone. It never replaces the script itself.
+`--force` replaces a link with the new file and leaves the target of the link alone. It never replaces the script itself, also if the script comes from the standard input. On Windows the program cannot tell which file the standard input reads, so do not send the script from the file that you write to.
 
 ## explain
 
@@ -224,6 +224,6 @@ The memory limit covers the geometry, by an estimate from its size: first that o
 - Memory is counted, not capped. One step can allocate more before the next check, until the operating system refuses or ends the process. The time limit does not help if that takes less time.
 - If the operating system ends the process, or the process runs out of stack, the exit code is one of the operating system and not in the table above. Only `check` survives that and goes on with the next script.
 - A process that is killed while it writes, also by a second Ctrl-C, can leave a file named `.mihengir-….tmp`.
-- Writing the file has no time limit, and neither has reading the script, except for the standard input of `check`. `build`, `view` and `export` wait as long as a person or a pipe takes to send the script. A slow network disk can hold up all commands.
+- Writing the file has no time limit, and neither has reading the script, except in `check`. `build`, `view` and `export` wait as long as a person or a pipe takes to send the script. A slow network disk can hold up all commands.
 
 To run the scripts of people you do not trust, use a container or a similar sandbox with its own limits for memory, time and files.

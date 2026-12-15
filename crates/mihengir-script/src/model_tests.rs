@@ -475,6 +475,29 @@ fn approx_is_only_for_expect() {
     assert!(run("a = approx(2, rel=0.1)\nexpect(2 > 1)\nexpect(2, a)").is_ok());
 }
 
+/// How often a run reads the clock.
+fn clock_reads(source: &str) -> u32 {
+    let clock = Arc::new(Interrupt {
+        reads: AtomicU32::new(0),
+        at: u32::MAX,
+        cancel: None,
+    });
+    let evaluation = run_with(source, &Options::new(Arc::clone(&clock) as _));
+    assert_eq!(texts(&evaluation.diagnostics), "");
+    clock.reads.load(Ordering::Relaxed)
+}
+
+/// Readings of the clock at which to stop a run: the first ones, some on the
+/// way, and the last ones. The kernel reads it hundreds of times.
+fn stops(source: &str) -> Vec<u32> {
+    let reads = clock_reads(source);
+    assert!(reads > 40, "{reads}");
+    (1..6)
+        .chain((6..reads - 4).step_by(reads as usize / 8))
+        .chain(reads - 4..reads)
+        .collect()
+}
+
 #[test]
 fn a_query_that_is_stopped_inside_a_call_is_not_a_type_error() {
     let source = "s = sphere(r=3) - box(1, 9, 1)\nn = int(s.volume / (1*mm3))";
@@ -483,17 +506,16 @@ fn a_query_that_is_stopped_inside_a_call_is_not_a_type_error() {
         (false, codes::TIME_BUDGET_EXCEEDED),
     ] {
         // The first reading of the clock is where the time starts.
-        let mut at = 1;
-        loop {
+        let stops = stops(source);
+        let last = stops[stops.len() - 1];
+        for at in stops {
             let evaluation = run_with(source, &interrupted(at, cancel));
-            if evaluation.is_ok() {
-                break;
-            }
             let found: Vec<_> = evaluation.diagnostics.iter().map(|d| d.code).collect();
-            assert_eq!(found, [expected], "{at}");
-            at += 1;
+            // The last reading can come after the last step.
+            if at < last || !evaluation.is_ok() {
+                assert_eq!(found, [expected], "{at}");
+            }
         }
-        assert!(at > 4, "{at}");
     }
 }
 
@@ -669,24 +691,18 @@ fn a_kernel_failure_points_at_the_line_that_made_the_node() {
 #[test]
 fn a_query_stays_within_the_budgets() {
     let source = "s = sphere(r=3) - box(1, 9, 1)\nprint(s.volume)";
-    let reads = (0..400)
-        .map(|at| (at, run_with(source, &interrupted(at, true))))
-        .inspect(|(_, evaluation)| {
-            if !evaluation.is_ok() {
-                assert_eq!(code(evaluation), codes::CANCELLED);
-            }
-        })
-        .find(|(_, evaluation)| evaluation.is_ok())
-        .map(|(at, _)| at);
-    // The clock is read before both statements, and by the evaluator.
-    assert!(reads.is_some_and(|reads| reads > 4), "{reads:?}");
-    for at in 0..reads.unwrap() {
-        let evaluation = run_with(source, &interrupted(at, false));
-        assert!(
-            evaluation.is_ok() || code(&evaluation) == codes::TIME_BUDGET_EXCEEDED,
-            "{at}: {}",
-            texts(&evaluation.diagnostics)
-        );
+    for at in stops(source) {
+        for (cancel, expected) in [
+            (true, codes::CANCELLED),
+            (false, codes::TIME_BUDGET_EXCEEDED),
+        ] {
+            let evaluation = run_with(source, &interrupted(at, cancel));
+            assert!(
+                evaluation.is_ok() || code(&evaluation) == expected,
+                "{at}: {}",
+                texts(&evaluation.diagnostics)
+            );
+        }
     }
     let small = Options {
         budgets: Budgets {
@@ -706,21 +722,9 @@ fn a_bounding_box_stays_within_the_budgets() {
     let source =
         "s = cylinder(h=20, r=2) & cylinder(h=20, r=3).rotate('x', 70*deg)\nprint(s.bbox.size.z)";
     // Without the box, the clock is read this often.
-    let reads = |source: &str| {
-        let clock = Arc::new(Interrupt {
-            reads: AtomicU32::new(0),
-            at: u32::MAX,
-            cancel: None,
-        });
-        assert_eq!(
-            texts(&run_with(source, &Options::new(Arc::clone(&clock) as _)).diagnostics),
-            ""
-        );
-        clock.reads.load(Ordering::Relaxed)
-    };
     let (before, total) = (
-        reads(&source.replace("bbox.size.z", "volume")),
-        reads(source),
+        clock_reads(&source.replace("bbox.size.z", "volume")),
+        clock_reads(source),
     );
     assert!(total > before + 500, "{before} {total}");
     for at in [before, before + 100, total - 10] {
@@ -858,7 +862,16 @@ fn kept_values_may_be_unused_and_resets_may_not() {
     let reset = run_with(source, &reset);
     assert_eq!(code(&reset), codes::UNKNOWN_PARAMETER);
     assert!(reset.params_refused);
-    // A default that is out of range is a mistake of the script.
+    // A range without any value is a mistake of the script, whatever comes
+    // from outside.
+    let given = Options {
+        params: BTreeMap::from([("w".to_owned(), length(12.0))]),
+        ..options()
+    };
+    let empty = run_with("param('w', 4*mm, min=20*mm, max=5*mm)", &given);
+    assert_eq!(code(&empty), codes::PARAMETER_OUT_OF_RANGE);
+    assert!(!empty.params_refused);
+    // So is a default that is out of range.
     let script = run("param('w', 4*mm, max=3*mm)");
     assert_eq!(code(&script), codes::PARAMETER_OUT_OF_RANGE);
     assert!(!script.params_refused);
@@ -1095,4 +1108,21 @@ fn the_script_in_the_cheat_sheet_runs() {
     let evaluation = run(script);
     assert_eq!(evaluation.diagnostics, []);
     assert_eq!(evaluation.parts.len(), 1);
+}
+
+#[test]
+fn the_example_of_the_cheat_sheet_holds_for_all_its_parameters() {
+    let sheet = crate::cheat_sheet();
+    let (_, example) = sheet.split_once("```python\n").unwrap();
+    let (example, _) = example.split_once("```").unwrap();
+    for width in [30.0, 40.0, 77.7, 120.0] {
+        let width = Quantity::new(width, Dimension::LENGTH).unwrap();
+        let options = Options {
+            params: BTreeMap::from([("width".to_owned(), width)]),
+            ..options()
+        };
+        let evaluation = run_with(example, &options);
+        assert!(evaluation.is_ok(), "{:?}", evaluation.diagnostics);
+        assert_eq!(evaluation.checks[0].passed, Some(true));
+    }
 }

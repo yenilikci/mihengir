@@ -22,7 +22,8 @@ const TWO: &str = "part('ball', sphere(r=3))\npart('cube', box(1, 2, 3))\n";
 const ENDLESS: &str =
     "x = 3\nfor i in range(23):\n    x = x * x\nprint(len(str(x)))\npart('a', box(1, 1, 1))\n";
 
-/// Its mesh takes about a second in a debug build, and 10,000 triangles.
+/// At the default tolerance, its mesh has 100,000 triangles and takes several
+/// seconds in a debug build.
 const RING: &str = "part('ring', torus(30, 10))";
 
 /// A new folder, with a name that is easy to get wrong.
@@ -175,7 +176,10 @@ fn scripts_come_from_the_standard_input_too() {
     assert_eq!(code, 0, "{report}");
     let (code, _, errors) = folder.pipe(&["build", "-"], b"x = '\xff'");
     assert_eq!(code, 3);
-    assert_eq!(errors, "error: cannot read `-`: it is not UTF-8 text\n");
+    assert_eq!(
+        errors,
+        "error: cannot read `<stdin>`: it is not UTF-8 text\n"
+    );
     // More than a script may have, cut inside of a character.
     let long = "é".repeat(600_000);
     let (code, report, _) = folder.pipe(&["build", "-"], format!("#{long}").as_bytes());
@@ -424,21 +428,15 @@ fn a_parameter_that_does_not_fit_gives_2_and_the_report() {
     assert_eq!(folder.names(), ["cube.star"]);
 }
 
+/// A slow machine stops in the build already, which gives the same code. What
+/// happens to a file in the second of grace has a unit test.
 #[test]
-fn a_file_that_is_made_too_late_is_not_written() {
+fn the_time_limit_holds_for_meshes() {
     let folder = Folder::new("late");
     folder.put("ring.star", RING);
-    let args = ["export", "ring.star", "-o", "a.stl", "--time-limit"];
-    let started = Instant::now();
-    let (code, _, errors) = folder.run(&[&args[..], &["100"]].concat());
-    assert_eq!(code, 0, "{errors}");
-    fs::remove_file(folder.0.join("a.stl")).unwrap();
-    // Nearly all of the time goes into the mesh. It is ready after this limit,
-    // and before the process would be ended.
-    let limit = (started.elapsed().as_secs_f64() * 0.4).to_string();
-    let (code, report, errors) = folder.run(&[&args[..], &[&limit]].concat());
-    assert_eq!(code, 4, "{report}");
-    assert!(errors.contains("time limit passed"), "{errors}");
+    let args = ["export", "ring.star", "-o", "a.stl", "--time-limit", "0.5"];
+    let (code, report, errors) = folder.run(&args);
+    assert_eq!(code, 4, "{report}{errors}");
     assert_eq!(folder.names(), ["cube.star", "ring.star"]);
 }
 
@@ -525,6 +523,7 @@ fn a_closed_output_does_not_hide_the_result() {
         (&["build", "cube.star", "-p", "a=30"], 3),
         (&["build", "loop.star"], 4),
         (&["check", "loop.star", "cube.star"], 4),
+        (&["check", "cube.star", "loop.star"], 4),
         (&["check", "loop.star", "cube.star", "--json"], 4),
     ] {
         let mut child = folder
@@ -578,11 +577,54 @@ fn check_does_not_wait_for_a_pipe() {
     assert!(made.unwrap().success());
     let (code, text, _) = folder.run(&["check", "pipe", "/dev/zero", ".", "cube.star"]);
     assert_eq!(code, 3);
-    assert!(text.contains("`pipe` is not a regular file\n"), "{text}");
+    assert!(
+        text.contains("cannot read `pipe`: it is not a regular file\n"),
+        "{text}"
+    );
     assert!(
         text.ends_with("checked 4 scripts: 1 ok, 3 unreadable\n"),
         "{text}"
     );
+}
+
+/// Names of the standard input are regular files if it is redirected.
+#[cfg(unix)]
+#[test]
+fn check_reads_all_of_a_script_under_every_name() {
+    let folder = Folder::new("names");
+    folder.put("bad.star", "expect(1, 2)");
+    for names in [
+        &["/dev/stdin"][..],
+        &["/dev/fd/0"],
+        &["/dev/stdin", "/dev/fd/0", "-"],
+        &["-", "/dev/stdin"],
+    ] {
+        let input = fs::File::open(folder.0.join("bad.star")).unwrap();
+        let args = [&["check"], names].concat();
+        let (code, text, _) = text(&folder.command(&args).stdin(input).output().unwrap());
+        assert_eq!(code, 1, "{text}");
+        assert!(
+            text.ends_with(&format!(": 0 ok, {} failed\n", names.len())),
+            "{text}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_standard_input_is_never_the_output() {
+    let folder = Folder::new("input");
+    folder.put("a.stl", CUBE);
+    let input = || fs::File::open(folder.0.join("a.stl")).unwrap();
+    let mut command = folder.command(&["export", "-", "-o", "a.stl", "--force"]);
+    let (code, _, errors) = text(&command.stdin(input()).output().unwrap());
+    assert_eq!(
+        (code, errors.as_str()),
+        (2, "error: the output file `a.stl` is the script\n")
+    );
+    assert_eq!(fs::read(folder.0.join("a.stl")).unwrap(), CUBE.as_bytes());
+    let mut command = folder.command(&["export", "-", "-o", "b.stl", "--force"]);
+    assert_eq!(text(&command.stdin(input()).output().unwrap()).0, 0);
 }
 
 /// The program is gone when `check` starts it for the second script.

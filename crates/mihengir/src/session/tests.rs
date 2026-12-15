@@ -549,3 +549,12 @@ fn text_of_the_script_cannot_pass_for_the_report() {
       | b
     "#);
 }
+
+#[test]
+fn an_error_of_the_engine_is_in_the_text() {
+    let mut report = Session::new().build(&source("part('a', sphere(r=1))"));
+    assert!(!report.to_string().contains("engine error"));
+    report.engine_error = true;
+    assert!(report.to_string().contains("\nengine error: "));
+    assert_eq!(report.to_json()["engine_error"], true);
+}

@@ -431,6 +431,9 @@ impl Display for Brief<'_> {
         if let Some(stop) = report.stopped {
             write!(f, "\nstopped early: {}", stop.as_str())?;
         }
+        if report.engine_error {
+            f.write_str("\nengine error: this is a bug of mihengir, please report it")?;
+        }
         for diagnostic in &report.diagnostics {
             write!(f, "\n{diagnostic}")?;
         }

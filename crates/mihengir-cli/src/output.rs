@@ -4,7 +4,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::run::interrupted;
+use crate::run::{interrupted, is_stdin};
 use crate::{Exit, Failure, shown};
 
 /// Fails if there is something at `path`, also a link that leads nowhere.
@@ -16,12 +16,17 @@ pub(crate) fn check_free(path: &Path) -> Result<(), Failure> {
     }
 }
 
-/// Fails if `path` is the script itself, also through a link.
+/// Fails if `path` is the script itself, also through a link or as the
+/// standard input.
 pub(crate) fn check_other(path: &Path, script: &Path) -> Result<(), Failure> {
-    // Whatever cannot be found is not the same, or fails later.
-    let is_same = match (fs::canonicalize(path), fs::canonicalize(script)) {
-        (Ok(path), Ok(script)) => path == script || is_same_file(&path, &script),
-        _ => false,
+    let is_same = if is_stdin(script) {
+        is_input(path)
+    } else {
+        // Whatever cannot be found is not the same, or fails later.
+        match (fs::canonicalize(path), fs::canonicalize(script)) {
+            (Ok(path), Ok(script)) => path == script || is_same_file(&path, &script),
+            _ => false,
+        }
     };
     if is_same {
         let message = format!("the output file `{}` is the script", shown(path));
@@ -30,18 +35,42 @@ pub(crate) fn check_other(path: &Path, script: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
+/// What tells files apart, whatever their names are.
+#[cfg(unix)]
+fn id(data: &fs::Metadata) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    (data.dev(), data.ino())
+}
+
 /// Whether two names are hard links to one file.
 #[cfg(unix)]
 fn is_same_file(a: &Path, b: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let id = |path| fs::metadata(path).map(|data| (data.dev(), data.ino())).ok();
+    let id = |path| fs::metadata(path).map(|data| id(&data)).ok();
     id(a).is_some() && id(a) == id(b)
+}
+
+/// Whether the standard input reads from the file at `path`.
+#[cfg(unix)]
+fn is_input(path: &Path) -> bool {
+    use std::os::fd::AsFd;
+    let input = io::stdin().as_fd().try_clone_to_owned();
+    let input = input.and_then(|input| File::from(input).metadata());
+    match (input, fs::metadata(path)) {
+        (Ok(input), Ok(path)) => id(&input) == id(&path),
+        _ => false,
+    }
 }
 
 /// The standard library does not say on this system. Nothing is lost, as only
 /// the one name gets the new content.
 #[cfg(not(unix))]
 fn is_same_file(_: &Path, _: &Path) -> bool {
+    false
+}
+
+/// The standard library does not say on this system, and the docs do.
+#[cfg(not(unix))]
+fn is_input(_: &Path) -> bool {
     false
 }
 

@@ -28,7 +28,7 @@ use mihengir::script::{Limits, Quantity, escaped};
 use mihengir::{Report, Request, Session, io as formats};
 
 use crate::args::LimitArgs;
-use crate::{Exit, Failure, shown};
+use crate::{Exit, Failure};
 
 /// How long a build may take to stop by itself.
 const GRACE: Duration = Duration::from_secs(1);
@@ -45,6 +45,8 @@ const BYTES_PER_PIXEL: u64 = 128;
 #[derive(Debug)]
 pub(crate) struct Job {
     pub(crate) script: PathBuf,
+    /// The name of the script in the report and in messages.
+    pub(crate) name: String,
     pub(crate) params: BTreeMap<String, Quantity>,
     pub(crate) limits: LimitArgs,
     /// Whether reading the script counts towards the time limit. It does not
@@ -97,19 +99,23 @@ pub(crate) struct Events {
 impl Events {
     /// Takes over Ctrl-C. It works once in a process.
     pub(crate) fn new() -> Result<Self, Failure> {
-        let (sender, receiver) = mpsc::channel();
-        let cancellation = CancelToken::default();
-        let (token, interrupt) = (cancellation.clone(), sender.clone());
+        let events = Self::detached();
+        let (token, interrupt) = (events.cancellation.clone(), events.sender.clone());
         on_interrupt(token, move || {
             // Nobody listens at the end of the command.
             let _ = interrupt.send(Event::Interrupted);
         })?;
-        Ok(Self {
+        Ok(events)
+    }
+
+    fn detached() -> Self {
+        let (sender, receiver) = mpsc::channel();
+        Self {
             sender,
             receiver,
-            cancellation,
+            cancellation: CancelToken::default(),
             deadline: None,
-        })
+        }
     }
 
     pub(crate) fn is_interrupted(&self) -> bool {
@@ -186,7 +192,7 @@ fn follow(
     job: Job,
     built: &mut Option<Report>,
 ) -> Result<Option<Product>, Failure> {
-    let path = job.script.clone();
+    let name = escaped(&job.name);
     // A year is as good as no limit, and the sum cannot overflow.
     let time = job.limits.time_limit.min(Duration::from_secs(1 << 25));
     let has_target = job.target.is_some();
@@ -195,8 +201,6 @@ fn follow(
     if job.reading_is_limited {
         events.deadline = Some(Instant::now() + time);
     }
-    // The end of the time limit itself, without the grace.
-    let mut end = None;
     thread::Builder::new()
         .name("build".to_owned())
         .spawn(move || {
@@ -206,6 +210,19 @@ fn follow(
             }
         })
         .map_err(|error| Failure::new(Exit::Io, format!("cannot start a thread: {error}")))?;
+    collect(events, &name, time, has_target, built)
+}
+
+/// Waits for what the thread sends, within the time limit.
+fn collect(
+    events: &mut Events,
+    name: &str,
+    time: Duration,
+    has_target: bool,
+    built: &mut Option<Report>,
+) -> Result<Option<Product>, Failure> {
+    // The end of the time limit itself, without the grace.
+    let mut end = None;
     loop {
         match events.next()? {
             Event::Source(Ok(())) => {
@@ -214,7 +231,7 @@ fn follow(
                 events.deadline = Some(limit + GRACE);
             }
             Event::Source(Err(error)) => {
-                let message = format!("cannot read `{}`: {error}", shown(&path));
+                let message = format!("cannot read `{name}`: {error}");
                 return Err(Failure::new(Exit::Io, message));
             }
             Event::Report(report) => {
@@ -224,7 +241,7 @@ fn follow(
                     return ended.map(|()| None);
                 }
             }
-            Event::Product(_) if end.is_some_and(|end| Instant::now() > end) => {
+            Event::Product(_) if end.is_some_and(|end| Instant::now() >= end) => {
                 let message = "the time limit passed before the file was made";
                 return Err(Failure::new(Exit::Stopped, message));
             }
@@ -268,7 +285,7 @@ fn work(job: &Job, sender: &Sender<Event>, cancellation: CancelToken) {
     let _ = sender.send(Event::Source(Ok(())));
     let memory = u64::from(job.limits.memory_limit) << 20;
     let mut request =
-        Request::new(Arc::new(MonotonicClock::new())).with_source(file_name(&job.script), text);
+        Request::new(Arc::new(MonotonicClock::new())).with_source(job.name.clone(), text);
     request.params = job
         .params
         .iter()
@@ -418,12 +435,46 @@ fn tolerance(chord: ChordDeviation, rounding: Length) -> f64 {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use mihengir::kernel::model::MonotonicClock;
     use mihengir::{Request, Session};
 
-    use super::judge;
+    use super::{Event, Events, Product, collect, judge};
     use crate::Exit;
+
+    /// The limit is over at once, and the second of grace is not.
+    #[test]
+    fn a_file_that_is_made_too_late_is_refused() {
+        let request = Request::new(Arc::new(MonotonicClock::new()));
+        let request = request.with_source("a.star", "part('a', sphere(r=1))");
+        let report = Session::new().build(&request);
+        for (limit, is_late) in [(Duration::ZERO, true), (Duration::from_secs(999), false)] {
+            let mut events = Events::detached();
+            let product = Product {
+                part: "a".to_owned(),
+                format: "stl",
+                bytes: Vec::new(),
+                tolerance: 0.1,
+            };
+            for event in [
+                Event::Source(Ok(())),
+                Event::Report(Box::new(report.clone())),
+                Event::Product(Ok(product)),
+            ] {
+                events.sender.send(event).unwrap();
+            }
+            let mut built = None;
+            let result = collect(&mut events, "a.star", limit, true, &mut built);
+            assert!(built.is_some());
+            assert_eq!(result.is_err(), is_late);
+            if let Err(failure) = result {
+                assert_eq!(failure.exit, Exit::Stopped);
+                let message = failure.message.unwrap();
+                assert!(message.contains("before the file was made"), "{message}");
+            }
+        }
+    }
 
     #[test]
     fn a_mistake_of_the_engine_is_the_most_serious() {

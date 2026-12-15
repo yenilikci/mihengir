@@ -5,8 +5,9 @@
 //! scripts from being checked, or take time and memory from them.
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::io::{self, Read};
+use std::fmt::Display;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -77,9 +78,10 @@ const STATES: &[(u8, &str)] = &[
 ];
 
 /// Checks one script and prints an [`Entry`].
-pub(crate) fn one(script: PathBuf, limits: LimitArgs) -> Result<(), Failure> {
+pub(crate) fn one(name: String, limits: LimitArgs) -> Result<(), Failure> {
     let job = Job {
-        script,
+        script: PathBuf::from("-"),
+        name,
         params: BTreeMap::new(),
         limits,
         reading_is_limited: true,
@@ -124,6 +126,7 @@ pub(crate) fn all(scripts: &[PathBuf], limits: LimitArgs, json: bool) -> Result<
     let mut worst = 0;
     let mut totals: BTreeMap<&str, usize> = STATES.iter().map(|&(_, state)| (state, 0)).collect();
     let mut entries = Vec::new();
+    let mut printed = Ok(());
     for script in scripts {
         let entry = check(script, limits, &interrupted, &events);
         worst = worst.max(entry.exit);
@@ -148,10 +151,9 @@ pub(crate) fn all(scripts: &[PathBuf], limits: LimitArgs, json: bool) -> Result<
             if let Some(message) = entry.message {
                 text = format!("{text}\nerror: {message}");
             }
-            let printed = print(&text, &Value::Null, false);
-            if printed.is_err() {
-                // Nobody would see the rest.
-                return worse(failure(worst), printed);
+            // The exit code still says what the other scripts are like.
+            if printed.is_ok() {
+                printed = print(&text, &Value::Null, false);
             }
         }
     }
@@ -171,7 +173,10 @@ pub(crate) fn all(scripts: &[PathBuf], limits: LimitArgs, json: bool) -> Result<
         "files": entries,
         "totals": totals,
     });
-    worse(failure(worst), print(&text, &document, json))
+    if printed.is_ok() {
+        printed = print(&text, &document, json);
+    }
+    worse(failure(worst), printed)
 }
 
 /// The result of the command for the exit code of a script.
@@ -187,26 +192,59 @@ fn failure(code: u8) -> Result<(), Failure> {
 
 type Channel = (mpsc::Sender<()>, Receiver<()>);
 
-/// Checks one script in a new process.
+/// Checks one script.
 fn check(script: &Path, limits: LimitArgs, interrupted: &CancelToken, events: &Channel) -> Entry {
     if interrupted.is_cancelled() {
         return Entry::failed(Exit::Stopped, "interrupted before it was checked");
     }
-    if !run::is_stdin(script) {
-        // Opening anything else, such as a pipe, can wait for ever.
-        match fs::metadata(script) {
-            Ok(data) if data.is_file() => {}
-            Ok(_) => {
-                let message = format!("`{}` is not a regular file", shown(script));
-                return Entry::failed(Exit::Io, message);
-            }
-            Err(error) => {
-                let message = format!("cannot read `{}`: {error}", shown(script));
-                return Entry::failed(Exit::Io, message);
-            }
-        }
+    if run::is_stdin(script) {
+        return check_input(script, Stdio::inherit(), limits, interrupted, events);
     }
-    let mut child = match start(script, limits) {
+    let unreadable = |error: &dyn Display| {
+        let message = format!("cannot read `{}`: {error}", shown(script));
+        Entry::failed(Exit::Io, message)
+    };
+    let mut source = match open(script) {
+        Ok(Some(source)) => source,
+        Ok(None) => return unreadable(&"it is not a regular file"),
+        Err(error) => return unreadable(&error),
+    };
+    // The process gets the open file, so it reads what was tested here. Names
+    // such as `/dev/stdin` can share their position with the standard input.
+    // So it starts at the beginning, and the position is put back afterwards.
+    let ready = source.stream_position().and_then(|position| {
+        source.rewind()?;
+        Ok((position, source.try_clone()?))
+    });
+    let (position, input) = match ready {
+        Ok(ready) => ready,
+        Err(error) => return unreadable(&error),
+    };
+    let entry = check_input(script, input.into(), limits, interrupted, events);
+    // Nothing else reads this file if it fails.
+    let _ = source.seek(SeekFrom::Start(position));
+    entry
+}
+
+/// Opens a regular file. Opening anything else, such as a pipe, can wait for
+/// ever.
+fn open(path: &Path) -> io::Result<Option<File>> {
+    if !fs::metadata(path)?.is_file() {
+        return Ok(None);
+    }
+    let file = File::open(path)?;
+    Ok(file.metadata()?.is_file().then_some(file))
+}
+
+/// Checks the script that `input` has, in a new process.
+fn check_input(
+    script: &Path,
+    input: Stdio,
+    limits: LimitArgs,
+    interrupted: &CancelToken,
+    events: &Channel,
+) -> Entry {
+    let mut child = match start(script, input, limits) {
         Ok(child) => child,
         Err(error) => {
             return Entry::failed(Exit::Io, format!("cannot start a process: {error}"));
@@ -242,12 +280,7 @@ fn check(script: &Path, limits: LimitArgs, interrupted: &CancelToken, events: &C
 }
 
 /// The process ends itself after its time limit, so nobody has to.
-fn start(script: &Path, limits: LimitArgs) -> io::Result<Child> {
-    let stdin = if run::is_stdin(script) {
-        Stdio::inherit()
-    } else {
-        Stdio::null()
-    };
+fn start(script: &Path, input: Stdio, limits: LimitArgs) -> io::Result<Child> {
     Command::new(std::env::current_exe()?)
         .arg("check-one")
         .arg("--time-limit")
@@ -255,8 +288,8 @@ fn start(script: &Path, limits: LimitArgs) -> io::Result<Child> {
         .arg("--memory-limit")
         .arg(limits.memory_limit.to_string())
         .arg("--")
-        .arg(script)
-        .stdin(stdin)
+        .arg(run::file_name(script))
+        .stdin(input)
         .stdout(Stdio::piped())
         .spawn()
 }

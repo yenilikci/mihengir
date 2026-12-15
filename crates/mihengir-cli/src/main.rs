@@ -107,7 +107,7 @@ fn execute(command: Command) -> Result<(), Failure> {
             limits,
             json,
         } => check::all(&scripts, limits, json),
-        Command::CheckOne { script, limits } => check::one(script, limits),
+        Command::CheckOne { name, limits } => check::one(name, limits),
         Command::View {
             script,
             target,
@@ -216,6 +216,7 @@ fn job(script: ScriptArgs, target: Option<Target>) -> Result<Job, Failure> {
         }
     }
     Ok(Job {
+        name: run::file_name(&script.script),
         script: script.script,
         params,
         limits: script.limits,
@@ -281,8 +282,11 @@ fn visible(json: &str) -> String {
     let mut text = String::with_capacity(json.len());
     for c in json.chars() {
         if c != '\n' && is_hidden(c) {
-            let escape = format!("\\u{:04x}", u32::from(c));
-            text.push_str(&escape);
+            // As one or two units of UTF-16.
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                let escape = format!("\\u{unit:04x}");
+                text.push_str(&escape);
+            }
         } else {
             text.push(c);
         }
@@ -298,8 +302,11 @@ mod tests {
 
     #[test]
     fn json_shows_every_character() {
-        let text = "a\n\u{7f}é\u{9b}\u{202e}\u{61c}";
-        assert_eq!(visible(text), "a\n\\u007fé\\u009b\\u202e\\u061c");
+        let text = "a\n\u{7f}é\u{9b}\u{202e}\u{61c}\u{200b}\u{feff}\u{e0041}😀";
+        let shown = "a\n\\u007fé\\u009b\\u202e\\u061c\\u200b\\ufeff\\udb40\\udc41😀";
+        assert_eq!(visible(text), shown);
+        let read: String = serde_json::from_str(&format!("\"{}\"", &shown[2..])).unwrap();
+        assert_eq!(read, text[2..]);
     }
 
     #[test]

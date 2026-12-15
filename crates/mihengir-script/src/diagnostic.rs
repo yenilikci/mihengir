@@ -158,17 +158,22 @@ impl Diagnostic {
 
 /// Whether a character is not visible as such and can change how the text
 /// around it looks: control characters, the separators of lines and
-/// paragraphs, and what changes the direction of text.
+/// paragraphs, what changes the direction of text, and what has no width,
+/// such as the byte order mark and the tags that can hide whole sentences.
 #[must_use]
 pub fn is_hidden(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
-            '\u{61c}'
-                | '\u{200e}'
-                | '\u{200f}'
+            '\u{ad}'
+                | '\u{61c}'
+                | '\u{180e}'
+                | '\u{200b}'..='\u{200f}'
                 | '\u{2028}'..='\u{202e}'
-                | '\u{2066}'..='\u{2069}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{feff}'
+                | '\u{fff9}'..='\u{fffb}'
+                | '\u{e0000}'..='\u{e007f}'
         )
 }
 
