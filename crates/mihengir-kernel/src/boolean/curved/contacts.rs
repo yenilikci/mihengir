@@ -17,6 +17,7 @@ use crate::boolean::rebuild::Defect;
 use crate::geom::{Curve, ParametricCurve, ParametricSurface, Surface};
 use crate::math::{Point3, UnitVector3};
 use crate::tol;
+use crate::topo::outline::periods;
 use crate::work::{Halt, Work};
 
 /// Parts an edge is divided into when looking for contacts. Not a tolerance:
@@ -81,6 +82,26 @@ impl Reach {
     fn meets(&self, other: &Self) -> bool {
         self.low.cmple(other.high).all() && other.low.cmple(self.high).all()
     }
+}
+
+/// Makes a face of each part of a region that the clean-up has left in
+/// several, while `work` goes on: a strip of the offset's width can join two
+/// patches in the proxy, and is gone once its edges are merged (ADR 0035).
+pub(super) fn separate<E>(
+    draft: &mut Draft,
+    surfaces: &[Surface],
+    work: &Work<'_, E>,
+) -> Result<(), Halt<Defect, E>> {
+    // The parts come after the regions there are now, and need no cut.
+    for r in 0..draft.regions.len() {
+        if draft.regions[r].alive && draft.regions[r].loops.len() > 1 {
+            work.check()?;
+            let loops = draft.regions[r].loops.clone();
+            // What cannot be cut is left to the layout, which judges it.
+            let _ = cut(draft, r, &surfaces[draft.regions[r].surface], &loops);
+        }
+    }
+    Ok(())
 }
 
 /// Shares a vertex wherever two edges of a face touch with the face between
@@ -337,10 +358,9 @@ fn between(
     })
 }
 
-/// Cuts region `r`, whose interior a contact has separated, into one face
-/// for each outer loop of `loops`, with the holes inside it. `None` if a
-/// loop winds around the surface, or the surface is curved and there are
-/// holes to place.
+/// Cuts region `r`, whose interior is in several parts, into one face for
+/// each outer loop of `loops`, with the holes inside it. `None` if there are
+/// not several, or a loop winds around the surface.
 fn cut(draft: &mut Draft, r: usize, surface: &Surface, loops: &[Vec<(usize, bool)>]) -> Option<()> {
     let sigma = if draft.regions[r].positive { 1.0 } else { -1.0 };
     let traced: Vec<Traced> = loops
@@ -352,7 +372,8 @@ fn cut(draft: &mut Draft, r: usize, surface: &Surface, loops: &[Vec<(usize, bool
         .map(|t| t.area.map(|a| a * sigma))
         .collect::<Option<_>>()?;
     let outer: Vec<usize> = (0..loops.len()).filter(|&l| areas[l] > 0.0).collect();
-    if outer.len() != 2 || (loops.len() > 2 && !matches!(surface, Surface::Plane(_))) {
+    let periods = periods(surface);
+    if outer.len() < 2 {
         return None;
     }
     let mut parts = outer
@@ -366,13 +387,14 @@ fn cut(draft: &mut Draft, r: usize, surface: &Surface, loops: &[Vec<(usize, bool
             .iter()
             .enumerate()
             .filter(|&(_, &o)| {
-                2 * points.iter().filter(|p| encloses(&traced[o], p.at)).count() > points.len()
+                let inside = |at: [f64; 2]| encloses(&traced[o], at, periods);
+                2 * points.iter().filter(|p| inside(p.at)).count() > points.len()
             })
             .min_by(|x, y| areas[*x.1].total_cmp(&areas[*y.1]))?;
         parts[holder.0].push(loops[l].clone());
     }
     let whole = draft.regions[r].clone();
-    let total = areas[outer[0]] + areas[outer[1]];
+    let total: f64 = outer.iter().map(|&o| areas[o]).sum();
     for (k, part) in parts.into_iter().enumerate() {
         let mut region = whole.clone();
         let points = &traced[outer[k]].points;
@@ -395,18 +417,27 @@ fn cut(draft: &mut Draft, r: usize, surface: &Surface, loops: &[Vec<(usize, bool
 }
 
 /// Whether the closed trace `outer` encloses `at` in the parameter plane, by
-/// the parity of a ray's crossings.
-fn encloses(outer: &Traced, at: [f64; 2]) -> bool {
+/// the parity of a ray's crossings. Each trace starts in the domain and runs
+/// on for at most a period, so on a periodic surface `at` may lie up to two
+/// periods off.
+fn encloses(outer: &Traced, at: [f64; 2], periods: [Option<f64>; 2]) -> bool {
     let points = &outer.points;
-    (0..points.len())
-        .filter(|&i| {
-            let (a, b) = (points[i].at, points[(i + 1) % points.len()].at);
-            (a[1] > at[1]) != (b[1] > at[1])
-                && at[0] < a[0] + (b[0] - a[0]) * (at[1] - a[1]) / (b[1] - a[1])
-        })
-        .count()
-        % 2
-        == 1
+    let inside = |at: [f64; 2]| {
+        (0..points.len())
+            .filter(|&i| {
+                let (a, b) = (points[i].at, points[(i + 1) % points.len()].at);
+                (a[1] > at[1]) != (b[1] > at[1])
+                    && at[0] < a[0] + (b[0] - a[0]) * (at[1] - a[1]) / (b[1] - a[1])
+            })
+            .count()
+            % 2
+            == 1
+    };
+    let shifts = |period: Option<f64>| {
+        let turns = if period.is_some() { -2..=2 } else { 0..=0 };
+        turns.map(move |k| f64::from(k) * period.unwrap_or(0.0))
+    };
+    shifts(periods[0]).any(|u| shifts(periods[1]).any(|v| inside([at[0] + u, at[1] + v])))
 }
 
 #[cfg(test)]
@@ -450,6 +481,8 @@ mod tests {
         };
         assert!(share(&mut draft, &surfaces, &work(&|| Ok(()))).is_ok());
         let stopped = share(&mut draft, &surfaces, &work(&|| Err("stop")));
+        assert!(matches!(stopped, Err(Halt::Stopped("stop"))));
+        let stopped = separate(&mut draft, &surfaces, &work(&|| Err("stop")));
         assert!(matches!(stopped, Err(Halt::Stopped("stop"))));
     }
 }

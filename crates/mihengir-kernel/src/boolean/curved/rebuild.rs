@@ -505,6 +505,7 @@ pub(super) fn rebuild<E>(
         }
     }
     collapsed_edges += merge_regions(&mut draft);
+    contacts::separate(&mut draft, &prepared.surfaces, work)?;
     contacts::share(&mut draft, &prepared.surfaces, work)?;
     // Seams, loop order, and the vertices of closed edges.
     seams::lay_out(&mut draft, prepared)?;

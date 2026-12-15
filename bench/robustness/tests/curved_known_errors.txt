@@ -56,7 +56,6 @@
 2 410 Intersection
 2 410 Difference
 2 485 Difference
-2 541 Union
 2 564 Union
 2 564 Intersection
 2 564 Difference
