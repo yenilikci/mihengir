@@ -9,7 +9,7 @@ use std::fmt::Display;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
@@ -287,12 +287,7 @@ fn check_input(
 
 /// The process ends itself after its time limit, so nobody has to.
 fn start(script: &Path, input: Stdio, limits: LimitArgs) -> io::Result<Child> {
-    Command::new(std::env::current_exe()?)
-        .arg("check-one")
-        .arg("--time-limit")
-        .arg(limits.time_limit.as_secs_f64().to_string())
-        .arg("--memory-limit")
-        .arg(limits.memory_limit.to_string())
+    run::this_program("check-one", limits)?
         .arg("--")
         .arg(run::file_name(script))
         .stdin(input)

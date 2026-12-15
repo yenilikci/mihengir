@@ -67,8 +67,7 @@
 //! Plan section 3.9 asks for more than milestone M1 builds. Not here yet:
 //! the multi-view sheet, section views with hatched caps, labels and text,
 //! the scale bar, the axis triad, SVG technical drawings with hidden-line
-//! removal and dimensions, exploded views, selection highlight, and the CLI
-//! and MCP wiring.
+//! removal and dimensions, exploded views, and selection highlight.
 
 use core::cmp::Ordering;
 use core::f64::consts::PI;

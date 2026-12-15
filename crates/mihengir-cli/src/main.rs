@@ -5,8 +5,10 @@
 
 mod args;
 mod check;
+mod mcp;
 mod output;
 mod run;
+mod worker;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -15,6 +17,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use mihengir::kernel::tol::ChordDeviation;
+use mihengir::render::RenderSettings;
 use mihengir::script::{cheat_sheet, codes, escaped, is_hidden, reference};
 use serde_json::{Value, json};
 
@@ -108,12 +111,19 @@ fn execute(command: Command) -> Result<(), Failure> {
             json,
         } => check::all(&scripts, limits, json),
         Command::CheckOne { name, limits } => check::one(name, limits),
+        Command::Mcp { limits } => mcp::serve(limits),
+        Command::McpWorker { limits } => worker::run(limits),
         Command::View {
             script,
             target,
             from,
             json,
-        } => write_part(script, target, Format::Png(from.into()), json),
+        } => write_part(
+            script,
+            target,
+            Format::Png(RenderSettings::new().with_view(from.into())),
+            json,
+        ),
         Command::Export {
             script,
             target,

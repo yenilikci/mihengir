@@ -22,6 +22,7 @@ Usage: mihengir <COMMAND>
 Commands:
   build    Build a script and print the report
   check    Check scripts with their default parameters and print what is wrong
+  mcp      Serve the tools `build` and `view` to an MCP client
   view     Draw one part of a script as a PNG image
   export   Write one part of a script as a mesh, in STL or GLB by the file name
   explain  Explain an error code, such as `E_EMPTY_BODY`
@@ -209,6 +210,22 @@ Arguments:
 Options:
       --json  Print the pages as JSON
   -h, --help  Print help
+```
+
+## mcp
+
+Serves the engine to a language model. The page [MCP server](mcp.md) describes the tools and how to connect a client.
+
+<!-- help: mihengir mcp -->
+```text
+Serve the tools `build` and `view` to an MCP client
+
+Usage: mihengir mcp [OPTIONS]
+
+Options:
+      --time-limit <SECONDS>  Stop after this time; the process ends at most about a second later [default: 30]
+      --memory-limit <MIB>    Stop when the geometry needs more memory than this, by an estimate [default: 1024]
+  -h, --help                  Print help
 ```
 
 ## Limits
