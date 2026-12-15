@@ -1,0 +1,13 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: check(stringify! (bearing_block))
+---
+ok  build #1  0 ms  (29 nodes evaluated, 0 cached)
+source bearing_block.star from build #1, with default parameters
+param seat_d = 26 mm  (default 26, min 22, max 35)
+param seat_l = 8 mm  (default 8, min 5, max 20)
+param axis_h = 32 mm  (default 32, min 30, max 60)
+bearing_block (aluminium_6061)  solid valid  bbox 100 × 40 × 57 mm  vol 122.057 ±3.1e-4 cm³  mass 330 g
+  from (-50, -20, 0) to (50, 20, 57) mm
+  faces 17: 6 cylinder, 11 plane   edges 42
+checks 2/2 pass

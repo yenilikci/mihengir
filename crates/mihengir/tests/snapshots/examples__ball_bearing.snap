@@ -1,0 +1,17 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: check(stringify! (ball_bearing))
+---
+ok  build #1  0 ms  (32 nodes evaluated, 0 cached)
+source ball_bearing.star from build #1, with default parameters
+param balls = 8  (default 8, min 6, max 11)
+inner_ring (stainless_steel_304)  solid valid  bbox 28 × 28 × 14 mm  vol 3.74191 ±3.9e-6 cm³  mass 29.6 g
+  from (-14, -14, -7) to (14, 14, 7) mm
+  faces 6: 3 cylinder, 2 plane, 1 torus   edges 10
+outer_ring (stainless_steel_304)  solid valid  bbox 47 × 47 × 14 mm  vol 6.84898 ±8.2e-7 cm³  mass 54.1 g
+  from (-23.5, -23.5, -7) to (23.5, 23.5, 7) mm
+  faces 6: 3 cylinder, 2 plane, 1 torus   edges 10
+balls (stainless_steel_304)  solid valid  bbox 41.5 × 41.5 × 8 mm  vol 2.14466 ±6.1e-7 cm³  mass 16.9 g
+  from (-20.75, -20.75, -4) to (20.75, 20.75, 4) mm
+  faces 8: 8 sphere   edges 0
+checks 2/2 pass

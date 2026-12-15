@@ -1,0 +1,18 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: check(stringify! (table))
+---
+ok  build #1  0 ms  (31 nodes evaluated, 0 cached)
+source table.star from build #1, with default parameters
+param top_x = 609.5999999999999 mm  (default 609.5999999999999, min 406.4, max 1219.1999999999998)
+param top_y = 406.4 mm  (default 406.4, min 304.79999999999995, max 762)
+param height = 457.2 mm  (default 457.2, min 254, max 762)
+top (oak)  solid valid  bbox 609.6 × 406.4 × 19.05 mm  vol 4719.47 ±4.7e-3 cm³
+  from (-304.8, -203.2, -9.525) to (304.8, 203.2, 9.525) mm
+  faces 6: 6 plane   edges 12
+  note: no mass, because the density of "oak" is not known; known are aluminium_6061, aluminium_7075, mild_steel, stainless_steel_304, stainless_steel_316, titanium_ti6al4v, copper_c11000, brass_c36000, pla, petg, abs, pom_homopolymer
+frame (oak)  solid valid  bbox 558.8 × 355.6 × 438.15 mm  vol 4387.64 ±3.8e-3 cm³
+  from (-279.4, -177.8, -447.675) to (279.4, 177.8, -9.525) mm
+  faces 25: 25 plane   edges 72
+  note: no mass, because the density of "oak" is not known; known are aluminium_6061, aluminium_7075, mild_steel, stainless_steel_304, stainless_steel_316, titanium_ti6al4v, copper_c11000, brass_c36000, pla, petg, abs, pom_homopolymer
+checks 3/3 pass

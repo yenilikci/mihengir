@@ -1,0 +1,14 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: check(stringify! (plant_pot))
+---
+ok  build #1  0 ms  (19 nodes evaluated, 0 cached)
+source plant_pot.star from build #1, with default parameters
+param top_r = 50 mm  (default 50, min 40, max 90)
+param height = 90 mm  (default 90, min 50, max 150)
+param wall = 3 mm  (default 3, min 2, max 5)
+param drains = 4  (default 4, min 1, max 6)
+pot (pla)  solid valid  bbox 100 × 100 × 90 mm  vol 78.7542 ±3.2e-5 cm³  mass 97.7 g
+  from (-50, -50, -45) to (50, 50, 45) mm
+  faces 9: 2 cone, 4 cylinder, 3 plane   edges 18
+checks 1/1 pass

@@ -1,0 +1,12 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: check(stringify! (heat_sink))
+---
+ok  build #1  0 ms  (22 nodes evaluated, 0 cached)
+source heat_sink.star from build #1, with default parameters
+param fins = 8  (default 8, min 2, max 12)
+param fin_h = 20 mm  (default 20, min 5, max 40)
+heat_sink (aluminium_6061)  solid valid  bbox 60 × 40 × 25 mm  vol 21.6 ±1.1e-13 cm³  mass 58.3 g
+  from (-30, -20, -2.5) to (30, 20, 22.5) mm
+  faces 34: 34 plane   edges 96
+checks 2/2 pass

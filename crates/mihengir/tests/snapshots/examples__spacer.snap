@@ -1,0 +1,13 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: check(stringify! (spacer))
+---
+ok  build #1  0 ms  (5 nodes evaluated, 0 cached)
+source spacer.star from build #1, with default parameters
+param od = 20 mm  (default 20, min 12, max 40)
+param bore = 8 mm  (default 8, min 3, max 10)
+param height = 15 mm  (default 15, min 2, max 60)
+spacer (brass_c36000)  solid valid  bbox 20 × 20 × 15 mm  vol 3.95841 ±3.4e-6 cm³  mass 33.6 g
+  from (-10, -10, -7.5) to (10, 10, 7.5) mm
+  faces 4: 2 cylinder, 2 plane   edges 6
+checks 2/2 pass

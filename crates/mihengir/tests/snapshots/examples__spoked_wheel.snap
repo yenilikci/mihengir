@@ -1,0 +1,12 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: check(stringify! (spoked_wheel))
+---
+ok  build #1  0 ms  (24 nodes evaluated, 0 cached)
+source spoked_wheel.star from build #1, with default parameters
+param spokes = 5  (default 5, min 3, max 8)
+param rim_r = 60 mm  (default 60, min 45, max 120)
+wheel (abs)  solid valid  bbox 120 × 120 × 24 mm  vol 55.3034 ±2.4e-5 cm³  mass 58.1 g
+  from (-60, -60, -12) to (60, 60, 12) mm
+  faces 28: 4 cylinder, 24 plane   edges 72
+checks 3/3 pass
