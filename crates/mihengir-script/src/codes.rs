@@ -292,6 +292,12 @@ pub static CODES: &[CodeInfo] = &[
         "Check the divisor, for example a count or a length that can become zero.",
     ),
     entry(
+        "E_DUPLICATE_NODE",
+        "graph node repeated",
+        "Two nodes of a feature graph's JSON have the same content. Equal nodes are one node.",
+        "Remove the second node and refer to the first one instead.",
+    ),
+    entry(
         "E_EDGE_OFF_FACE",
         "edge leaves its face",
         "An edge does not lie on the surface of a face that uses it.",
@@ -344,6 +350,30 @@ pub static CODES: &[CodeInfo] = &[
         "triangle without area",
         "The three corners of a triangle lie on one line, so it has no normal to export.",
         CHECK_MESH,
+    ),
+    entry(
+        "E_FEATURE_REUSED",
+        "feature id used twice",
+        "Two different primitives have the same feature id, so it would be unclear which one a face comes from.",
+        "Give each primitive an id of its own.",
+    ),
+    entry(
+        "E_GRAPH_JSON",
+        "invalid graph JSON",
+        "The text is not JSON, or not the JSON of a feature graph.",
+        "Correct the text at the line and column in the message.",
+    ),
+    entry(
+        "E_GRAPH_REFERENCE",
+        "invalid graph reference",
+        "A node of a feature graph's JSON refers to itself, to a later node or to one that does not exist.",
+        "List each node after the nodes it refers to.",
+    ),
+    entry(
+        "E_GRAPH_VERSION",
+        "unsupported graph version",
+        "The JSON of the feature graph has a version that this engine does not read.",
+        "Write the graph again with this engine, or use the engine that wrote it.",
     ),
     entry(
         "E_HOLE_OUTSIDE_FACE",
@@ -457,7 +487,7 @@ pub static CODES: &[CodeInfo] = &[
         "E_MEMORY_BUDGET_EXCEEDED",
         "memory limit exceeded",
         "The evaluation holds more data than its memory limit allows.",
-        "Build less at once: shorter lists and strings, less printed output. The program that runs the engine can raise the limit.",
+        "Build less at once: shorter lists and strings, less printed output, fewer or simpler bodies. The program that runs the engine can raise the limit.",
     ),
     entry(
         "E_MESH_COORDINATE_OUT_OF_RANGE",
@@ -562,10 +592,22 @@ pub static CODES: &[CodeInfo] = &[
         REPORT,
     ),
     entry(
+        "E_NODE_BUDGET_EXCEEDED",
+        "node limit exceeded",
+        "The model is built from more nodes than its limit allows.",
+        "Use fewer primitives and operations, or raise the node limit.",
+    ),
+    entry(
         "E_NON_FINITE_INTEGRAND",
         "mass properties not finite",
         "The volume or area integral of a face is not a finite number.",
         REPORT,
+    ),
+    entry(
+        "E_NON_FINITE_PARAMETER",
+        "parameter not finite",
+        "A size of a primitive is infinite or not a number.",
+        "Check the calculation that gives the value.",
     ),
     entry(
         "E_NON_MANIFOLD_EDGE",
@@ -578,6 +620,12 @@ pub static CODES: &[CodeInfo] = &[
         "solid touches itself at a point",
         "Parts of a solid meet in a single point.",
         "Let the parts overlap, or keep them clearly apart. For a body built by hand, correct the vertex the message names.",
+    ),
+    entry(
+        "E_NOT_RIGID",
+        "not a rigid motion",
+        "The matrix of a transform scales, shears or mirrors, or has a value that is not finite.",
+        "Use only rotations and translations. Change the sizes of the primitives to scale a body.",
     ),
     entry(
         "E_NOT_RING_TORUS",
@@ -700,6 +748,12 @@ pub static CODES: &[CodeInfo] = &[
         "Move or resize one of them so that they cross clearly or stay apart.",
     ),
     entry(
+        "E_TIME_BUDGET_EXCEEDED",
+        "time limit exceeded",
+        "The evaluation of the model took longer than its limit allows.",
+        "Simplify the model, or raise the time limit.",
+    ),
+    entry(
         "E_TOO_FEW_POINTS",
         "polyline too short",
         "A polyline has fewer than two points.",
@@ -714,8 +768,8 @@ pub static CODES: &[CodeInfo] = &[
     entry(
         "E_TRIANGLE_BUDGET_EXCEEDED",
         "triangle limit exceeded",
-        "The mesh of the body needs more triangles than its limit allows.",
-        "Use a larger chord deviation, or raise the triangle limit.",
+        "The mesh of the body, or the booleans of the model, need more triangles than the limit allows.",
+        "Use a larger chord deviation for a mesh, or combine fewer or smaller curved solids. Or raise the triangle limit.",
     ),
     entry(
         "E_TRIANGULATION_FAILED",
@@ -770,6 +824,12 @@ pub static CODES: &[CodeInfo] = &[
         "face does not exist",
         "A face id or tag belongs to another body, or to none.",
         "Use ids and tags only with the body that returned them.",
+    ),
+    entry(
+        "E_UNKNOWN_NODE",
+        "unknown graph node",
+        "The key does not name a node of this feature graph. It may come from another graph.",
+        "Use the keys that this graph returned.",
     ),
     entry(
         "E_UNKNOWN_SHELL",

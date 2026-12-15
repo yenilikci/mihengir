@@ -772,7 +772,7 @@ fn very_deep_nesting_is_refused() {
     }
     assert_snapshot!(problems(&format!("y = 1\nx = {}y", "y + ".repeat(200))), @r"
     error[E_NESTING_LIMIT]: the source nests too deeply
-     --> part.star:2:379
+     --> part.star:2:383
       limit = 100 levels
       hint: split the expression with intermediate names, or use a `for` loop
     ");
