@@ -18,7 +18,13 @@ part("collar", collar, material="mild_steel")
 expect(ring.volume, approx(PI/4*(outer*outer - shaft*shaft)*width, rel=0.000001), "ring")
 slot = slit*(outer - shaft)/2*width
 expect(ring.volume - slotted.volume, approx(slot, rel=0.005), "what the slit removes")
-# Along the middle of the screw, the ring reaches to the root of 16*16 - 11.5*11.5.
-drilled = PI/4*screw_d*screw_d*(2*11.124*mm - slit)
+
+# Half the length of the ring along the middle of the screw.
+square = outer*outer/4 - screw_x*screw_x
+half = outer/2
+for _ in range(20):
+    half = (half + square/half)/2  # Newton's method for the square root
+
+drilled = PI/4*screw_d*screw_d*(2*half - slit)
 expect(slotted.volume - collar.volume, approx(drilled, rel=0.02), "what the screw hole removes")
 expect(collar.center_of_mass.y, approx(0*mm, abs=0.001*mm), "symmetric")

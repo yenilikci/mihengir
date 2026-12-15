@@ -1,0 +1,1 @@
+Draw a hitch pin. The shank is a round rod with a diameter of 20 mm and a length of 60 mm. On one end sits a round head with a diameter of 30 mm and a thickness of 5 mm, on the same axis, so the whole pin is 65 mm long. Near the other end a round hole with a diameter of 6 mm goes straight across through the middle of the shank. The centre of the hole is 8 mm from that end.

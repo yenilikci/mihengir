@@ -61,3 +61,4 @@ What becomes easier or harder, and what follow-up work this creates.
 | [0028](0028-session-and-report.md) | Session and report | accepted |
 | [0029](0029-command-line-tool.md) | Command-line tool | accepted |
 | [0031](0031-mcp-server.md) | MCP server | accepted |
+| [0033](0033-acceptance-of-m2.md) | Acceptance of M2 | accepted |
