@@ -1,0 +1,1 @@
+A toy traffic cone made of two separate parts. The part "base" is a square plate, 100 mm by 100 mm and 8 mm thick. The part "cone" is solid and stands on the middle of the plate. Its diameter is 70 mm at the bottom and 16 mm at the top, and it is 90 mm high. Place both as they are when assembled, and have the script check that they do not overlap.

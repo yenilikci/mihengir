@@ -1,0 +1,5 @@
+base = box(100, 100, 8)
+top = cone(h=90, r1=35, r2=8).next_to(base, "+z")
+part("base", base)
+part("cone", top)
+expect((base & top).volume, 0*mm3)

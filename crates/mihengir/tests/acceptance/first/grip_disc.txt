@@ -1,0 +1,1 @@
+A grip disc for a screw: a round disc with a diameter of 60 mm, 10 mm thick, with a 10 mm hole through its centre. Around its edge are 12 round notches for the fingers, equally spaced, which go through the full thickness. One of them points straight to the right, along x. Each notch is cut with a circle 8 mm in diameter whose centre lies exactly on the edge of the disc.
