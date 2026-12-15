@@ -6,9 +6,10 @@ use glam::DVec3;
 use super::engine::{BooleanError, Operand};
 use crate::geom::Surface;
 use crate::math::Length;
-use crate::mesh::{TessellationError, TessellationSettings, tessellate_while};
+use crate::mesh::TessellationSettings;
 use crate::tol::ChordDeviation;
 use crate::topo::Body;
+use crate::work::{Halt, Work};
 
 /// The number of triangles of both operands' proxies in the first attempt
 /// of [`boolean`](super::boolean): zero if an operand is empty, since the
@@ -33,27 +34,8 @@ pub(crate) fn proxy_triangles<E>(
 ) -> Result<Result<u64, BooleanError>, E> {
     match count(first, second, limit, check) {
         Ok(triangles) => Ok(Ok(triangles)),
-        Err(Stop::Failed(error)) => Ok(Err(error)),
-        Err(Stop::Asked(error)) => Err(error),
-    }
-}
-
-/// Why a count ended without a result.
-enum Stop<E> {
-    /// The check said so.
-    Asked(E),
-    Failed(BooleanError),
-}
-
-/// As [`Stop`], before the operand is known.
-enum Interrupted<E> {
-    Asked(E),
-    Failed(TessellationError),
-}
-
-impl<E> From<TessellationError> for Interrupted<E> {
-    fn from(error: TessellationError) -> Self {
-        Self::Failed(error)
+        Err(Halt::Failed(error)) => Ok(Err(error)),
+        Err(Halt::Stopped(error)) => Err(error),
     }
 }
 
@@ -62,18 +44,20 @@ fn count<E>(
     second: &Body,
     limit: u32,
     check: &dyn Fn() -> Result<(), E>,
-) -> Result<u64, Stop<E>> {
+) -> Result<u64, Halt<BooleanError, E>> {
     if [first, second].iter().any(|b| b.solids().next().is_none()) {
         return Ok(0);
     }
     let bodies = [(Operand::First, first), (Operand::Second, second)];
-    let failed = |operand, error| Stop::Failed(BooleanError::Tessellation { operand, error });
-    let check = || check().map_err(Interrupted::Asked);
+    let failed = |operand, error| Halt::Failed(BooleanError::Tessellation { operand, error });
+    let work = Work {
+        limit,
+        past_limit: None,
+        check,
+    };
     let triangles = |operand, body: &Body, settings: &TessellationSettings| {
-        tessellate_while(body, settings, &check).map_err(|stop| match stop {
-            Interrupted::Asked(error) => Stop::Asked(error),
-            Interrupted::Failed(error) => failed(operand, error),
-        })
+        work.tessellate(body, settings)
+            .map_err(|halt| halt.map_failed(|error| BooleanError::Tessellation { operand, error }))
     };
     let mut lo = DVec3::INFINITY;
     let mut hi = DVec3::NEG_INFINITY;
@@ -93,8 +77,7 @@ fn count<E>(
             }
         }
     } else {
-        let preview =
-            TessellationSettings::new(ChordDeviation::PREVIEW).with_triangle_budget(limit);
+        let preview = TessellationSettings::new(ChordDeviation::PREVIEW);
         for (operand, body) in bodies {
             for p in triangles(operand, body, &preview)?.mesh().positions() {
                 include(p.to_mm_dvec3());
@@ -106,8 +89,7 @@ fn count<E>(
     }
     let extent = Length::from_mm((hi - lo).max_element());
     let settings = TessellationSettings::boolean_proxy(extent)
-        .map_err(|error| failed(Operand::First, error))?
-        .with_triangle_budget(limit);
+        .map_err(|error| failed(Operand::First, error))?;
     let mut total = 0;
     for (operand, body) in bodies {
         total += triangles(operand, body, &settings)?
@@ -142,7 +124,8 @@ mod tests {
         let b = cuboid(FeatureId::new(2), mm(5.0), mm(5.0), mm(4.0))
             .unwrap()
             .transformed(RigidTransform::translation(Vector3::from_mm(3.0, 4.0, 0.0)));
-        let prepared = prepare(&a, &b, BooleanOp::Difference, true)?;
+        let prepared = prepare(&a, &b, BooleanOp::Difference, true, &Work::UNBOUNDED)
+            .map_err(Halt::into_failed)?;
         let expected: usize = prepared.proxies.iter().map(|p| p.triangles().len()).sum();
         assert_eq!(all(&a, &b, DEFAULT_TRIANGLE_BUDGET)?, expected as u64);
         assert_eq!(all(&a, &Body::default(), 0)?, 0);

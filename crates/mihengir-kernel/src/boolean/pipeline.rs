@@ -16,6 +16,7 @@ use crate::math::{Angle, Area, Length, Point3, RigidTransform, UnitVector3, Vect
 use crate::mesh::TriMesh;
 use crate::props::{self, Bounded};
 use crate::topo::{Body, TopoError};
+use crate::work::{Halt, Work};
 
 /// How many attempts a boolean makes before it fails (ADR 0011).
 ///
@@ -264,6 +265,22 @@ impl fmt::Display for Rejection {
 /// - [`BooleanError::Unverified`] if no attempt passes verification; it
 ///   lists every attempt with the check that rejected it.
 pub fn boolean(first: &Body, second: &Body, op: BooleanOp) -> Result<BooleanResult, BooleanError> {
+    boolean_within(first, second, op, &Work::UNBOUNDED).map_err(Halt::into_failed)
+}
+
+/// [`boolean`] within `work`.
+///
+/// The limit on triangles holds for the tessellations that verify a result,
+/// not for the proxies. The question whether to go on is asked before every
+/// attempt and during every tessellation, but not inside the engine or the
+/// reconstruction. An attempt that `work` ends is not a rejected one: it
+/// ends the boolean.
+pub(crate) fn boolean_within<E>(
+    first: &Body,
+    second: &Body,
+    op: BooleanOp,
+    work: &Work<'_, E>,
+) -> Result<BooleanResult, Halt<BooleanError, E>> {
     let empty = |body: &Body| body.solids().next().is_none();
     let planar = [(Operand::First, first), (Operand::Second, second)]
         .iter()
@@ -287,9 +304,9 @@ pub fn boolean(first: &Body, second: &Body, op: BooleanOp) -> Result<BooleanResu
         _ => {}
     }
     if !planar {
-        return super::curved::boolean(first, second, op);
+        return super::curved::boolean(first, second, op, work);
     }
-    let prepared = prepare(first, second, op, true)?;
+    let prepared = prepare(first, second, op, true, work)?;
     let measure = |operand: Operand, body: &Body| {
         props::mass_properties(body).map_err(|error| BooleanError::Unmeasurable { operand, error })
     };
@@ -306,17 +323,20 @@ pub fn boolean(first: &Body, second: &Body, op: BooleanOp) -> Result<BooleanResu
         attempts: Vec::new(),
     };
     for (swapped, rotation) in plan(op) {
+        work.check()?;
         let mut attempt = Attempt {
             swapped,
             rotation,
             ..Attempt::default()
         };
-        match run(&prepared, op, &mut attempt, (pa.volume, pb.volume, area)) {
+        let volumes = (pa.volume, pb.volume, area);
+        match run(&prepared, op, &mut attempt, volumes, work) {
             Ok(body) => {
                 report.attempts.push(attempt);
                 return Ok(BooleanResult { body, report });
             }
-            Err(rejection) => {
+            Err(Halt::Stopped(error)) => return Err(Halt::Stopped(error)),
+            Err(Halt::Failed(rejection)) => {
                 attempt.rejection = Some(rejection);
                 report.attempts.push(attempt);
             }
@@ -325,7 +345,8 @@ pub fn boolean(first: &Body, second: &Body, op: BooleanOp) -> Result<BooleanResu
     Err(BooleanError::Unverified {
         op,
         attempts: report.attempts,
-    })
+    }
+    .into())
 }
 
 /// Reconstructs and verifies `output`, a mesh the engine made for
@@ -347,7 +368,8 @@ pub fn verify_engine_output(
     op: BooleanOp,
     output: &TriMesh,
 ) -> Result<(Attempt, Option<Body>), BooleanError> {
-    let prepared = prepare(first, second, op, false)?;
+    let prepared =
+        prepare(first, second, op, false, &Work::UNBOUNDED).map_err(Halt::into_failed)?;
     let measure = |operand: Operand, body: &Body| {
         props::mass_properties(body).map_err(|error| BooleanError::Unmeasurable { operand, error })
     };
@@ -357,19 +379,27 @@ pub fn verify_engine_output(
     );
     let mut attempt = Attempt::default();
     let volumes = (pa.volume, pb.volume, pa.area.value + pb.area.value);
-    let body = accept(&prepared, op, &mut attempt, output, volumes)
-        .map_err(|rejection| attempt.rejection = Some(rejection))
-        .ok();
+    let body = accept(
+        &prepared,
+        op,
+        &mut attempt,
+        output,
+        volumes,
+        &Work::UNBOUNDED,
+    )
+    .map_err(|halt| attempt.rejection = Some(halt.into_failed()))
+    .ok();
     Ok((attempt, body))
 }
 
 /// One attempt: engine, reconstruction and verification.
-fn run(
+fn run<E>(
     prepared: &Prepared,
     op: BooleanOp,
     attempt: &mut Attempt,
     volumes: (Bounded<Volume>, Bounded<Volume>, Area),
-) -> Result<Body, Rejection> {
+    work: &Work<'_, E>,
+) -> Result<Body, Halt<Rejection, E>> {
     let [a, b] = match attempt.rotation {
         None => prepared.proxies.clone(),
         Some(k) => {
@@ -396,28 +426,29 @@ fn run(
         None => mesh.mesh().clone(),
         Some(k) => turned(mesh.mesh(), (prepared.lo + prepared.hi) / 2.0, k, -1.0)?,
     };
-    accept(prepared, op, attempt, &output, volumes)
+    accept(prepared, op, attempt, &output, volumes, work)
 }
 
 /// Reconstruction and verification of `output`, the engine's mesh in the
 /// operands' frame.
-fn accept(
+fn accept<E>(
     prepared: &Prepared,
     op: BooleanOp,
     attempt: &mut Attempt,
     output: &TriMesh,
     (va, vb, area): (Bounded<Volume>, Bounded<Volume>, Area),
-) -> Result<Body, Rejection> {
-    let rebuilt = rebuild(output, prepared, op).map_err(|defect| match defect {
-        Defect::Invalid(error) => Rejection::Validity(error),
-        other => Rejection::Reconstruction(other),
-    })?;
+    work: &Work<'_, E>,
+) -> Result<Body, Halt<Rejection, E>> {
+    let rebuilt = rebuild(output, prepared, op).map_err(Rejection::Reconstruction)?;
+    let body = rebuilt
+        .body
+        .build_within(work)
+        .map_err(|halt| halt.map_failed(Rejection::Validity))?;
     attempt.merged_vertices = rebuilt.merged_vertices;
     attempt.collapsed_edges = rebuilt.collapsed_edges;
     attempt.collapsed_faces = rebuilt.collapsed_faces;
     attempt.dropped_shells = rebuilt.dropped_shells;
     attempt.separated_vertices = rebuilt.separated_vertices;
-    let body = rebuilt.body.clone();
     let volume = if body.solids().next().is_none() {
         Bounded {
             value: Volume::ZERO,

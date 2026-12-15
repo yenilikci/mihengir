@@ -10,8 +10,9 @@ use glam::{DVec2, DVec3};
 use super::{Body, FaceId, LoopId, ShellId, SolidId, TopoError};
 use crate::geom::{Curve, Surface};
 use crate::math::{Point3, Sign, orient2d, orient3d};
-use crate::mesh::{TessellationError, TessellationSettings, tessellate};
+use crate::mesh::{TessellationError, TessellationSettings};
 use crate::tol::{self, ChordDeviation};
+use crate::work::{Halt, Work};
 
 /// Ray directions for classifying a point against a shell, tried in order
 /// until one passes clear of every edge and vertex. Not tolerances: any
@@ -27,6 +28,10 @@ const RAY_DIRECTIONS: [[f64; 3]; 4] = [
 /// The most triangles in a leaf of the bounding volume hierarchy. Not a
 /// tolerance: it trades tree depth against pairs tested per leaf.
 const LEAF_SIZE: usize = 4;
+
+/// How many pairs of triangles are compared between two questions whether
+/// to go on.
+const PAIRS_PER_CHECK: u32 = 1 << 10;
 
 // Step 12: the loops of a face in its parameter plane.
 
@@ -404,9 +409,9 @@ impl Proxy {
     /// the facets only approach the faces, and an intersection is reported
     /// only if the tessellation at [`ChordDeviation::FINEST`] still has one
     /// deeper than the facets' own error there.
-    pub(super) fn checked(body: &Body) -> Result<Self, TopoError> {
-        let coarse = Self::new(body, ChordDeviation::PREVIEW)?;
-        let Some(found) = coarse.first_intersection(false) else {
+    pub(super) fn checked<E>(body: &Body, work: &Work<'_, E>) -> Result<Self, Halt<TopoError, E>> {
+        let coarse = Self::new(body, ChordDeviation::PREVIEW, work)?;
+        let Some(found) = coarse.first_intersection(false, work)? else {
             return Ok(coarse);
         };
         let polyhedral = body
@@ -416,22 +421,29 @@ impl Proxy {
         let (proxy, found) = if polyhedral {
             (coarse, Some(found))
         } else {
-            let fine = Self::new(body, ChordDeviation::FINEST)?;
-            let found = fine.first_intersection(true);
+            let fine = Self::new(body, ChordDeviation::FINEST, work)?;
+            let found = fine.first_intersection(true, work)?;
             (fine, found)
         };
         match found {
-            Some((first, second)) => Err(TopoError::SelfIntersection { first, second }),
+            Some((first, second)) => Err(TopoError::SelfIntersection { first, second }.into()),
             None => Ok(proxy),
         }
     }
 
-    fn new(body: &Body, chord: ChordDeviation) -> Result<Self, TopoError> {
-        let mesh = tessellate(body, &TessellationSettings::new(chord))
-            .map_err(|error| match error {
-                TessellationError::Topology(error) => error,
-                TessellationError::Geometry(error) => TopoError::Geometry(error),
-                error => TopoError::Tessellation(Box::new(error)),
+    fn new<E>(
+        body: &Body,
+        chord: ChordDeviation,
+        work: &Work<'_, E>,
+    ) -> Result<Self, Halt<TopoError, E>> {
+        let mesh = work
+            .tessellate(body, &TessellationSettings::new(chord))
+            .map_err(|halt| {
+                halt.map_failed(|error| match error {
+                    TessellationError::Topology(error) => error,
+                    TessellationError::Geometry(error) => TopoError::Geometry(error),
+                    error => TopoError::Tessellation(Box::new(error)),
+                })
             })?
             .into_mesh();
         let points = mesh.positions().to_vec();
@@ -508,11 +520,26 @@ impl Proxy {
     /// touching faces meet only to the rounding of their vertices (ADR 0017).
     /// With `allow_chord`, a facet of a curved face may also reach in by the
     /// chord deviation, by which it may stand off the face.
-    fn first_intersection(&self, allow_chord: bool) -> Option<(FaceId, FaceId)> {
+    fn first_intersection<E>(
+        &self,
+        allow_chord: bool,
+        work: &Work<'_, E>,
+    ) -> Result<Option<(FaceId, FaceId)>, Halt<TopoError, E>> {
+        work.check()?;
         let bvh = Bvh::new(&self.boxes);
+        work.check()?;
+        let mut compared: u32 = 0;
+        let mut stopped = None;
         let mut first: Option<(FaceId, FaceId)> = None;
         let mut incident: Option<Vec<Vec<usize>>> = None;
         bvh.pairs(&self.boxes, |i, j| {
+            compared = compared.wrapping_add(1);
+            if stopped.is_none() && compared.is_multiple_of(PAIRS_PER_CHECK) {
+                stopped = work.check().err();
+            }
+            if stopped.is_some() {
+                return;
+            }
             let (f, g) = (self.faces[i], self.faces[j]);
             if f == g {
                 return;
@@ -543,7 +570,7 @@ impl Proxy {
                 first = Some(pair);
             }
         });
-        first
+        stopped.map_or(Ok(first), Err)
     }
 
     /// Whether triangles `i` and `j` share a point other than the vertices
@@ -588,7 +615,11 @@ impl Proxy {
 
     /// Checks step 14 on the tessellation step 13 decided on, whose shells
     /// therefore cross nowhere deeper than [`tol::CONTACT_DEPTH`].
-    pub(super) fn check_containment(&self, body: &Body) -> Result<(), TopoError> {
+    pub(super) fn check_containment<E>(
+        &self,
+        body: &Body,
+        work: &Work<'_, E>,
+    ) -> Result<(), Halt<TopoError, E>> {
         let mut of_shell: Vec<Vec<usize>> = vec![Vec::new(); body.shells.len()];
         for (t, face) in self.faces.iter().enumerate() {
             of_shell[body.faces[face.index()].shell.index()].push(t);
@@ -600,18 +631,18 @@ impl Proxy {
                 ShellTriangles { triangles, bounds }
             })
             .collect();
-        let inside = |shell: ShellId, other: ShellId| self.inside(&shells, shell, other);
+        let inside = |shell: ShellId, other: ShellId| self.inside(&shells, shell, other, work);
         for (_, solid) in body.solids() {
             let (outer, voids) = (solid.shells[0], &solid.shells[1..]);
             for &void in voids {
                 if !inside(void, outer)? {
-                    return Err(TopoError::VoidOutsideShell { void, outer });
+                    return Err(TopoError::VoidOutsideShell { void, outer }.into());
                 }
             }
             for &void in voids {
                 for &within in voids {
                     if void != within && inside(void, within)? {
-                        return Err(TopoError::NestedVoids { void, within });
+                        return Err(TopoError::NestedVoids { void, within }.into());
                     }
                 }
             }
@@ -626,7 +657,7 @@ impl Proxy {
                     in_void |= inside(s.shells[0], void)?;
                 }
                 if !in_void {
-                    return Err(TopoError::SolidInsideSolid { solid, other });
+                    return Err(TopoError::SolidInsideSolid { solid, other }.into());
                 }
             }
         }
@@ -637,15 +668,16 @@ impl Proxy {
     /// triangles of `other` that a ray from a vertex of `shell` crosses. A
     /// vertex within [`tol::CONTACT_DEPTH`] of `other` does not decide: the
     /// shells may touch there.
-    fn inside(
+    fn inside<E>(
         &self,
         shells: &[ShellTriangles],
         shell: ShellId,
         other: ShellId,
-    ) -> Result<bool, TopoError> {
+        work: &Work<'_, E>,
+    ) -> Result<bool, Halt<TopoError, E>> {
         let target = &shells[other.index()];
         let Some(bounds) = target.bounds else {
-            return Err(TopoError::UndecidedContainment { shell, other });
+            return Err(TopoError::UndecidedContainment { shell, other }.into());
         };
         for &t in &shells[shell.index()].triangles {
             for &vertex in &self.triangles[t] {
@@ -653,6 +685,8 @@ impl Proxy {
                 if !bounds.near(p.to_mm_dvec3(), tol::CONTACT_DEPTH.mm()) {
                     return Ok(false);
                 }
+                // Each vertex may be compared with every triangle.
+                work.check()?;
                 if self.touches(target, p) {
                     continue;
                 }
@@ -666,7 +700,7 @@ impl Proxy {
                 }
             }
         }
-        Err(TopoError::UndecidedContainment { shell, other })
+        Err(TopoError::UndecidedContainment { shell, other }.into())
     }
 
     /// Whether `p` lies within [`tol::CONTACT_DEPTH`] of a triangle of

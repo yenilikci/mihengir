@@ -9,12 +9,13 @@ use rayon::prelude::*;
 use super::cache::{Cache, Record, body_bytes};
 use super::limits::{Budgets, ByteCount, DEFAULT_CACHE_CAPACITY, EvalOptions};
 use super::{Graph, NodeKey, Operation};
-use crate::boolean::{BooleanError, BooleanOp, BooleanReport, boolean, proxy_triangles};
+use crate::boolean::{BooleanError, BooleanOp, BooleanReport, boolean_within, proxy_triangles};
 use crate::math::{Length, RigidTransform};
 use crate::mesh::{DEFAULT_TRIANGLE_BUDGET, TessellationError};
 use crate::ops::{self, PrimitiveError};
 use crate::tol;
 use crate::topo::Body;
+use crate::work::{Halt, Work};
 
 /// The estimated memory a boolean works with, per triangle of its proxies:
 /// the proxies, the mesh engine's half-edges and intersections, and what
@@ -299,10 +300,10 @@ impl Evaluator {
     /// current rayon thread pool. Before a batch runs, the proxy triangles
     /// of its booleans and the bodies it copies are counted against the
     /// budgets. Counting an operand gives up at three times the budget, and
-    /// the time budget and cancellation interrupt it. A node that runs is
-    /// not interrupted, and the check of a boolean's result is not counted.
-    /// On a platform without threads, rayon runs everything on the calling
-    /// thread.
+    /// the time budget and cancellation interrupt it. The same holds for
+    /// the check of a boolean's result, but not for primitives, the mesh
+    /// engine and the reconstruction. On a platform without threads, rayon
+    /// runs everything on the calling thread.
     ///
     /// A node that fails takes down only the nodes built from it. The rest
     /// is evaluated, and every failure is in [`Evaluation::failures`].
@@ -438,21 +439,28 @@ impl Evaluator {
         spend_memory(stats, needed, budgets)?;
 
         let jobs: Vec<_> = jobs.into_iter().zip(counted).collect();
-        let computed: Vec<(usize, Result<State, EvalError>)> = jobs
+        // As for the counts: the checks of the results share the limit while
+        // the booleans run side by side, and a boolean whose check needs
+        // more than its share runs again alone.
+        let booleans = jobs
+            .iter()
+            .filter(|(_, count)| matches!(count, Ok(1..)))
+            .count();
+        let share = limit.triangles / u32::try_from(booleans.max(1)).unwrap_or(u32::MAX);
+        let computed: Vec<Result<State, Ended>> = jobs
             .par_iter()
-            .map(|((index, job), count)| {
-                let result = stop.check().map(|()| {
-                    let result = count
-                        .clone()
-                        .map_err(NodeError::from)
-                        .and_then(|triangles| job.run(triangles, limit.triangles));
-                    match result {
-                        Ok((record, body)) => State::Known {
-                            record,
-                            body: Some(Arc::new(body)),
-                        },
-                        Err(error) => State::Failed(error),
-                    }
+            .map(|((_, job), count)| job.compute(count, &limit, share, stop))
+            .collect();
+        let computed: Vec<(usize, Result<State, EvalError>)> = jobs
+            .iter()
+            .zip(computed)
+            .map(|(((index, job), count), mut result)| {
+                if matches!(result, Err(Ended::PastLimit)) && share < limit.triangles {
+                    result = job.compute(count, &limit, limit.triangles, stop);
+                }
+                let result = result.map_err(|ended| match ended {
+                    Ended::Stopped(error) => error,
+                    Ended::PastLimit => limit.error(budgets),
                 });
                 (*index, result)
             })
@@ -691,6 +699,13 @@ impl Node {
     }
 }
 
+/// Why a node ended without a body or a failure of its own.
+enum Ended {
+    Stopped(EvalError),
+    /// The check of its result passed the limit on triangles.
+    PastLimit,
+}
+
 /// An operation with the bodies of its inputs.
 enum Job<'a> {
     Primitive(Box<dyn Fn() -> Result<Body, PrimitiveError> + Sync>),
@@ -752,16 +767,55 @@ impl<'a> Job<'a> {
         }
     }
 
-    fn run(&self, triangles: u64, limit: u32) -> Result<(Record, Body), NodeError> {
+    /// The outcome of the node, whose proxies have `count` triangles and
+    /// whose result is checked with at most `share` triangles.
+    fn compute(
+        &self,
+        count: &Result<u64, BooleanError>,
+        limit: &CountLimit,
+        share: u32,
+        stop: &Stop<'_>,
+    ) -> Result<State, Ended> {
+        let check = || stop.check().map_err(Ended::Stopped);
+        check()?;
+        let past_limit = || Ended::PastLimit;
+        let work = Work {
+            limit: share,
+            // At the default, `Body::check` fails there by itself.
+            past_limit: (share < DEFAULT_TRIANGLE_BUDGET).then_some(&past_limit),
+            check: &check,
+        };
+        let result = match count {
+            Ok(triangles) => self.run(*triangles, limit.triangles, &work),
+            Err(error) => Err(Halt::Failed(error.clone().into())),
+        };
+        match result {
+            Ok((record, body)) => Ok(State::Known {
+                record,
+                body: Some(Arc::new(body)),
+            }),
+            Err(Halt::Failed(error)) => Ok(State::Failed(error)),
+            Err(Halt::Stopped(ended)) => Err(ended),
+        }
+    }
+
+    fn run(
+        &self,
+        triangles: u64,
+        limit: u32,
+        work: &Work<'_, Ended>,
+    ) -> Result<(Record, Body), Halt<NodeError, Ended>> {
+        let failed = |error: PrimitiveError| Halt::Failed(error.into());
         let (body, report) = match self {
-            Self::Primitive(build) => (build()?, None),
+            Self::Primitive(build) => (build().map_err(failed)?, None),
             Self::Transform(body, transform) => {
                 let moved = body.transformed(transform.orthonormalized());
-                check_extent(&moved)?;
+                check_extent(&moved).map_err(Halt::Failed)?;
                 (moved, None)
             }
             Self::Boolean(op, first, second) => {
-                let result = boolean(first, second, *op)?;
+                let result = boolean_within(first, second, *op, work)
+                    .map_err(|halt| halt.map_failed(NodeError::from))?;
                 let report = Arc::new(result.report().clone());
                 (result.into_body(), Some(report))
             }

@@ -1003,6 +1003,113 @@ fn counting_one_boolean_can_be_stopped() {
     assert_eq!(clock.reads.load(Ordering::Relaxed), 21);
 }
 
+/// A ball of radius 0.5 mm with a hollow that leaves a wall of 0.03 mm,
+/// below the 0.05 mm of the preview tessellation: the facets of its two
+/// faces cross there, so the check of the result tessellates it again at
+/// 0.0001 mm, with 122,414 triangles.
+fn thin_shell(graph: &mut Graph, feature: u64) -> NodeKey {
+    let mm = Length::from_mm;
+    let mut ball = |feature, radius| {
+        graph
+            .add(Operation::Sphere {
+                feature: FeatureId::new(feature),
+                radius: mm(radius),
+            })
+            .unwrap()
+    };
+    let (outer, inner) = (ball(feature, 0.5), ball(feature + 1, 0.47));
+    combine(graph, BooleanOp::Difference, outer, inner)
+}
+
+#[test]
+fn the_check_of_a_result_stays_within_the_budgets() {
+    let mut graph = Graph::new();
+    let output = [thin_shell(&mut graph, 1)];
+    let evaluate = |budgets| {
+        let options = EvalOptions::new(&STILL).with_budgets(budgets);
+        Evaluator::default()
+            .evaluate(&graph, &output, &options)
+            .map(|evaluation| evaluation.failures().len())
+    };
+    // The proxies have far fewer triangles than either budget allows.
+    let budgets = Budgets {
+        triangles: 20_000,
+        ..Budgets::default()
+    };
+    assert_eq!(
+        evaluate(budgets),
+        Err(EvalError::TriangleBudgetExceeded {
+            measured: 60_001,
+            limit: 20_000,
+        })
+    );
+    let memory = ByteCount::new(20_000 * 4096);
+    let budgets = Budgets {
+        memory,
+        ..Budgets::default()
+    };
+    assert_eq!(
+        evaluate(budgets),
+        Err(EvalError::MemoryBudgetExceeded {
+            measured: ByteCount::new(60_001 * 4096),
+            limit: memory,
+        })
+    );
+}
+
+#[test]
+fn the_check_of_a_result_can_be_stopped() {
+    let mut graph = Graph::new();
+    let output = [thin_shell(&mut graph, 1)];
+    // Counting and making the proxies reads the clock fewer than 200 times.
+    let after = 1000;
+    let token = CancelToken::new();
+    let clock = CancellingClock {
+        after,
+        reads: AtomicU64::new(0),
+        token: token.clone(),
+    };
+    let options = EvalOptions::new(&clock).with_cancellation(token);
+    assert_eq!(
+        Evaluator::default()
+            .evaluate(&graph, &output, &options)
+            .unwrap_err(),
+        EvalError::Cancelled
+    );
+    assert_eq!(clock.reads.load(Ordering::Relaxed), after + 1);
+    let second = Duration::from_secs(1);
+    let clock = SteppingClock::new(second);
+    let options = EvalOptions::new(&clock).with_budgets(Budgets {
+        wall_time: 1000 * second,
+        ..Budgets::default()
+    });
+    assert_eq!(
+        Evaluator::default()
+            .evaluate(&graph, &output, &options)
+            .unwrap_err(),
+        EvalError::TimeBudgetExceeded {
+            measured: 1001 * second,
+            limit: 1000 * second,
+        }
+    );
+}
+
+/// Two results that each need more than half of the limit to be checked.
+#[test]
+fn results_checked_side_by_side_do_not_fail_for_their_share() {
+    let mut graph = Graph::new();
+    let outputs = [thin_shell(&mut graph, 1), thin_shell(&mut graph, 3)];
+    let options = EvalOptions::new(&STILL).with_budgets(Budgets {
+        triangles: 60_000,
+        ..Budgets::default()
+    });
+    let evaluation = Evaluator::default()
+        .evaluate(&graph, &outputs, &options)
+        .unwrap();
+    assert_eq!(evaluation.failures(), []);
+    assert!(outputs.iter().all(|&o| evaluation.body(o).is_some()));
+}
+
 #[test]
 fn a_level_is_counted_in_batches() {
     let mut graph = Graph::new();
