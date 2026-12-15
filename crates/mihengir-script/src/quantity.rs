@@ -159,14 +159,28 @@ impl Quantity {
     }
 
     /// Reads a quantity, or a bare number as one of [`Dimension::NUMBER`].
-    /// Returns `None` for any other value, and for a number that is not
-    /// finite.
-    pub(crate) fn read(value: Value<'_>) -> Option<Self> {
+    /// Returns `None` for any other value.
+    ///
+    /// # Errors
+    ///
+    /// `E_QUANTITY_OUT_OF_RANGE` for a number that is infinite, not a number
+    /// or an integer too large for a float.
+    pub(crate) fn read(value: Value<'_>) -> Result<Option<Self>, Diagnostic> {
         if let Some(quantity) = Self::from_value(value) {
-            return Some(*quantity);
+            return Ok(Some(*quantity));
         }
-        let UnpackFloat(number) = UnpackFloat::unpack_value(value).ok().flatten()?;
-        Self::new(number, Dimension::NUMBER).ok()
+        let is_number = matches!(value.get_type(), "int" | "float");
+        let number = UnpackFloat::unpack_value(value).ok().flatten();
+        match number {
+            Some(UnpackFloat(number)) if number.is_finite() => {
+                Self::new(number, Dimension::NUMBER).map(Some)
+            }
+            _ if is_number => Err(Diagnostic::error(
+                codes::QUANTITY_OUT_OF_RANGE,
+                "a number is infinite or too large to use with quantities",
+            )),
+            _ => Ok(None),
+        }
     }
 
     /// The absolute value.
@@ -227,7 +241,7 @@ impl Quantity {
         other: Value<'_>,
         swap: bool,
     ) -> starlark::Result<Self> {
-        let Some(read) = Self::read(other) else {
+        let Some(read) = Self::read(other).map_err(Error::new_native)? else {
             return Err(Error::new_native(Diagnostic::error(
                 codes::TYPE,
                 format_args!(
@@ -308,7 +322,10 @@ impl<'v> StarlarkValue<'v> for Quantity {
     }
 
     fn mul(&self, other: Value<'v>, heap: Heap<'v>) -> Option<starlark::Result<Value<'v>>> {
-        let other = Self::read(other)?;
+        let other = match Self::read(other) {
+            Ok(other) => other?,
+            Err(diagnostic) => return Some(Err(Error::new_native(diagnostic))),
+        };
         Some(finish(
             self.value * other.value,
             self.dimension.times(other.dimension),
@@ -321,7 +338,7 @@ impl<'v> StarlarkValue<'v> for Quantity {
     }
 
     fn div(&self, other: Value<'v>, heap: Heap<'v>) -> starlark::Result<Value<'v>> {
-        let Some(divisor) = Self::read(other) else {
+        let Some(divisor) = Self::read(other).map_err(Error::new_native)? else {
             return starlark::values::ValueError::unsupported_with(self, "/", other);
         };
         if divisor.value == 0.0 {

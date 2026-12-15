@@ -20,7 +20,7 @@ const MAX_UNDEFINED: usize = 20;
 
 /// Source that nests too deeply at the byte `offset`.
 pub(crate) fn nesting(file: &str, source: &str, offset: usize) -> Diagnostic {
-    let before = &source[..offset];
+    let before = source.get(..offset).unwrap_or(source);
     let line = before.matches('\n').count() + 1;
     let column = before.chars().rev().take_while(|&c| c != '\n').count() + 1;
     Diagnostic::error(codes::NESTING_LIMIT, "the source nests too deeply")
@@ -86,7 +86,7 @@ pub(crate) fn loads(ast: &AstModule) -> Vec<Diagnostic> {
 pub(crate) fn undefined_names(
     ast: &AstModule,
     globals: &Globals,
-    names: &BTreeSet<&str>,
+    names: &BTreeSet<String>,
 ) -> Vec<Diagnostic> {
     let builtins: HashSet<String> = globals
         .names()
@@ -103,8 +103,8 @@ pub(crate) fn undefined_names(
         .collect();
     let known: BTreeSet<&str> = names
         .iter()
-        .copied()
-        .chain(builtins.iter().map(String::as_str))
+        .chain(&builtins)
+        .map(String::as_str)
         .filter(|name| !unknown.contains(name))
         .collect();
     undefined
@@ -201,15 +201,22 @@ fn value_error(error: &ValueError) -> Diagnostic {
         ValueError::OperationNotSupportedBinary { op, left, right } => {
             let quantity = |name: &str| name == "quantity";
             let number = |name: &str| name == "int" || name == "float";
-            if number(left) && quantity(right) {
-                if op == "/" {
-                    return Diagnostic::error(
-                        codes::TYPE,
-                        "cannot divide a plain number by a quantity",
-                    )
-                    .with_hint("divide a quantity instead, as in (1*mm) / x");
-                }
+            if number(left) && quantity(right) && matches!(op.as_str(), "+" | "-" | "compare") {
                 return mismatch(op, "a plain number", "a quantity", true);
+            }
+            if number(left) && quantity(right) && op == "/" {
+                return Diagnostic::error(
+                    codes::TYPE,
+                    "cannot divide a plain number by a quantity",
+                )
+                .with_hint("divide a quantity instead, as in (1*mm) / x");
+            }
+            if matches!(op.as_str(), "//" | "%") && (quantity(left) || quantity(right)) {
+                return Diagnostic::error(
+                    codes::TYPE,
+                    format_args!("`{op}` does not take quantities"),
+                )
+                .with_hint("divide with `/` first, as in int(width / pitch)");
             }
             Diagnostic::error(
                 codes::TYPE,

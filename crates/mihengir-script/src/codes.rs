@@ -624,7 +624,7 @@ pub static CODES: &[CodeInfo] = &[
     entry(
         "E_QUANTITY_OUT_OF_RANGE",
         "quantity too large",
-        "A calculation gives an infinite value, or a unit with a power beyond 127.",
+        "A calculation uses or gives an infinite value, or gives a unit with a power beyond 127.",
         "Check the factors of the calculation.",
     ),
     entry(

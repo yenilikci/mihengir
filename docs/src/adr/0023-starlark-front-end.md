@@ -30,7 +30,7 @@ Four crates below `starlark` are unmaintained. `deny.toml` ignores these four ad
 
 Reopen an exception when its crate gets a vulnerability advisory, and remove it when `starlark` no longer needs the crate. Check both at each `starlark` update.
 
-The version of `starlark` is pinned exactly. The front-end uses its per-statement hook, which is public but not documented as stable, and reads a few error texts whose types are private. The tests cover both.
+The versions of `starlark` and `starlark_syntax`, its lexer and parser, are pinned exactly. The front-end uses its per-statement hook, which is public but not documented as stable, and reads a few error texts whose types are private. The tests cover both.
 
 ### A narrow exception for `unsafe`
 
@@ -40,7 +40,7 @@ Every Starlark value type must implement `ProvidesStaticType`, an `unsafe` trait
 
 - `mihengir-script` sets `unsafe_code` to `deny`. Every other crate keeps `forbid`.
 - A struct that needs the derive sits in a module of its own with `#![expect(unsafe_code)]`. The module holds the struct and its derives, and no functions.
-- There is no handwritten `unsafe`. A test checks that, checks what the modules contain, and counts them, so that a new one is a deliberate change.
+- There is no handwritten `unsafe`. A test checks that for every Rust file of the crate, checks what the modules contain, and counts them, so that a new one is a deliberate change.
 
 There are two such modules, for `Quantity` and `Context`. Reopen this, and go back to `forbid`, when `starlark` offers a safe way or marks the derive's output so that the lint skips it.
 
@@ -64,7 +64,8 @@ A quantity is a number in millimetres and degrees, with an exponent for each. De
 - A plain number divided by a quantity is an error, because Starlark gives the right operand of `/` no say. `(1*mm) / x` works.
 - `==` never fails, as for every Starlark value. Values of different dimensions are unequal, and so are `40*mm` and `40`.
 - Equal quantities have equal hashes and print alike. The printed form is the shortest decimal that reads back as the same number, and the unit: `65.4 mm`.
-- A result that is not finite is an error.
+- A result or an operand that is not finite is an error, and so is an integer too large for a float.
+- `//` and `%` do not take quantities. `int(width / pitch)` counts whole steps.
 
 ### Limits
 
@@ -73,27 +74,32 @@ Starlark's own checks run only every 1000 steps. In 1000 steps a loop can double
 | Limit | Default | Enforced |
 |---|---|---|
 | Steps (loop iterations and calls) | 1,000,000 | Before each statement, and every 1000 steps inside a comprehension |
-| Memory for values | 128 MiB | As above, and at the end. All values count, because garbage collection is off: the collector recurses and can overflow the stack |
-| Printed text | as for values | Exactly |
+| Memory on the evaluator's heap | 128 MiB | As above, and at the end. Values no longer in use count too, because garbage collection is off: the collector recurses and can overflow the stack. Dict entries and large integers do not count |
+| Printed text | as for the heap | Exactly |
 | Cancellation | none | As for steps. A wall-time limit is a cancellation function that reads a clock |
 | Length of the source | 1 MiB | Exactly |
 | Nested calls | 64 | Exactly |
-| Nesting of the source | 100 levels | Exactly, by a scan before parsing |
+| Nesting of the source | 100 levels | Before parsing, by a count that is never too low |
 | Length of a `range` | 100,000 | Exactly |
 
-The nesting limit exists because the parser and the compiler recurse. Without it, an expression with a few hundred `+` ends the process in a debug build. Native builds run a script on its own thread with a 64 MiB stack, so that the limit does not depend on the caller. In WebAssembly the release build handles about 200 levels; a debug build handles about 50, and traps beyond that.
+The nesting limit exists because the parser and the compiler recurse. Without it, an expression with a few hundred `+` ends the process in a debug build. The scan reads the tokens of the parser's own lexer, `starlark_syntax::lexer`, so the two cannot disagree on strings, line breaks or f-strings. Every token counts as a level unless it is known not to nest, and the count falls back only at the end of a bracket, a list element or a statement. It can therefore be too high: `a*b + c*d` counts three levels, not two. A test nests every form of expression on its own and with each other one.
 
-Not enforced:
+Native builds run a script on its own thread with a 64 MiB stack, so that the limit does not depend on the caller. In WebAssembly the release build handles about 200 levels; a debug build handles about 50, and traps beyond that.
 
-- **A single operation.** `[0] * 1000000000` allocates before the next check. The evaluation stops after it, but if the system has no such memory, the process ends.
-- **Time inside one statement.** A comprehension that calls `max` on a full `range` each time runs about half a second in a release build before the next check.
-- **Printing deeply nested values.** Printing a list nested inside itself 100,000 times overflows the stack of a debug build; a deeper one can do the same to a release build.
+### What the limits miss
 
-So the limits stop mistakes, not attacks. A program that runs scripts from people it does not trust must run them in a separate process with limits of its own.
+The limits stop mistakes. They are not a security boundary, and the crate has no hook to close these gaps:
+
+- **A single operation is never interrupted.** `[0] * 1000000000` allocates before the next check. If the system has no such memory, the process ends. A comprehension that calls `max` on a full `range` each time runs about half a second in a release build before the next check.
+- **Dict entries and large integers are not counted.** They lie outside the evaluator's heap. Each `dict(d)` of 100,000 entries takes about 3 MB that no limit sees, and `a = a * a` doubles the size of an integer each time.
+- **Values that share their parts take exponential time.** After 60 rounds of `a = [a, a]`, which costs almost no memory, `print(a)` or a comparison with an equal value does not end, and cannot be cancelled.
+- **Deeply nested values can overflow the stack.** Printing a list nested 900,000 levels deep, which the default step limit allows, ends the process in a release build. Hashing a tuple of that depth ends it in a debug build; the release build passed.
+
+A host that runs scripts from people it does not trust must run them in a separate process, with memory and time limits from the operating system. This applies to the CLI and the MCP server.
 
 ## Consequences
 
 - A script reports all its undefined names, and all its `load` statements, at once. Builtins can record a diagnostic with `Context::report` and go on, so that one build reports several errors.
 - A new typed error anywhere in the workspace needs an entry in the registry in the same pull request.
-- Each `starlark` update needs a review of the hook, the error texts, the four advisories and the `unsafe` exception.
+- Each `starlark` update needs a review of the hook, the tokens in the nesting scan, the error texts, the four advisories and the `unsafe` exception.
 - M2.3 adds its builtins to the same globals. Each new value type adds one module to the `unsafe` exception and raises the count in the test.

@@ -36,6 +36,9 @@ pub const MAX_RANGE_LENGTH: usize = 100_000;
 const STACK_BYTES: usize = 64 << 20;
 
 /// What one evaluation may use. Each limit must be at least 1.
+///
+/// The limits stop mistakes. They are not a security boundary: see
+/// [`evaluate`] for what they miss.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// The length of the source text in bytes.
@@ -43,9 +46,10 @@ pub struct Limits {
     /// The number of loop iterations and function calls. The count can pass
     /// the limit by up to 1000 inside a comprehension.
     pub steps: u64,
-    /// The memory for values, and separately for printed text. It is checked
-    /// before each statement and every 1000 steps, so one statement can pass
-    /// it before it is stopped.
+    /// The memory on the evaluator's heap, and separately for printed text.
+    /// The entries of dicts and the digits of large integers lie outside that
+    /// heap and do not count. The limit is checked before each statement and
+    /// every 1000 steps, so one statement can pass it before it is stopped.
     pub heap_bytes: usize,
 }
 
@@ -193,9 +197,17 @@ impl PrintHandler for Context<'_> {
 ///
 /// `cancelled` is asked before each statement and every 1000 steps; the
 /// evaluation stops once it returns true. A time limit is a function that
-/// compares a clock. Two limits on that: a single operation on a large value
-/// is not interrupted, and one that allocates more memory than the system has
-/// ends the process. To run hostile scripts, use a separate process.
+/// compares a clock.
+///
+/// # Untrusted scripts
+///
+/// The limits are not a security boundary. A single operation is never
+/// interrupted: it can allocate more memory than the system has, compare or
+/// print values that share their parts for an unlimited time, or overflow the
+/// stack on a value nested hundreds of thousands of levels deep. Dict entries
+/// and large integers are not counted at all. Run scripts from people you do
+/// not trust in a separate process with memory and time limits from the
+/// operating system.
 #[must_use]
 pub fn evaluate(
     file: &str,
@@ -257,10 +269,6 @@ fn run(
                 .with_measured("limit", count(limits.source_bytes as u64), Some("bytes")),
         ]);
     }
-    let scan = scan(source, MAX_NESTING);
-    if let Some(offset) = scan.too_deep_at {
-        return Evaluation::failed(vec![errors::nesting(file, source, offset)]);
-    }
     // `load` is parsed so that each one gets its own diagnostic.
     let dialect = Dialect {
         enable_keyword_only_arguments: true,
@@ -269,6 +277,10 @@ fn run(
         enable_f_strings: true,
         ..Dialect::Standard
     };
+    let scan = scan(file, source, &dialect, MAX_NESTING);
+    if let Some(offset) = scan.too_deep_at {
+        return Evaluation::failed(vec![errors::nesting(file, source, offset)]);
+    }
     let ast = match AstModule::parse(file, source.to_owned(), &dialect) {
         Ok(ast) => ast,
         Err(error) => return Evaluation::failed(vec![errors::syntax(&error)]),
@@ -315,7 +327,7 @@ fn prepare<'a, 'e: 'a>(
 ) -> starlark::Result<()> {
     let limits = &context.limits;
     // The collector recurses into nested values and can overflow the stack.
-    // Without it, every value made counts towards the memory limit.
+    // Without it, values that are no longer used count as well.
     eval.disable_gc();
     eval.extra = Some(context);
     eval.set_print_handler(context);

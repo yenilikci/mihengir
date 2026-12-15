@@ -16,6 +16,7 @@ mihengir-kernel.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 starlark.workspace = true
+starlark_syntax.workspace = true
 
 # `starlark` reaches `getrandom` through its dependencies, and `getrandom` has
 # no browser backend unless this feature is on (ADR 0023). Nothing here calls

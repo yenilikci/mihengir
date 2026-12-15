@@ -180,6 +180,38 @@ fn other_misuse_of_quantities_is_an_error() {
     ");
 }
 
+#[test]
+fn numbers_without_a_finite_value_are_out_of_range() {
+    for expression in [
+        "float('inf') * mm",
+        "mm * float('inf')",
+        "mm / float('nan')",
+        "mm + float('-inf')",
+        "mm * (1 << 2000)",
+        "(1 << 2000) * mm",
+    ] {
+        let evaluation = run(&format!("x = {expression}"));
+        assert_eq!(
+            code(&evaluation),
+            codes::QUANTITY_OUT_OF_RANGE,
+            "{expression}"
+        );
+    }
+}
+
+#[test]
+fn floor_division_and_remainder_do_not_take_quantities() {
+    assert_snapshot!(problems("x = 5 // (2*mm)"), @r"
+    error[E_TYPE]: `//` does not take quantities
+     --> part.star:1:5
+      hint: divide with `/` first, as in int(width / pitch)
+    ");
+    for expression in ["5 % (2*mm)", "5*mm % 2", "5*mm // (2*mm)"] {
+        assert_eq!(code(&run(&format!("x = {expression}"))), codes::TYPE);
+    }
+    assert_eq!(value("int((5*mm) / (2*mm))"), "2");
+}
+
 // Arguments of builtins.
 
 #[starlark_module]
@@ -611,31 +643,132 @@ fn an_evaluation_can_be_cancelled() {
     }
 }
 
-/// Sources that nest `n` levels deep, each in another way.
-fn nested(n: usize) -> Vec<String> {
+/// Each way the grammar nests an expression: the text before and after the
+/// inner expression.
+const EXPRESSIONS: &[(&str, &str)] = &[
+    ("(", ")"),
+    ("(1, ", ")"),
+    ("[", "]"),
+    ("[1, ", ", 2]"),
+    ("{1: ", "}"),
+    ("{1: 2, (", "): 3}"),
+    ("-", ""),
+    ("- \\\r\n", ""),
+    ("+\\\n", ""),
+    ("~", ""),
+    ("not ", ""),
+    ("1 + ", ""),
+    ("", " - 1"),
+    ("", " * 1"),
+    ("1 // ", ""),
+    ("", " % 1"),
+    ("1 << ", ""),
+    ("", " & 1"),
+    ("1 | ", ""),
+    ("", " ^ 1"),
+    ("1 and ", ""),
+    ("", " or 1"),
+    ("1 == (", ")"),
+    ("1 < (", ")"),
+    ("1 in ", ""),
+    ("1 not in ", ""),
+    ("", " if 1 else 2"),
+    ("1 if ", " else 2"),
+    ("1 if 1 else ", ""),
+    ("lambda: ", ""),
+    ("lambda a,: ", ""),
+    ("lambda a, b: ", ""),
+    ("lambda a, *b, **c: ", ""),
+    ("lambda a=1 in [], b=2: ", ""),
+    ("lambda a=", ", b=2: 1"),
+    ("lambda a=lambda b, c: 1, d=2: ", ""),
+    ("f(", ")"),
+    ("f(1, ", ")"),
+    ("f(a=", ")"),
+    ("f(*", ")"),
+    ("f(**", ")"),
+    ("(", ")()"),
+    ("", "()"),
+    ("", "(1, 2)"),
+    ("", ".a"),
+    ("", "[1]"),
+    ("f[", "]"),
+    ("f[1, ", "]"),
+    ("f[", ":2]"),
+    ("f[1:", ":2]"),
+    ("f[::", "]"),
+    ("[", " for a in []]"),
+    ("[1 for a in ", "]"),
+    ("[1 for a in [] if ", "]"),
+    ("[1 for a, in [] for b, c in ", "]"),
+    ("{", ": 1 for a in []}"),
+    ("{1: 2 for a, b in ", "}"),
+];
+
+/// Expressions that nest `n` levels deep: every form on its own, and every
+/// form with each other one by turns.
+fn nested_expressions(n: usize) -> impl Iterator<Item = String> {
+    let pairs = EXPRESSIONS
+        .iter()
+        .flat_map(|a| EXPRESSIONS.iter().map(move |b| [a, b]));
+    pairs.map(move |pair| {
+        let levels = || (0..n).map(|level| pair[level % 2]);
+        let before: String = levels().map(|form| form.0).collect();
+        let after: String = levels().rev().map(|form| form.1).collect();
+        format!("{before}1{after}")
+    })
+}
+
+/// Statements that nest `n` levels deep.
+fn nested_statements(n: usize) -> Vec<String> {
+    let blocks = |header: &str| {
+        let open = (0..n).fold(String::new(), |s, i| s + &" ".repeat(i) + header + "\n");
+        open + &" ".repeat(n) + "x = 1\n"
+    };
     vec![
-        format!("x = {}1{}", "(".repeat(n), ")".repeat(n)),
-        format!("x = {}{}", "[".repeat(n), "]".repeat(n)),
-        format!("y = 1\nx = {}y", "y + ".repeat(n)),
-        format!("x = {}1", "-".repeat(n)),
-        format!("x = {}1", "not ".repeat(n)),
-        format!("x = {}1", "1 if 0 else ".repeat(n)),
-        format!("x = {}1", "lambda: ".repeat(n)),
-        format!("def f(): return f\nx = f{}", "()".repeat(n)),
+        blocks("if 1:"),
+        blocks("for a, in []:"),
+        blocks("def f(a, b=1):"),
         format!("if 0: x = 1\n{}", "elif 0: x = 1\n".repeat(n)),
-        (0..n).fold(String::new(), |s, i| s + &" ".repeat(i) + "if 1:\n")
-            + &" ".repeat(n)
-            + "x = 1",
+        format!("if 0:\n  x = 1\n{}", "elif 0:\n  x = 1\n\n# c\n".repeat(n)),
+        format!("x = [1 {}]", "for a, in [] ".repeat(n)),
+        format!("x = [1 for a in [] {}]", "if 1 ".repeat(n)),
+        format!("x = {{1: 2 {}}}", "for a, b in [] ".repeat(n)),
     ]
 }
 
 #[test]
-fn deep_nesting_is_refused_and_not_a_crash() {
-    for n in [MAX_NESTING + 1, 1000] {
-        for source in nested(n) {
-            let evaluation = run(&source);
-            assert_eq!(code(&evaluation), codes::NESTING_LIMIT, "{}", &source[..40]);
-        }
+fn every_form_of_deep_nesting_is_refused() {
+    // Low enough for the stack of a native debug build, so that a form that
+    // passes the scan fails this test and does not end the process.
+    let n = 2 * MAX_NESTING;
+    let wrapped = nested_expressions(n).flat_map(|expression| {
+        [
+            format!("x = {expression}"),
+            format!("x = f\"{{ {expression} }}\""),
+            format!("f(1, {expression})"),
+        ]
+    });
+    let missed: Vec<_> = wrapped
+        .chain(nested_statements(n))
+        .filter(|source| {
+            let evaluation = run(source);
+            evaluation.diagnostics.first().map(|d| d.code) != Some(codes::NESTING_LIMIT)
+        })
+        .map(|source| source[..source.len().min(60)].to_owned())
+        .collect();
+    assert!(missed.is_empty(), "{} missed: {missed:#?}", missed.len());
+}
+
+#[test]
+fn very_deep_nesting_is_refused() {
+    for source in [
+        format!("x = {}1", "-".repeat(100_000)),
+        format!("x = {}1{}", "(".repeat(100_000), ")".repeat(100_000)),
+        format!("x = f\"{{{}1}}\"", "-".repeat(100_000)),
+        format!("x = {}1{}", "f\"{".repeat(100_000), "}\"".repeat(100_000)),
+    ] {
+        assert_eq!(code(&run(&source)), codes::NESTING_LIMIT);
     }
     assert_snapshot!(problems(&format!("y = 1\nx = {}y", "y + ".repeat(200))), @r"
     error[E_NESTING_LIMIT]: the source nests too deeply
@@ -649,17 +782,20 @@ fn deep_nesting_is_refused_and_not_a_crash() {
 // release build does not (ADR 0023).
 #[cfg(not(target_family = "wasm"))]
 #[test]
-fn nesting_up_to_the_limit_runs() {
-    for source in nested(MAX_NESTING - 5) {
-        let evaluation = run(&source);
-        assert!(
-            evaluation
-                .diagnostics
-                .iter()
-                .all(|d| d.code != codes::NESTING_LIMIT),
-            "{}",
-            &source[..40]
-        );
+fn nesting_below_the_limit_does_not_overflow() {
+    // Some forms count more than once for a level.
+    for n in [10, 45, 90] {
+        let expressions = nested_expressions(n).map(|expression| format!("x = {expression}"));
+        for source in expressions.chain(nested_statements(n)) {
+            let evaluation = run(&source);
+            assert!(
+                n > 10
+                    || evaluation
+                        .diagnostics
+                        .iter()
+                        .all(|d| d.code != codes::NESTING_LIMIT)
+            );
+        }
     }
 }
 
@@ -845,29 +981,30 @@ mod sources {
         assert!(unused.is_empty(), "no crate emits: {unused:?}");
     }
 
-    /// ADR 0023 lets a derive of `starlark` expand to `unsafe`, in modules
-    /// that hold nothing but the struct. It allows no `unsafe` of our own.
+    /// ADR 0023 lets a derive of `starlark` expand to code that the lint
+    /// rejects, in modules that hold nothing but the struct. It allows none
+    /// of our own, in any file of the crate.
     #[test]
-    fn unsafe_code_comes_only_from_the_starlark_derive() {
+    fn only_the_starlark_derive_is_excepted_from_the_lint() {
+        // Not spelled out, because this file is checked as well.
+        let keyword = concat!("un", "safe");
+        let lint = format!("{keyword}_code");
         let mut files = Vec::new();
-        rust_files(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-            &mut files,
-        );
+        rust_files(Path::new(env!("CARGO_MANIFEST_DIR")), &mut files);
+        assert!(files.iter().any(|file| file.ends_with("src/tests.rs")));
         let mut modules = 0;
-        for file in files.iter().filter(|file| !file.ends_with("tests.rs")) {
-            let text = std::fs::read_to_string(file).unwrap().replace("\r\n", "\n");
+        for file in files {
+            let text = std::fs::read_to_string(&file)
+                .unwrap()
+                .replace("\r\n", "\n");
             let name = file.display();
-            assert!(
-                !text.replace("unsafe_code", "").contains("unsafe"),
-                "{name}"
-            );
-            for (before, _) in text.match_indices("unsafe_code") {
+            assert!(!text.replace(&lint, "").contains(keyword), "{name}");
+            for (before, _) in text.match_indices(&lint) {
                 let start = text[..before].rfind("\nmod ").unwrap();
                 let module = &text[start..start + text[start..].find("\n}\n").unwrap()];
                 assert!(module.contains("ProvidesStaticType"), "{name}");
+                let code = module.replace("dyn Fn", "");
                 for item in ["fn ", "impl ", "impl<", "macro_rules"] {
-                    let code = module.replace("dyn Fn", "");
                     assert!(!code.contains(item), "{name}: `{item}` in {module}");
                 }
                 modules += 1;

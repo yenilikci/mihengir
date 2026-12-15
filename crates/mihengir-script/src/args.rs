@@ -20,7 +20,7 @@ use crate::quantity::{Dimension, Quantity};
 /// # Errors
 ///
 /// `E_TYPE` if the value is not a number or quantity, `E_DIMENSION_MISMATCH`
-/// if it measures something else.
+/// if it measures something else, `E_QUANTITY_OUT_OF_RANGE` if it is infinite.
 pub fn length(name: &str, value: Value<'_>) -> Result<Length, Diagnostic> {
     read(name, value, Dimension::LENGTH, true).map(Length::from_mm)
 }
@@ -59,7 +59,7 @@ fn read(
     expected: Dimension,
     bare_number: bool,
 ) -> Result<f64, Diagnostic> {
-    let Some(read) = Quantity::read(value) else {
+    let Some(read) = Quantity::read(value)? else {
         return Err(Diagnostic::error(
             codes::TYPE,
             format_args!(

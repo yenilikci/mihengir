@@ -34,6 +34,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 spade = "2.15.1"
 starlark = "=0.14.3"
+starlark_syntax = "=0.14.2"
 thiserror = "2.0.21"
 wasm-bindgen = "0.2.130"
 

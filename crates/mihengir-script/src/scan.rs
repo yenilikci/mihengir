@@ -1,119 +1,162 @@
-//! A light scan of the source before it is parsed.
+//! A scan of the source's tokens before it is parsed.
 //!
 //! The parser and the compiler recurse over the syntax tree, so a source that
 //! nests deeply enough would overflow the native stack, which aborts the
 //! process. The scan bounds the nesting without recursion. It also collects
 //! the names in the source, for spelling hints.
+//!
+//! It uses the lexer that the parser uses, so both see the same tokens,
+//! inside f-strings too. The bound errs on the safe side: a token counts as a
+//! level unless it is known not to nest, and the count falls back only at the
+//! end of a bracket, a list element or a statement.
 
 use std::collections::BTreeSet;
 
+use starlark::codemap::CodeMap;
+use starlark::syntax::Dialect;
+use starlark_syntax::lexer::{Lexer, Token};
+
 /// What [`scan`] finds.
-pub(crate) struct Scan<'a> {
+pub(crate) struct Scan {
     /// The byte offset where the nesting passes the limit, if it does.
     pub(crate) too_deep_at: Option<usize>,
     /// Every name that does not follow a dot.
-    pub(crate) names: BTreeSet<&'a str>,
+    pub(crate) names: BTreeSet<String>,
 }
 
-/// The block structure and the open brackets at one point of the source.
+/// A construct whose own commas do not end the expression around it.
+#[derive(Clone, Copy, PartialEq)]
+enum Header {
+    /// The parameters of a `lambda`, up to the colon.
+    Lambda,
+    /// The targets of a `for`, up to `in`.
+    For,
+}
+
+/// A statement, or the inside of a bracket.
 #[derive(Default)]
-struct Nesting {
-    /// The indentation of each open block, with the length of its `elif`
-    /// chain: each `elif` nests inside the one before it.
-    blocks: Vec<(usize, usize)>,
-    /// For the statement and for each open bracket, the number of operators,
-    /// names such as `not` and brackets seen since the last comma.
-    operators: Vec<usize>,
+struct Level {
+    /// The tokens that may nest, since the last comma between elements.
+    nesting: usize,
+    headers: Vec<Header>,
 }
 
-impl Nesting {
-    /// An upper bound on the depth of the syntax tree here: a chain such as
-    /// `a + b + c` nests once for each operator.
-    fn depth(&self) -> usize {
-        let blocks: usize = self.blocks.iter().map(|(_, elifs)| 1 + elifs).sum();
-        blocks + self.operators.iter().sum::<usize>()
-    }
-
-    fn start_statement(&mut self, indent: usize, word: &str) {
-        self.operators = vec![0];
-        while self.blocks.last().is_some_and(|block| block.0 > indent) {
-            self.blocks.pop();
-        }
-        match self.blocks.last_mut() {
-            Some(block) if block.0 == indent => match word {
-                "elif" => block.1 += 1,
-                "else" => {}
-                _ => block.1 = 0,
-            },
-            _ => self.blocks.push((indent, 0)),
-        }
-    }
-
-    fn operator(&mut self) {
-        if let Some(count) = self.operators.last_mut() {
-            *count += 1;
-        }
-    }
-}
-
-/// Scans `source`, stopping where it nests deeper than `limit`.
-pub(crate) fn scan(source: &str, limit: usize) -> Scan<'_> {
-    let bytes = source.as_bytes();
-    let mut names = BTreeSet::new();
-    let mut nesting = Nesting::default();
-    let mut line_start = 0;
-    let mut new_statement = true;
-    let mut after_dot = false;
-    let mut at = 0;
-    while let Some(&byte) = bytes.get(at) {
-        let start = at;
-        at = match byte {
-            b'\n' => {
-                line_start = at + 1;
-                new_statement |= nesting.operators.len() <= 1;
-                at + 1
-            }
-            b' ' | b'\t' | b'\r' => at + 1,
-            b'#' => at + bytes[at..].iter().take_while(|&&b| b != b'\n').count(),
-            // A continued line: the escaped line break ends no statement.
-            b'\\' if bytes.get(at + 1) == Some(&b'\n') => at + 2,
-            _ => token_end(source, at),
-        };
-        if matches!(byte, b'\n' | b' ' | b'\t' | b'\r' | b'#') || source[start..at] == *"\\\n" {
-            continue;
-        }
-        let token = &source[start..at];
-        if new_statement {
-            nesting.start_statement(start - line_start, token);
-            new_statement = false;
-        }
+impl Level {
+    /// Counts a token that does not close a bracket.
+    fn add(&mut self, token: &Token) {
         match token {
-            "(" | "[" | "{" => {
-                nesting.operator();
-                nesting.operators.push(0);
-            }
-            ")" | "]" | "}" => {
-                if nesting.operators.len() > 1 {
-                    nesting.operators.pop();
+            Token::Identifier(_)
+            | Token::Int(_)
+            | Token::Float(_)
+            | Token::String(_)
+            | Token::Bytes(_)
+            | Token::FStringText(_)
+            | Token::Equal => {}
+            Token::Comma => {
+                if self.headers.is_empty() {
+                    self.nesting = 0;
                 }
             }
-            "," => {
-                if let Some(count) = nesting.operators.last_mut() {
-                    *count = 0;
-                }
+            Token::Colon => self.close(Header::Lambda),
+            Token::In => {
+                self.close(Header::For);
+                self.nesting += 1;
             }
-            ";" => nesting.operators = vec![0],
-            "and" | "or" | "not" | "in" | "if" | "for" | "lambda" => nesting.operator(),
-            _ if token.starts_with(is_name) => {
-                if !after_dot && !token.starts_with(|c: char| c.is_ascii_digit()) {
-                    names.insert(token);
-                }
+            Token::Lambda => {
+                self.headers.push(Header::Lambda);
+                self.nesting += 1;
             }
-            _ if token.starts_with(['"', '\'', ':', '=']) => {}
-            _ => nesting.operator(),
+            Token::For => {
+                self.headers.push(Header::For);
+                self.nesting += 1;
+            }
+            _ => self.nesting += 1,
         }
-        after_dot = token == ".";
-        if nesting.depth() > limit {
+    }
+
+    fn close(&mut self, header: Header) {
+        if self.headers.last() == Some(&header) {
+            self.headers.pop();
+        }
+    }
+}
+
+/// Scans `source`, stopping where it may nest deeper than `limit`. An error
+/// of the lexer also ends the scan: the parser stops at the same token.
+pub(crate) fn scan(file: &str, source: &str, dialect: &Dialect, limit: usize) -> Scan {
+    let mut names = BTreeSet::new();
+    // The `elif` branches so far in each open block. Each one nests inside
+    // the one before it.
+    let mut blocks = vec![0];
+    let mut levels = vec![Level::default()];
+    let mut statement_start = true;
+    let mut after_dot = false;
+    let codemap = CodeMap::new(file.to_owned(), source.to_owned());
+    for (start, token, _) in Lexer::new(source, dialect, codemap).map_while(Result::ok) {
+        match token {
+            Token::Comment(_) | Token::Tabs => continue,
+            Token::Newline | Token::Semicolon => {
+                // Line breaks inside brackets are not statements.
+                if levels.len() == 1 {
+                    levels = vec![Level::default()];
+                    statement_start = true;
+                }
+                continue;
+            }
+            Token::Indent => {
+                blocks.push(0);
+                continue;
+            }
+            Token::Dedent => {
+                blocks.pop();
+                continue;
+            }
+            _ => {}
+        }
+        if std::mem::take(&mut statement_start)
+            && let Some(elifs) = blocks.last_mut()
+        {
+            match token {
+                Token::Elif => *elifs += 1,
+                Token::Else => {}
+                _ => *elifs = 0,
+            }
+        }
+        let opens = matches!(
+            token,
+            Token::OpeningRound
+                | Token::OpeningSquare
+                | Token::OpeningCurly
+                | Token::FStringStart(_)
+                | Token::FStringExprStart
+        );
+        let closes = matches!(
+            token,
+            Token::ClosingRound
+                | Token::ClosingSquare
+                | Token::ClosingCurly
+                | Token::FStringEnd
+                | Token::FStringExprEnd
+        );
+        if closes && levels.len() > 1 {
+            levels.pop();
+        }
+        let is_dot = matches!(token, Token::Dot);
+        if !closes && let Some(level) = levels.last_mut() {
+            level.add(&token);
+        }
+        if let Token::Identifier(name) = token
+            && !after_dot
+        {
+            names.insert(name);
+        }
+        if opens {
+            levels.push(Level::default());
+        }
+        after_dot = is_dot;
+        let depth = blocks.iter().map(|elifs| 1 + elifs).sum::<usize>()
+            + levels.iter().map(|level| level.nesting).sum::<usize>();
+        if depth > limit {
             return Scan {
                 too_deep_at: Some(start),
                 names,
@@ -124,58 +167,6 @@ pub(crate) fn scan(source: &str, limit: usize) -> Scan<'_> {
         too_deep_at: None,
         names,
     }
-}
-
-fn is_name(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
-/// The end of the token at `start`, which is not white space or a comment.
-fn token_end(source: &str, start: usize) -> usize {
-    let rest = &source[start..];
-    let word = rest.find(|c| !is_name(c)).unwrap_or(rest.len());
-    if rest.starts_with(['"', '\'']) {
-        return start + string_length(rest);
-    }
-    if rest.starts_with(|c: char| c.is_ascii_digit()) {
-        let number = rest.find(|c| !is_name(c) && c != '.');
-        return start + number.unwrap_or(rest.len());
-    }
-    if word > 0 {
-        return start + word;
-    }
-    // Two-character operators nest once. `--x` is two operators.
-    let pair = ["==", "!=", "<=", ">=", "//", "**", "<<", ">>"];
-    if pair.iter().any(|operator| rest.starts_with(operator)) {
-        return start + 2;
-    }
-    start + rest.chars().next().map_or(1, char::len_utf8)
-}
-
-/// The length of the string literal that `rest` starts with, up to the end of
-/// the line or the source if it is not closed.
-fn string_length(rest: &str) -> usize {
-    let quote = &rest[..1];
-    let triple = rest.starts_with(&quote.repeat(3));
-    let close = if triple {
-        quote.repeat(3)
-    } else {
-        quote.to_owned()
-    };
-    let mut at = close.len();
-    while at < rest.len() {
-        if rest[at..].starts_with(&close) {
-            return at + close.len();
-        }
-        let mut chars = rest[at..].chars();
-        match chars.next() {
-            Some('\\') => at += 1 + chars.next().map_or(0, char::len_utf8),
-            Some('\n') if !triple => return at,
-            Some(c) => at += c.len_utf8(),
-            None => break,
-        }
-    }
-    rest.len()
 }
 
 /// The candidate closest to `name`, if it is close enough to be a typo: at
