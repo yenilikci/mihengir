@@ -7,6 +7,8 @@ use crate::mesh::{
     DEFAULT_TRIANGLE_BUDGET, Tessellation, TessellationError, TessellationSettings,
     tessellate_while,
 };
+use crate::ops::PrimitiveError;
+use crate::profile::ProfileError;
 use crate::props::PropsError;
 use crate::topo::{Body, TopoError};
 
@@ -111,5 +113,7 @@ from_failure!(
     Defect,
     Rejection,
     BooleanError,
-    PropsError
+    PropsError,
+    PrimitiveError,
+    ProfileError
 );

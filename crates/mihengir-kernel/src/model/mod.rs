@@ -1,8 +1,9 @@
 //! The feature graph and its evaluation (plan section 3.7, ADR 0022).
 //!
-//! A [`Graph`] holds [`Operation`]s: the primitives of [`ops`](crate::ops),
-//! rigid transforms and booleans. Adding one computes no geometry; it only
-//! checks that the parameters are finite and the inputs exist. An
+//! A [`Graph`] holds [`Operation`]s: the primitives and the extrusion of
+//! [`ops`](crate::ops), rigid transforms and booleans. Adding one computes no
+//! geometry; it only checks that the parameters are finite and the inputs
+//! exist. An
 //! [`Evaluator`] turns the nodes asked for into bodies, within
 //! [`Budgets`], and keeps them in a bounded cache for the next evaluation.
 //!
@@ -60,7 +61,7 @@
 //!
 //! # Face origins
 //!
-//! Every primitive carries a [`FeatureId`](crate::topo::FeatureId), which
+//! Every primitive and extrusion carries a [`FeatureId`](crate::topo::FeatureId), which
 //! its faces' origins name. The id is part of the node's content: two equal
 //! boxes with different ids are two nodes, whose faces can be told apart.
 //! One id names one primitive of a graph. Whoever builds the graph issues

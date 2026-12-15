@@ -6,16 +6,17 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 
-use super::cache::{Cache, Record, body_bytes};
+use super::cache::{Cache, Record, body_bytes, extrusion_bytes};
 use super::limits::{Budgets, ByteCount, DEFAULT_CACHE_CAPACITY, EvalOptions};
 use super::{Graph, NodeKey, Operation};
 use crate::boolean::{BooleanError, BooleanOp, BooleanReport, boolean_within, proxy_triangles};
 use crate::math::{Length, RigidTransform};
 use crate::mesh::{DEFAULT_TRIANGLE_BUDGET, TessellationError};
 use crate::ops::{self, PrimitiveError};
+use crate::profile::{Profile, ProfileError, Sketch};
 use crate::props::{PropsError, bounding_box_while};
 use crate::tol;
-use crate::topo::Body;
+use crate::topo::{Body, FeatureId};
 use crate::work::{Halt, Work};
 
 /// The estimated memory a boolean works with, per triangle of its proxies:
@@ -47,9 +48,12 @@ const COUNT_MARGIN: u64 = 3;
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum NodeError {
-    /// A primitive rejected its parameters.
+    /// A primitive or an extrusion rejected its parameters.
     #[error(transparent)]
     Primitive(#[from] PrimitiveError),
+    /// The sketch of an extrusion is not a valid profile.
+    #[error(transparent)]
+    Profile(#[from] ProfileError),
     /// A boolean could not be computed or verified.
     #[error(transparent)]
     Boolean(#[from] BooleanError),
@@ -70,6 +74,7 @@ impl NodeError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Primitive(error) => error.code(),
+            Self::Profile(error) => error.code(),
             Self::Boolean(error) => error.code(),
             Self::OutOfExtent { .. } => "E_OUT_OF_EXTENT",
         }
@@ -503,8 +508,8 @@ fn count_batch(
 /// Runs the jobs of a batch, whose proxies were `counted`. Returns the outcomes of
 /// those that finished, and the error that ends the evaluation if one does.
 ///
-/// Booleans that run side by side share `limit` for the checks of their
-/// results. Those that need more than their share run again in groups a
+/// Booleans and extrusions that run side by side share `limit` for the checks
+/// of their results. Those that need more than their share run again in groups a
 /// quarter as large, and in the end alone, in the order of the graph. Only
 /// there does passing the limit end the evaluation, so the error does not
 /// depend on the threads or on what else is in the batch.
@@ -516,15 +521,16 @@ fn compute_batch(
 ) -> (Vec<Option<State>>, Option<EvalError>) {
     let mut outcomes: Vec<Option<State>> = jobs.iter().map(|_| None).collect();
     let mut waiting: Vec<usize> = (0..jobs.len()).collect();
-    let mut booleans = counted
+    let mut sharing = jobs
         .iter()
-        .filter(|count| matches!(count, Ok(1..)))
+        .zip(counted)
+        .filter(|((_, job), count)| matches!(count, Ok(1..)) || matches!(job, Job::Extrude(..)))
         .count()
         .max(1);
-    // Only booleans can have to run again.
+    // Only those can have to run again.
     let mut group = jobs.len();
     while !waiting.is_empty() {
-        let share = limit.triangles / u32::try_from(booleans).unwrap_or(u32::MAX);
+        let share = limit.triangles / u32::try_from(sharing).unwrap_or(u32::MAX);
         let mut again = Vec::new();
         for side_by_side in waiting.chunks(group) {
             let computed: Vec<Result<State, Ended>> = side_by_side
@@ -535,7 +541,7 @@ fn compute_batch(
             for (&k, result) in side_by_side.iter().zip(computed) {
                 match result {
                     Ok(outcome) => outcomes[k] = Some(outcome),
-                    Err(Ended::PastLimit) if booleans > 1 => again.push(k),
+                    Err(Ended::PastLimit) if sharing > 1 => again.push(k),
                     Err(Ended::PastLimit) => {
                         stopped.get_or_insert(limit.error(&stop.options.budgets));
                     }
@@ -549,8 +555,8 @@ fn compute_batch(
             }
         }
         waiting = again;
-        booleans = booleans.div_ceil(4).min(waiting.len()).max(1);
-        group = booleans;
+        sharing = sharing.div_ceil(4).min(waiting.len()).max(1);
+        group = sharing;
     }
     (outcomes, None)
 }
@@ -605,14 +611,15 @@ impl CountLimit {
     }
 }
 
-/// The estimated memory of the body that `node` makes by copying its
-/// inputs, known before it runs; zero for a node that computes one.
-/// `triangles` is the count of its proxies.
+/// The estimated memory of the body that `node` makes of its sketch or by
+/// copying its inputs, known before it runs; zero for a node that computes
+/// one. `triangles` is the count of its proxies.
 fn copied_bytes(node: &Node, triangles: u64, nodes: &[Node]) -> u64 {
     let [first, second] = node
         .inputs
         .map(|input| input.map_or(0, |input| nodes[input].body_bytes()));
-    match node.operation {
+    match &node.operation {
+        Operation::Extrude { sketch, .. } => extrusion_bytes(sketch),
         Operation::Transform { .. } => first,
         // Without proxies an operand is empty, and the result is a copy.
         Operation::Boolean { op, .. } if triangles == 0 => match op {
@@ -754,6 +761,7 @@ enum Ended {
 /// An operation with the bodies of its inputs.
 enum Job<'a> {
     Primitive(Box<dyn Fn() -> Result<Body, PrimitiveError> + Sync>),
+    Extrude(FeatureId, Arc<Sketch>, Length),
     Transform(&'a Body, RigidTransform),
     Boolean(BooleanOp, &'a Body, &'a Body),
 }
@@ -766,6 +774,11 @@ impl<'a> Job<'a> {
             .inputs
             .map(|input| input.and_then(|input| nodes[input].body()));
         Some(match node.operation {
+            Operation::Extrude {
+                feature,
+                ref sketch,
+                height,
+            } => Self::Extrude(feature, Arc::clone(sketch), height),
             Operation::Transform { transform, .. } => Self::Transform(first?, transform),
             Operation::Boolean { op, .. } => Self::Boolean(op, first?, second?),
             Operation::Cuboid { feature, x, y, z } => {
@@ -808,7 +821,7 @@ impl<'a> Job<'a> {
             Self::Boolean(_, first, second) => {
                 proxy_triangles(first, second, limit, &|| stop.check())
             }
-            Self::Primitive(_) | Self::Transform(..) => Ok(Ok(0)),
+            Self::Primitive(_) | Self::Extrude(..) | Self::Transform(..) => Ok(Ok(0)),
         }
     }
 
@@ -853,6 +866,13 @@ impl<'a> Job<'a> {
         let failed = |error: PrimitiveError| Halt::Failed(error.into());
         let (body, report) = match self {
             Self::Primitive(build) => (build().map_err(failed)?, None),
+            Self::Extrude(feature, sketch, height) => {
+                let profile = Profile::within(sketch, work)
+                    .map_err(|halt| halt.map_failed(NodeError::from))?;
+                let body = ops::extrude_within(*feature, &profile, *height, work)
+                    .map_err(|halt| halt.map_failed(NodeError::from))?;
+                (body, None)
+            }
             Self::Transform(body, transform) => {
                 let moved = body.transformed(transform.orthonormalized());
                 check_extent(&moved, work)?;
@@ -902,7 +922,7 @@ fn needed(graph: &Graph, outputs: &[NodeKey], budgets: &Budgets) -> Result<Vec<N
     }
     let mut nodes: Vec<Node> = Vec::with_capacity(measured);
     let mut indices = vec![None; graph.len()];
-    for (position, (key, &operation)) in graph.nodes().enumerate() {
+    for (position, (key, operation)) in graph.nodes().enumerate() {
         if !needed[position] {
             continue;
         }
@@ -919,7 +939,7 @@ fn needed(graph: &Graph, outputs: &[NodeKey], budgets: &Budgets) -> Result<Vec<N
         indices[position] = Some(nodes.len());
         nodes.push(Node {
             key,
-            operation,
+            operation: operation.clone(),
             inputs,
             level,
             output: asked[position],

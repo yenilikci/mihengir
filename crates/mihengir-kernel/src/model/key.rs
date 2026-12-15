@@ -5,6 +5,7 @@ use core::fmt;
 use super::graph::Operation;
 use crate::boolean::BooleanOp;
 use crate::math::Length;
+use crate::profile::{Point2, Segment, Sketch, SketchLoop, Turn};
 
 /// The version of the encoding [`NodeKey`] hashes. It changes whenever the
 /// same node would be encoded differently.
@@ -33,6 +34,7 @@ const DOMAIN: &[u8; 13] = b"mihengir node";
 /// | 3 | cone | feature, bottom radius, top radius, height |
 /// | 4 | sphere | feature, radius |
 /// | 5 | torus | feature, major radius, minor radius |
+/// | 6 | extrude | feature, height, sketch |
 /// | 16 | transform | input, the 3 × 4 matrix by rows |
 /// | 32 | union | first, second |
 /// | 33 | difference | first, second |
@@ -40,8 +42,17 @@ const DOMAIN: &[u8; 13] = b"mihengir node";
 ///
 /// A feature id is a `u64` and a number an IEEE 754 `f64`, both
 /// little-endian; lengths are in millimetres; an input is the 32 bytes of
-/// its key. Every operation has a fixed length, so two different nodes
-/// never have the same encoding. [`Graph::add`](super::Graph::add) refuses
+/// its key. A sketch is the number of its loops, a `u64`, and then each loop,
+/// the outer one first:
+///
+/// - a circle: the byte 0, the centre, the radius;
+/// - a path: the byte 1, the start, the number of segments as a `u64`, and
+///   each segment: a line as the byte 0 and its end, an arc as the byte 1,
+///   its end, its centre, and the byte 0 for counter-clockwise or 1 for
+///   clockwise.
+///
+/// A point is its x and its y. So every encoding tells its own length, and
+/// two different nodes never have the same one. [`Graph::add`](super::Graph::add) refuses
 /// NaN and infinities and turns −0 into +0 before a node is stored, so
 /// numbers that compare equal have equal bytes.
 ///
@@ -65,6 +76,17 @@ impl NodeKey {
         let mut encoder = Encoder(blake3::Hasher::new());
         encoder.bytes(DOMAIN);
         match *operation {
+            Operation::Extrude {
+                feature,
+                ref sketch,
+                height,
+            } => {
+                encoder
+                    .tag(6)
+                    .feature(feature)
+                    .lengths(&[height])
+                    .sketch(sketch);
+            }
             Operation::Cuboid { feature, x, y, z } => {
                 encoder.tag(1).feature(feature).lengths(&[x, y, z]);
             }
@@ -148,16 +170,59 @@ impl Encoder {
         self.bytes(&feature.get().to_le_bytes())
     }
 
-    fn lengths(&mut self, lengths: &[Length]) {
+    fn lengths(&mut self, lengths: &[Length]) -> &mut Self {
         for length in lengths {
             self.bytes(&length.mm().to_le_bytes());
         }
+        self
+    }
+
+    fn count(&mut self, count: usize) -> &mut Self {
+        self.bytes(&(count as u64).to_le_bytes())
+    }
+
+    fn point(&mut self, point: Point2) -> &mut Self {
+        self.lengths(&[point.x, point.y])
+    }
+
+    fn sketch(&mut self, sketch: &Sketch) {
+        self.count(1 + sketch.holes.len());
+        for boundary in sketch.loops() {
+            match boundary {
+                SketchLoop::Circle { centre, radius } => {
+                    self.bytes(&[0]).point(*centre).lengths(&[*radius]);
+                }
+                SketchLoop::Path { start, segments } => {
+                    self.bytes(&[1]).point(*start).count(segments.len());
+                    for segment in segments {
+                        self.segment(segment);
+                    }
+                }
+            }
+        }
+    }
+
+    fn segment(&mut self, segment: &Segment) {
+        match *segment {
+            Segment::Line { end } => self.bytes(&[0]).point(end),
+            Segment::Arc { end, centre, turn } => {
+                self.bytes(&[1])
+                    .point(end)
+                    .point(centre)
+                    .bytes(&[match turn {
+                        Turn::CounterClockwise => 0,
+                        Turn::Clockwise => 1,
+                    }])
+            }
+        };
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+
     use crate::math::{RigidTransform, Vector3};
     use crate::topo::FeatureId;
 
@@ -207,6 +272,29 @@ mod tests {
         ] {
             all.push(Operation::Boolean { op, first, second });
         }
+        all.push(Operation::Extrude {
+            feature,
+            sketch: Arc::new(Sketch {
+                outer: SketchLoop::Path {
+                    start: Point2::from_mm(0.0, 1.0),
+                    segments: vec![
+                        Segment::Line {
+                            end: Point2::from_mm(2.0, 1.0),
+                        },
+                        Segment::Arc {
+                            end: Point2::from_mm(0.0, 1.0),
+                            centre: Point2::from_mm(1.0, 1.0),
+                            turn: Turn::Clockwise,
+                        },
+                    ],
+                },
+                holes: vec![SketchLoop::Circle {
+                    centre: Point2::from_mm(1.0, 2.0),
+                    radius: mm(0.1),
+                }],
+            }),
+            height: mm(3.0),
+        });
         all
     }
 
@@ -246,6 +334,24 @@ mod tests {
             documented(32, &[&a, &b]),
             documented(33, &[&a, &b]),
             documented(34, &[&a, &b]),
+            documented(
+                6,
+                &[
+                    &feature,
+                    &three,
+                    &[2, 0, 0, 0, 0, 0, 0, 0],
+                    &[1],
+                    &[zero, one].concat(),
+                    &[2, 0, 0, 0, 0, 0, 0, 0],
+                    &[0],
+                    &[two, one].concat(),
+                    &[1],
+                    &[zero, one, one, one].concat(),
+                    &[1],
+                    &[0],
+                    &[one, two, tenth].concat(),
+                ],
+            ),
         ];
         assert_eq!(keys, expected);
     }
