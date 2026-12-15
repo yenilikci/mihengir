@@ -78,9 +78,9 @@ impl fmt::Display for ByteCount {
 pub struct Budgets {
     /// The time from the start of the evaluation, by the caller's clock.
     ///
-    /// It is checked between nodes: a node that has started runs to its
-    /// end. The nodes finished by then are in the cache, so a second call
-    /// gets further.
+    /// It is checked between nodes and while triangles are counted: a node
+    /// that has started runs to its end. The nodes finished by then are in
+    /// the cache, so a second call gets further.
     pub wall_time: Duration,
     /// The graph nodes the outputs are built from, the outputs included.
     /// Checked before anything is evaluated.
@@ -96,7 +96,8 @@ pub struct Budgets {
     ///
     /// Checked for each batch of up to 16 nodes before it runs, with its
     /// booleans and the bodies it copies, and after it with the bodies it
-    /// made. Counting the triangles is not part of the estimate.
+    /// made. Counting the triangles and checking large
+    /// primitives are not part of the estimate.
     ///
     /// An estimate from entity and triangle counts, the same on every
     /// platform and for any number of threads; it does not measure the

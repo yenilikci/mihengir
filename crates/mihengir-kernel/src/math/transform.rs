@@ -114,6 +114,19 @@ impl RigidTransform {
         core::array::from_fn(|i| [m.x_axis[i], m.y_axis[i], m.z_axis[i], t[i]])
     }
 
+    /// The transform with its rotation replaced by the nearest one that is
+    /// orthonormal up to rounding.
+    ///
+    /// [`from_rows`](Self::from_rows) keeps a matrix that is off by as much
+    /// as [`tol::ANGULAR_RESOLUTION`], and along a chain of motions such
+    /// errors add up. This is one step of Newton's method for the polar
+    /// decomposition, which squares the error.
+    pub(crate) fn orthonormalized(self) -> Self {
+        let m = self.forward.matrix3;
+        let rotation = m * (DMat3::from_diagonal(DVec3::splat(3.0)) - m.transpose() * m) * 0.5;
+        Self::from_rotation_translation(rotation, self.forward.translation)
+    }
+
     /// The inverse transform.
     #[must_use]
     pub const fn inverse(self) -> Self {

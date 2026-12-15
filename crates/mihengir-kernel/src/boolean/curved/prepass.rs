@@ -385,7 +385,10 @@ mod tests {
             let prepared = prepare(&plate, &tool, BooleanOp::Difference, true, false)?;
             let expected: usize = prepared.proxies.iter().map(|p| p.triangles().len()).sum();
             assert_eq!(
-                proxy_triangles(&plate, &tool, DEFAULT_TRIANGLE_BUDGET)?,
+                proxy_triangles(&plate, &tool, DEFAULT_TRIANGLE_BUDGET, &|| {
+                    Ok::<_, core::convert::Infallible>(())
+                })
+                .unwrap()?,
                 expected as u64
             );
         }

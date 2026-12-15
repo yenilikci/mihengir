@@ -1,4 +1,11 @@
+use core::cell::Cell;
+
+use super::tessellate::{WORK_PER_CHECK, tessellate_while};
 use super::*;
+use crate::math::Length;
+use crate::ops;
+use crate::tol::ChordDeviation;
+use crate::topo::{Body, FeatureId};
 
 /// A unit cube with outward triangles, one tag per face (two triangles each).
 fn cube(edge: f64) -> TriMesh {
@@ -183,4 +190,72 @@ fn error_codes_are_stable() {
             "E_MESH_NON_MANIFOLD_VERTEX",
         ]
     );
+}
+
+/// How often a tessellation within `budget` triangles asks whether to go on,
+/// and whether it passes the budget.
+fn checks(body: &Body, settings: TessellationSettings, budget: u32) -> (u32, bool) {
+    let checks = Cell::new(0);
+    let result = tessellate_while(
+        body,
+        &settings.with_triangle_budget(budget),
+        &|| -> Result<(), TessellationError> {
+            checks.set(checks.get() + 1);
+            Ok(())
+        },
+    );
+    let passed = matches!(
+        result,
+        Err(TessellationError::TriangleBudgetExceeded { .. })
+    );
+    (checks.get(), passed)
+}
+
+#[test]
+fn one_round_of_refinement_stops_at_the_budget() {
+    let mm = Length::from_mm;
+    // So fine that small bodies need as many triangles as huge ones.
+    let finest = TessellationSettings::new(ChordDeviation::FINEST);
+    let budget = 8 * WORK_PER_CHECK;
+    for body in [
+        ops::sphere(FeatureId::new(1), mm(10.0)).unwrap(),
+        ops::torus(FeatureId::new(1), mm(20.0), mm(5.0)).unwrap(),
+    ] {
+        let (checks, passed) = checks(&body, finest, budget);
+        assert!(passed);
+        // Without the bound, one round inserts many times as many
+        // vertices. With it, the triangles tested and the vertices inserted
+        // are together a small multiple of the budget.
+        assert!(checks <= 3 * budget / WORK_PER_CHECK, "{checks}");
+    }
+}
+
+#[test]
+fn a_tessellation_can_be_stopped_from_outside() {
+    #[derive(Debug, PartialEq)]
+    enum Stop {
+        Asked,
+        Failed(TessellationError),
+    }
+    impl From<TessellationError> for Stop {
+        fn from(error: TessellationError) -> Self {
+            Self::Failed(error)
+        }
+    }
+    let ball = ops::sphere(FeatureId::new(1), Length::from_mm(10.0)).unwrap();
+    let left = Cell::new(5);
+    let result = tessellate_while(
+        &ball,
+        &TessellationSettings::new(ChordDeviation::FINEST),
+        &|| {
+            left.set(left.get() - 1);
+            if left.get() == 0 {
+                Err(Stop::Asked)
+            } else {
+                Ok(())
+            }
+        },
+    );
+    assert_eq!(result.unwrap_err(), Stop::Asked);
+    assert_eq!(left.get(), 0);
 }

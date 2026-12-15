@@ -299,8 +299,10 @@ impl Evaluator {
     /// graph in batches of 16, and a batch is computed in parallel on the
     /// current rayon thread pool. Before a batch runs, the proxy triangles
     /// of its booleans and the bodies it copies are counted against the
-    /// budgets. Counting an operand gives up at three times the budget, so
-    /// that a model that is far too large is refused early. On a platform without threads, rayon runs everything on the calling
+    /// budgets. Counting an operand gives up at three times the budget, and
+    /// the time budget and cancellation interrupt it. A node that runs is
+    /// not interrupted, and what a large primitive costs is not counted. On
+    /// a platform without threads, rayon runs everything on the calling
     /// thread.
     ///
     /// A node that fails takes down only the nodes built from it. The rest
@@ -497,7 +499,7 @@ fn count_batch(
 ) -> Result<Vec<Result<u64, BooleanError>>, EvalError> {
     let count = |job: &Job<'_>, limit| {
         stop.check()?;
-        Ok(job.proxy_triangles(limit))
+        job.proxy_triangles(limit, stop)
     };
     // Each count gets a share of the limit while they run side by side.
     // What does not fit in it is counted again alone, so that the proxies
@@ -589,7 +591,7 @@ fn copied_bytes(node: &Node, triangles: u64, nodes: &[Node]) -> u64 {
 }
 
 /// Checks that a moved body is still within [`tol::MAX_MODEL_EXTENT`], by
-/// its vertices as [`Body::validate`] does, and by the centres of the faces
+/// its vertices as [`Body::check`] does, and by the centres of the faces
 /// that have none.
 fn check_extent(body: &Body) -> Result<(), NodeError> {
     let vertices = body.vertices().map(|(_, vertex)| vertex.point());
@@ -743,11 +745,17 @@ impl<'a> Job<'a> {
     }
 
     /// The proxy triangles of a boolean, counted within `limit`; zero for
-    /// other operations.
-    fn proxy_triangles(&self, limit: u32) -> Result<u64, BooleanError> {
+    /// other operations. Ends early if `stop` says so.
+    fn proxy_triangles(
+        &self,
+        limit: u32,
+        stop: &Stop<'_>,
+    ) -> Result<Result<u64, BooleanError>, EvalError> {
         match self {
-            Self::Boolean(_, first, second) => proxy_triangles(first, second, limit),
-            Self::Primitive(_) | Self::Transform(..) => Ok(0),
+            Self::Boolean(_, first, second) => {
+                proxy_triangles(first, second, limit, &|| stop.check())
+            }
+            Self::Primitive(_) | Self::Transform(..) => Ok(Ok(0)),
         }
     }
 
@@ -755,7 +763,7 @@ impl<'a> Job<'a> {
         let (body, report) = match self {
             Self::Primitive(build) => (build()?, None),
             Self::Transform(body, transform) => {
-                let moved = body.transformed(*transform);
+                let moved = body.transformed(transform.orthonormalized());
                 check_extent(&moved)?;
                 (moved, None)
             }
