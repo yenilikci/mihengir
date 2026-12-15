@@ -214,6 +214,13 @@ impl Report {
         alike.count()
     }
 
+    /// The part of the text that says what is wrong: the counts of the
+    /// checks, those that did not pass, and the diagnostics.
+    #[must_use]
+    pub fn brief(&self) -> impl Display + '_ {
+        Brief(self)
+    }
+
     /// The checks that did not pass, failed ones first, and how many more
     /// there are than a report lists.
     fn open_checks(&self) -> (Vec<&Check>, usize) {
@@ -378,6 +385,46 @@ fn joined(values: [f64; 3], separator: &str) -> String {
         .join(separator)
 }
 
+/// See [`Report::brief`].
+struct Brief<'a>(&'a Report);
+
+impl Display for Brief<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let report = self.0;
+        write!(
+            f,
+            "checks {}/{} pass",
+            report.count(Some(true)),
+            report.checks.len()
+        )?;
+        let (listed, left_out) = report.open_checks();
+        if left_out > 0 {
+            let (failed, undecided) = (report.count(Some(false)), report.count(None));
+            write!(f, ", {failed} failed, {undecided} undecided")?;
+        }
+        for check in listed {
+            let state = match check.passed {
+                Some(_) => "failed",
+                None => "undecided",
+            };
+            write!(f, "\n  {state}")?;
+            if let Some(span) = &check.span {
+                write!(f, " {}:{}:{}", escaped(&span.file), span.line, span.column)?;
+            }
+            if let Some(message) = &check.message {
+                write!(f, " {}", escaped(message))?;
+            }
+        }
+        if left_out > 0 {
+            write!(f, "\n  {left_out} more did not pass and are not listed")?;
+        }
+        for diagnostic in &report.diagnostics {
+            write!(f, "\n{diagnostic}")?;
+        }
+        Ok(())
+    }
+}
+
 impl Display for Report {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let status = if self.is_ok() { "ok" } else { "failed" };
@@ -429,36 +476,7 @@ impl Display for Report {
         for part in &self.parts {
             write!(f, "\n{part}")?;
         }
-        write!(
-            f,
-            "\nchecks {}/{} pass",
-            self.count(Some(true)),
-            self.checks.len()
-        )?;
-        let (listed, left_out) = self.open_checks();
-        if left_out > 0 {
-            let (failed, undecided) = (self.count(Some(false)), self.count(None));
-            write!(f, ", {failed} failed, {undecided} undecided")?;
-        }
-        for check in listed {
-            let state = match check.passed {
-                Some(_) => "failed",
-                None => "undecided",
-            };
-            write!(f, "\n  {state}")?;
-            if let Some(span) = &check.span {
-                write!(f, " {}:{}:{}", escaped(&span.file), span.line, span.column)?;
-            }
-            if let Some(message) = &check.message {
-                write!(f, " {}", escaped(message))?;
-            }
-        }
-        if left_out > 0 {
-            write!(f, "\n  {left_out} more did not pass and are not listed")?;
-        }
-        for diagnostic in &self.diagnostics {
-            write!(f, "\n{diagnostic}")?;
-        }
+        write!(f, "\n{}", self.brief())?;
         if !self.output.is_empty() {
             f.write_str("\noutput")?;
             let output = self.output.strip_suffix('\n').unwrap_or(&self.output);

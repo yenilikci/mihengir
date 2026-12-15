@@ -367,6 +367,8 @@ fn an_interruption_gives_4() {
         &["export", "endless.star", "-o", "a.stl"][..],
         // Waits for input that does not come.
         &["build", "-"],
+        // Only the first process gets the signal.
+        &["check", "endless.star", "cube.star"],
     ] {
         let mut child = folder
             .command(args)
@@ -383,6 +385,99 @@ fn an_interruption_gives_4() {
         assert!(started.elapsed() < Duration::from_secs(6));
     }
     assert_eq!(folder.names(), ["cube.star", "endless.star"]);
+}
+
+#[test]
+fn check_goes_through_all_scripts() {
+    let folder = Folder::new("check");
+    folder.put("none.star", "x = 1");
+    folder.put(
+        "bad 1.star",
+        "part('a', sphere(r=1))\nexpect(1, 2, 'one\\nchecked')",
+    );
+    folder.put("endless.star", ENDLESS);
+    folder.put(
+        "loop.star",
+        "for i in range(100000):\n  for j in range(100000):\n    pass",
+    );
+    let files = [
+        "endless.star",
+        "yok bu.star",
+        "bad 1.star",
+        "loop.star",
+        "none.star",
+        "cube.star",
+    ];
+    let args = [&["check", "--time-limit", "5"], &files[..]].concat();
+    let (code, text, errors) = folder.run(&args);
+    assert_eq!((code, errors.as_str()), (4, ""), "{text}");
+    let states = ["stopped", "unreadable", "failed", "stopped", "ok", "ok"];
+    let mut rest = text.as_str();
+    for (file, state) in files.iter().zip(states) {
+        let line = format!("{state}  {file}");
+        let at = rest.find(&line).unwrap_or_else(|| panic!("{line}: {text}"));
+        rest = &rest[at + line.len()..];
+    }
+    assert!(
+        text.contains(
+            "failed  bad 1.star  checks 0/1 pass\n  failed bad 1.star:2:1 one\\nchecked\n"
+        )
+    );
+    assert!(
+        text.contains("\nok  none.star  checks 0/0 pass\nwarning[E_NO_PARTS]"),
+        "{text}"
+    );
+    let end = "\nok  cube.star  checks 1/1 pass\nchecked 6 scripts: 2 ok, 1 failed, 1 unreadable, 2 stopped\n";
+    assert!(text.ends_with(end), "{text}");
+
+    let (code, json, errors) = folder.run(&[&args[..], &["--json"]].concat());
+    assert_eq!((code, errors.as_str()), (4, ""));
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        (&json["ok"], &json["exit_code"]),
+        (&false.into(), &4.into())
+    );
+    let entries = json["files"].as_array().unwrap();
+    assert_eq!(entries.len(), files.len());
+    for ((entry, file), state) in entries.iter().zip(files).zip(states) {
+        assert_eq!(
+            (&entry["file"], &entry["state"]),
+            (&file.into(), &state.into())
+        );
+    }
+    assert_eq!(entries[1]["exit_code"], 3);
+    assert_eq!(entries[2]["checks"]["failed"], 1);
+    assert_eq!(entries[2]["diagnostics"][0]["code"], "E_EXPECTATION_FAILED");
+    assert_eq!(entries[5]["checks"]["passed"], 1);
+    let totals = &json["totals"];
+    assert_eq!(
+        (&totals["ok"], &totals["stopped"], &totals["crashed"]),
+        (&2.into(), &2.into(), &0.into())
+    );
+    assert_eq!(folder.names().len(), 5);
+}
+
+#[test]
+fn check_gives_the_most_serious_exit_code() {
+    let folder = Folder::new("check codes");
+    folder.put("bad.star", "x = ");
+    for (args, code) in [
+        (&["check", "cube.star"][..], 0),
+        (&["check", "cube.star", "bad.star", "cube.star"], 1),
+        (&["check", "yok.star", "bad.star"], 3),
+        (&["check", "--memory-limit", "1", "yok.star"], 3),
+        (&["check"], 2),
+        (&["check", "-", "cube.star", "-"], 2),
+        (&["check", "cube.star", "-p", "a=1"], 2),
+    ] {
+        assert_eq!(folder.run(args).0, code, "{args:?}");
+    }
+    let (code, text, _) = folder.pipe(&["check", "cube.star", "-"], CUBE.as_bytes());
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.ends_with("\nok  <stdin>  checks 1/1 pass\nchecked 2 scripts: 2 ok\n"),
+        "{text}"
+    );
 }
 
 #[test]

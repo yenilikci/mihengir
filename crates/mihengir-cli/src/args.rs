@@ -42,6 +42,24 @@ pub(crate) enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Check scripts with their default parameters and print what is wrong
+    Check {
+        /// The scripts; `-` is the standard input
+        #[arg(value_name = "SCRIPT", required = true)]
+        scripts: Vec<PathBuf>,
+        #[command(flatten)]
+        limits: LimitArgs,
+        /// Print one JSON document with an entry for each script
+        #[arg(long)]
+        json: bool,
+    },
+    /// What `check` runs for each script; its output is not for people
+    #[command(hide = true)]
+    CheckOne {
+        script: PathBuf,
+        #[command(flatten)]
+        limits: LimitArgs,
+    },
     /// Draw one part of a script as a PNG image
     View {
         #[command(flatten)]

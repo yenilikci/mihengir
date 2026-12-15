@@ -4,6 +4,7 @@
 //! error. The exit codes are in [`Exit`] and in the help of the tool.
 
 mod args;
+mod check;
 mod output;
 mod run;
 
@@ -20,7 +21,8 @@ use serde_json::{Value, json};
 use args::{Cli, Command, Page, ScriptArgs, TargetArgs};
 use run::{Events, Format, Job, Product, Target};
 
-/// How a command ended.
+/// How a command ended. The higher the number, the more serious, and the
+/// less is known about the script.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
 enum Exit {
@@ -34,6 +36,16 @@ enum Exit {
     Stopped = 4,
     /// The engine panicked. Rust uses the same code for a panic.
     Internal = 101,
+}
+
+impl Exit {
+    const ALL: [Self; 5] = [
+        Self::Failed,
+        Self::Usage,
+        Self::Io,
+        Self::Stopped,
+        Self::Internal,
+    ];
 }
 
 /// Why a command did not end well.
@@ -73,6 +85,12 @@ fn execute(command: Command) -> Result<(), Failure> {
             }
             result.map(drop)
         }
+        Command::Check {
+            scripts,
+            limits,
+            json,
+        } => check::all(&scripts, limits, json),
+        Command::CheckOne { script, limits } => check::one(script, limits),
         Command::View {
             script,
             target,
