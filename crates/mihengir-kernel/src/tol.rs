@@ -190,7 +190,8 @@ pub const MASS_PROPERTIES_ACCURACY: f64 = 1e-9;
 /// be more than 1% of the deviation being asked for, and the triangle count
 /// grows without improving the result.
 ///
-/// **Used** by [`ChordDeviation::new`].
+/// **Used** by [`ChordDeviation::new`], and by scripts for the error above
+/// which a bounding box gives the warning `E_LOOSE_BOX`.
 pub const MIN_CHORD_DEVIATION: Length = Length::from_mm(100.0 * LINEAR_RESOLUTION.mm());
 
 /// Distance by which the boolean pre-pass moves a proxy face off a face of

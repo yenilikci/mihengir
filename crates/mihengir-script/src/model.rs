@@ -20,7 +20,7 @@ use crate::codes;
 use crate::diagnostic::{Diagnostic, Severity, Span};
 use crate::quantity::Quantity;
 
-/// The most problems that one evaluation reports.
+/// The most errors that one evaluation reports, and the most warnings.
 pub const MAX_DIAGNOSTICS: usize = 100;
 
 /// A value that the script takes from outside, declared with `param`.
@@ -243,9 +243,10 @@ impl Model {
     /// It is a hash of that chain and of how many primitives the same chain
     /// has made before. A call counts as the number of opening parentheses
     /// before it, which tells calls apart and does not change when a number
-    /// in the script gets longer. So the id does not depend on any value, and
-    /// a loop that runs more often leaves the ids it made before and those of
-    /// every other call as they were.
+    /// in the script gets longer. So the id depends on a value only if that
+    /// decides which calls run before this one at the same place, as an `if`
+    /// inside a loop can. A loop that runs more often leaves the ids it made
+    /// before and those of every other call as they were.
     pub(crate) fn feature(&self, mut site: Vec<usize>) -> FeatureId {
         let mut hasher = blake3::Hasher::new();
         let count = {
@@ -377,13 +378,21 @@ impl State {
         if diagnostic.span.is_none() {
             diagnostic.span = self.here().map(Box::new);
         }
-        if self.diagnostics.len() > MAX_DIAGNOSTICS || self.diagnostics.contains(&diagnostic) {
+        // Warnings neither fail a run nor take the place of an error.
+        let severity = diagnostic.severity;
+        let alike = self.diagnostics.iter();
+        let alike = alike.filter(|other| other.severity == severity).count();
+        if alike > MAX_DIAGNOSTICS || self.diagnostics.contains(&diagnostic) {
             return;
         }
-        if self.diagnostics.len() == MAX_DIAGNOSTICS {
-            diagnostic = Diagnostic::error(
+        if alike == MAX_DIAGNOSTICS {
+            let (make, what): (fn(_, _) -> _, _) = match severity {
+                Severity::Error => (Diagnostic::error, "errors"),
+                Severity::Warning => (Diagnostic::warning, "warnings"),
+            };
+            diagnostic = make(
                 codes::TOO_MANY_PROBLEMS,
-                format_args!("only the first {MAX_DIAGNOSTICS} problems are shown"),
+                format!("only the first {MAX_DIAGNOSTICS} {what} are shown"),
             );
         }
         self.diagnostics.push(diagnostic);

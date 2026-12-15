@@ -73,12 +73,13 @@ expect(bracket.volume, approx(4.69*cm3, rel=0.01))
 - Quantities calculate: `mm*mm` is an area, `mm/mm` a number, `360*deg/6` an angle. Adding or comparing a quantity and a bare number is an error: write `x + 1*mm`, `x > 0*mm`. `//` and `%` refuse quantities; a count is `int(w / pitch)`.
 - Do not name a variable like a builtin: after `box = …`, `box(…)` no longer works.
 - `a + b` unites solids, `a - b` cuts, `a & b` intersects. `a + [b, c]` and `a - [b, c]` take a list, which is faster than a loop.
-- Solids never change: `s.move(…)` returns a new one. Below, `s` is any solid.
+- Solids never change: `s.move(…)` returns a new one. Below, `s` is any solid. `rotate` turns about the world axes through the origin, so rotate first, then move: `cylinder(h=9*mm, d=3*mm).rotate("x", 90*deg).move(z=5*mm)`.
+- There is no fillet, chamfer, extrude, sketch, mirror, scale or face selection yet.
 - Every primitive is centred on the origin in x, y and z: `box(10, 10, 4)` reaches from z = -2 to z = 2.
 - Put one solid on or beside another without arithmetic: `lid.next_to(base, "+z")` moves the lid up or down onto the base, `rib.align(base, x="min")` makes their left faces flush. Place solids before you cut them; both measure their solids, which takes time for complex ones.
 - A cutting tool should reach past the faces it goes through, by 1 mm for example.
-- End with at least one `part`. A failed `expect` is reported and the script goes on.
-- Compare measured values with `expect(x, approx(…))`, never `x == approx(…)`. Near zero use `abs`; `rel` of zero allows nothing. `expect((a & b).volume, 0*mm3)` checks that two solids do not overlap.
+- End with at least one `part`. Names of parts and of parameters must be unique. A failed `expect` is reported and the script goes on. Expect only values that you can calculate.
+- Compare measured values with `expect(x, approx(…))`, never `x == approx(…)`. Near zero use `abs`; `rel` of zero allows nothing. `expect((a & b).volume, 0*mm3)` checks that two solids do not overlap; between curved ones it can miss a few hundredths of a millimetre.
 "#;
 
 /// The language on one page: enough to write a script, and short enough for

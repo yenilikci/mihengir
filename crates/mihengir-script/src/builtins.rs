@@ -12,6 +12,7 @@ use starlark::values::structs::AllocStruct;
 use crate::call::{Call, is_whole, like};
 use crate::codes;
 use crate::diagnostic::Diagnostic;
+use crate::errors;
 use crate::model::{Check, Mass, Param, Part, unmeasurable};
 use crate::quantity::{Dimension, Quantity};
 use crate::values::{Approx, Failed, misplaced_approx};
@@ -539,7 +540,7 @@ fn compare<'v>(actual: Value<'v>, expected: Option<Value<'v>>) -> Result<Option<
     }
     let equal = actual
         .equals(expected)
-        .map_err(|error| Diagnostic::error(codes::EVALUATION, error))?;
+        .map_err(|error| errors::classify(error.kind()))?;
     if equal {
         return Ok(None);
     }

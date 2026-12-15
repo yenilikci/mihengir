@@ -14,7 +14,7 @@ use crate::registry::{BUILTINS, Form, GUESSES, PLANNED, STANDARD};
 use crate::tests::{
     Interrupt, code, interrupted, options, output, problems, run, run_with, texts, value,
 };
-use crate::{Dimension, Evaluation, Options, Quantity, codes, evaluate};
+use crate::{Diagnostic, Dimension, Evaluation, Options, Quantity, codes, evaluate};
 
 const BRACKET: &str = include_str!("../../../examples/bracket.star");
 
@@ -126,7 +126,7 @@ fn a_planned_name_says_what_to_do_instead() {
       hint: compare the dimensions that make the wall
     error[E_NOT_AVAILABLE]: `clearance` is not available yet
      --> part.star:3:8
-      hint: check that `(a & b).volume` is 0*mm3
+      hint: check that `(a & b).volume` is 0*mm3; between curved solids that can miss a few hundredths of a millimetre
     error[E_NOT_AVAILABLE]: `edges` is not available yet
      --> part.star:4:1
       hint: edges cannot be selected yet
@@ -465,6 +465,11 @@ fn approx_is_only_for_expect() {
             "{source}: {text}"
         );
     }
+    assert_snapshot!(problems("s = box(1, 1, 1)\nexpect([s.volume], [approx(1*mm3, rel=0.01)])"), @r"
+    error[E_TYPE]: `approx` works only as the second argument of `expect`
+     --> part.star:2:1
+      hint: write expect(x, approx(…)) instead of expect(x == approx(…))
+    ");
     // Elsewhere, an earlier `approx` does not matter.
     assert!(run("a = approx(2, rel=0.1)\nexpect(2 > 1)\nexpect(2, a)").is_ok());
 }
@@ -504,6 +509,10 @@ fn an_unknown_parameter_is_reported_with_the_error_that_stops_the_script() {
         ..options()
     };
     let source = "w = param('width', 2*mm)\nx = [][1]\nd = param('depth', 2*mm)";
+    // The names of the others do not help: the script may have more.
+    let early = run_with("x = [][1]\nw = param('width', 2*mm)", &options);
+    assert!(!texts(&early.diagnostics).contains("declares no parameters"));
+    assert_eq!(early.diagnostics.len(), 3);
     assert_snapshot!(texts(&run_with(source, &options).diagnostics), @r#"
     error[E_KEY_NOT_FOUND]: Index `1` is out of bound
      --> part.star:2:5
@@ -752,6 +761,25 @@ fn a_loop_does_not_flood_the_report_or_the_graph() {
     let evaluation = run("for i in range(100000):\n  sphere(r=1)");
     assert_eq!(code(&evaluation), codes::NODE_BUDGET_EXCEEDED);
     assert_eq!(evaluation.graph.len(), Budgets::default().nodes);
+}
+
+#[test]
+fn warnings_take_no_place_from_errors() {
+    let model = crate::model::Model::default();
+    for index in 0..1000 {
+        model.report(Diagnostic::warning(codes::LOOSE_BOX, index));
+    }
+    assert!(!model.lock().has_errors());
+    assert_eq!(model.lock().diagnostics.len(), crate::MAX_DIAGNOSTICS + 1);
+    for index in 0..1000 {
+        model.report(Diagnostic::error(codes::TYPE, index));
+    }
+    let state = model.lock();
+    assert_eq!(state.diagnostics.len(), 2 * (crate::MAX_DIAGNOSTICS + 1));
+    assert_eq!(
+        state.diagnostics.last().unwrap().message,
+        "only the first 100 errors are shown"
+    );
 }
 
 #[test]

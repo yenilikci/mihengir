@@ -37,7 +37,7 @@ The names `min_wall`, `clearance`, `extrude`, `edges`, `face`, `fillet` and `cha
 - **`align` makes the same sides flush**, and moves only along the axes that are given.
 - **A quarter turn is exact.** Its matrix holds only 0, 1 and -1, so faces that can coincide still do after a turn.
 - **A list is united in a balanced tree, then cut once.** An empty list changes nothing.
-- **`approx` needs `rel` or `abs`.** There is no default tolerance, because a hidden one would decide whether a model passes. If both are given, the larger counts.
+- **`approx` needs `rel` or `abs`.** There is no default tolerance, because a hidden one would decide whether a model passes. If both are given, the larger counts. Only `expect` knows the tolerance, so comparing with an `approx` is an error. One case stays silent: Starlark compares a plain number on the left by itself, so outside `expect` the line `ok = 2 != approx(2, rel=0.1)` gives `True`, and a later `expect(ok)` passes. Quantities are not affected.
 - **`expect` takes its message second or third.** A string after a condition is the message.
 - **A whole number as the default of a `param` asks for a whole number.** A bare number from outside is in millimetres or degrees, as for every argument.
 
@@ -77,7 +77,7 @@ The box needs no tessellation. `bounding_box_while` asks its caller before every
 
 ### The cheat sheet
 
-`docs/src/reference/cheat-sheet.md` is generated and has 5,500 characters, about 1,850 tokens at three characters each. That is an estimate, because the tokenizers of the models are not public. A test keeps the file current and below 6,000 characters. `UPDATE_DOCS=1 cargo test -p mihengir-script documentation` writes it again.
+`docs/src/reference/cheat-sheet.md` is generated and has 5,900 characters, about 2,000 tokens at three characters each. That is an estimate, because the tokenizers of the models are not public. A test keeps the file current and below 6,000 characters. `UPDATE_DOCS=1 cargo test -p mihengir-script documentation` writes it again.
 
 ## Consequences
 

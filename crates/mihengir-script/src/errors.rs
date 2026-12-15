@@ -179,6 +179,10 @@ pub(crate) fn unknown_params(
             if let Some(known) = closest(name, known()) {
                 return diagnostic.with_hint(format!("did you mean \"{known}\"?"));
             }
+            if rest.is_some() {
+                // More parameters may follow where the script stopped.
+                return diagnostic;
+            }
             diagnostic.with_hint(if declared.is_empty() {
                 "the script declares no parameters".to_owned()
             } else {
@@ -204,7 +208,7 @@ pub(crate) fn evaluation(error: &Error, undefined: Vec<Diagnostic>) -> Vec<Diagn
     vec![diagnostic]
 }
 
-fn classify(kind: &ErrorKind) -> Diagnostic {
+pub(crate) fn classify(kind: &ErrorKind) -> Diagnostic {
     let cause = match kind {
         ErrorKind::StackOverflow(_) => {
             return Diagnostic::error(codes::RECURSION_LIMIT, "the calls nest too deeply")
