@@ -1,6 +1,6 @@
 # 0033 Acceptance of M2
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-15
 
 ## Context
@@ -121,6 +121,7 @@ The test ran on 2026-12-15 with the cheat sheet of `e7765ff`. The models were `c
 
 ## Consequences
 
+- M2 is accepted: both models reach both marks, and the last part of the milestone, the MCP server, is on `main` since #36. M3 starts.
 - The tasks are public from now on, so later models may have seen them. Another acceptance needs new ones.
 - The prompt holds one task at a time. How a model does in a long conversation, or when it changes a script, is not tested here.
 - One task was changed while it was prepared: the dents of `dimpled_cube` were half balls, and the kernel refuses a ball whose centre lies on a side face of a box. That failure is being fixed. The tasks therefore do not show how often a user meets a limit of the kernel.

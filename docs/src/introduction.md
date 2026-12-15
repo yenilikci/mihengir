@@ -2,7 +2,7 @@
 
 `mihengir` is a solid-modelling engine for AI agents, written in Rust: exact B-rep geometry, verified results and a Starlark scripting surface that language models already know.
 
-> **Status: pre-alpha.** The repository foundation is in place; the kernel is not. Nothing here is usable for modelling yet.
+> **Status: pre-alpha.** The kernel, the scripts, the command-line tool and a first MCP server work when built from source. There is no release yet, and scripts and interfaces may still change.
 
 This book follows the [Diátaxis](https://diataxis.fr) layout:
 
