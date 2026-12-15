@@ -45,8 +45,17 @@ The toolchain is pinned in `rust-toolchain.toml`; `rustup` installs it on first 
 git clone https://github.com/yenilikci/mihengir
 cd mihengir
 cargo build --workspace
-cargo run --package mihengir-cli -- --help
 ```
+
+Build an example, look at it and export it:
+
+```sh
+cargo run --package mihengir-cli -- build examples/bracket.star
+cargo run --package mihengir-cli -- view examples/bracket.star --output bracket.png
+cargo run --package mihengir-cli -- export examples/bracket.star --output bracket.stl
+```
+
+The commands, their options and the exit codes are in the [command-line reference](docs/src/reference/cli.md).
 
 Run the same checks as CI with `cargo xtask ci`. It needs [`cargo-nextest`](https://nexte.st) and [`mdbook`](https://rust-lang.github.io/mdBook/).
 

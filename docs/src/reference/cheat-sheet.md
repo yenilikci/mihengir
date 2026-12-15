@@ -1,10 +1,10 @@
 # Cheat sheet
 
-A model is a script in Starlark: Python without `import`, `class`, `while`, `try` and `**`. `def`, comprehensions, and `for` and `if` at the top level work; calls can be nested 64 deep. There is no `pi`, `sin` or `cos`. f-strings take plain names only: `f"{x}"`.
+A model is a script in Starlark: Python without `import`, `class`, `while`, `try` and `**`. `def`, comprehensions, and `for` and `if` at the top level work; calls can be nested 64 deep. There is no `pi`, `sqrt`, `sin` or `cos`. f-strings take plain names only: `f"{x}"`.
 
 ```python
-width = param("width", 40*mm, min=20*mm, max=120*mm)
-t = param("t", 4*mm)
+width = param("width", 40*mm, min=30*mm, max=120*mm)
+t = 4*mm
 
 base = box(width, 20*mm, t)
 wall = box(t, 20*mm, 25*mm).align(base, x="min", z="min")
@@ -12,7 +12,8 @@ holes = [cylinder(h=t + 2*mm, d=5.5*mm).move(x=x) for x in (-8*mm, 12*mm)]
 bracket = base + wall - holes
 
 part("bracket", bracket, material="aluminium_6061")
-expect(bracket.volume, approx(4.69*cm3, rel=0.01))
+holes_volume = 2 * 3.14159 * (2.75*mm) * (2.75*mm) * t
+expect(bracket.volume, approx(20*mm * t * (width + 25*mm - t) - holes_volume, rel=0.001))
 ```
 
 ## Rules

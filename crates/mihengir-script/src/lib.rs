@@ -27,11 +27,11 @@ pub mod registry;
 mod scan;
 mod values;
 
-pub use diagnostic::{Diagnostic, Measured, Severity, Span, escaped};
+pub use diagnostic::{Diagnostic, Measured, Severity, Span, escaped, is_hidden};
 pub use eval::{
     Evaluation, Limits, MAX_CALL_DEPTH, MAX_NESTING, MAX_RANGE_LENGTH, Options, evaluate,
 };
-pub use model::{Built, Check, MAX_DIAGNOSTICS, Param, Part, Work};
+pub use model::{Built, Check, MAX_DIAGNOSTICS, Param, Part, Stop, Work};
 pub use quantity::{Dimension, Quantity};
 pub use reference::{cheat_sheet, reference};
 

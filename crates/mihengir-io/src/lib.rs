@@ -25,10 +25,11 @@ mod stl;
 mod tests;
 
 pub use error::ExportError;
-pub use glb::{export_glb, write_glb};
-pub use stl::{export_stl, write_stl};
+pub use glb::{export_glb, glb_rounding, write_glb};
+pub use stl::{export_stl, stl_rounding, write_stl};
 
 use glam::DVec3;
+use mihengir_kernel::math::Length;
 use mihengir_kernel::mesh::{Tessellation, TessellationSettings, TriMesh, tessellate};
 use mihengir_kernel::tol::ChordDeviation;
 use mihengir_kernel::topo::Body;
@@ -78,4 +79,15 @@ fn to_f32(v: DVec3) -> [f32; 3] {
 /// [`ExportError::TooLarge`] if `len` does not fit in 32 bits.
 fn length_field(len: usize) -> Result<u32, ExportError> {
     u32::try_from(len).map_err(|_| ExportError::TooLarge)
+}
+
+/// How far storing the vertices as `f32`, in units of `unit` millimetres,
+/// moves any of them. A mesh moves nowhere farther than its vertices do.
+fn rounding(mesh: &TriMesh, unit: f64) -> Length {
+    let moved = mesh.positions().iter().map(|position| {
+        let exact = position.to_mm_dvec3();
+        let stored = to_f32(exact / unit).map(f64::from);
+        (DVec3::from(stored) * unit).distance(exact)
+    });
+    Length::from_mm(moved.fold(0.0, f64::max))
 }

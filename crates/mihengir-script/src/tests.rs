@@ -288,6 +288,28 @@ fn columns_count_characters() {
 }
 
 #[test]
+fn quantities_are_read_from_text() {
+    let read = |text| crate::Quantity::parse(text).map(|value| value.to_string());
+    for (text, value) in [
+        ("60*mm", "60 mm"),
+        ("60mm", "60 mm"),
+        (" -1.5e1 * cm ", "-150 mm"),
+        ("2e3m", "2000000 mm"),
+        ("1inch", "25.4 mm"),
+        ("90deg", "90 deg"),
+        ("3mm2", "3 mm2"),
+        ("6", "6 "),
+    ] {
+        assert_eq!(read(text).unwrap().trim(), value.trim(), "{text}");
+    }
+    for text in [
+        "", "mm", "*mm", "5**mm", "5 parsec", "1+1", "inf", "nan*mm", "1e308*m",
+    ] {
+        assert_eq!(read(text), None, "{text}");
+    }
+}
+
+#[test]
 fn evaluation_errors_have_codes() {
     assert_snapshot!(problems("x = 'a' + 1"), @r"
     error[E_TYPE]: `+` does not work between string and int

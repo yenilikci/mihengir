@@ -18,7 +18,9 @@ doc = false
 
 [dependencies]
 clap.workspace = true
+ctrlc.workspace = true
 mihengir.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

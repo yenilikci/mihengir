@@ -10,7 +10,7 @@ use mihengir_kernel::math::{Length, Point3, Volume};
 use mihengir_kernel::props::{Bounded, BoundingBox};
 use mihengir_kernel::topo::Body;
 use mihengir_script::{
-    Check, Diagnostic, Evaluation, Param, Part, Quantity, Severity, Work, codes, escaped,
+    Check, Diagnostic, Evaluation, Param, Part, Quantity, Severity, Stop, Work, codes, escaped,
 };
 use serde_json::{Value, json};
 
@@ -36,6 +36,10 @@ pub struct Report {
     /// Whether the request had a value that does not fit. The session is then
     /// as it was before, and this build is not from [`source`](Self::source).
     pub refused: bool,
+    /// The limit that ended the build early, or a cancellation.
+    pub stopped: Option<Stop>,
+    /// Whether the engine made a mistake: the code `E_INTERNAL`.
+    pub engine_error: bool,
     /// The values from earlier requests that this build did not use, because
     /// the script did not declare their parameters.
     pub unused_values: BTreeMap<String, Quantity>,
@@ -125,6 +129,8 @@ impl Report {
             build,
             source: None,
             refused: evaluation.params_refused,
+            stopped: evaluation.stopped,
+            engine_error: evaluation.engine_error,
             unused_values: unused
                 .filter_map(|name| values.get(&name).map(|value| (name, *value)))
                 .collect(),
@@ -144,6 +150,8 @@ impl Report {
             build,
             source: None,
             refused: false,
+            stopped: None,
+            engine_error: false,
             unused_values: BTreeMap::new(),
             dropped_values: BTreeMap::new(),
             time: None,
@@ -187,6 +195,8 @@ impl Report {
                 "values": values_json(&source.values),
             })),
             "refused": self.refused,
+            "stopped": self.stopped.map(Stop::as_str),
+            "engine_error": self.engine_error,
             "unused_values": values_json(&self.unused_values),
             "dropped_values": values_json(&self.dropped_values),
             "time_ms": time,
@@ -212,6 +222,13 @@ impl Report {
     fn count(&self, passed: Option<bool>) -> usize {
         let alike = self.checks.iter().filter(|check| check.passed == passed);
         alike.count()
+    }
+
+    /// The part of the text that says what is wrong: the counts of the
+    /// checks, those that did not pass, and the diagnostics.
+    #[must_use]
+    pub fn brief(&self) -> impl Display + '_ {
+        Brief(self)
     }
 
     /// The checks that did not pass, failed ones first, and how many more
@@ -378,6 +395,52 @@ fn joined(values: [f64; 3], separator: &str) -> String {
         .join(separator)
 }
 
+/// See [`Report::brief`].
+struct Brief<'a>(&'a Report);
+
+impl Display for Brief<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let report = self.0;
+        write!(
+            f,
+            "checks {}/{} pass",
+            report.count(Some(true)),
+            report.checks.len()
+        )?;
+        let (listed, left_out) = report.open_checks();
+        if left_out > 0 {
+            let (failed, undecided) = (report.count(Some(false)), report.count(None));
+            write!(f, ", {failed} failed, {undecided} undecided")?;
+        }
+        for check in listed {
+            let state = match check.passed {
+                Some(_) => "failed",
+                None => "undecided",
+            };
+            write!(f, "\n  {state}")?;
+            if let Some(span) = &check.span {
+                write!(f, " {}:{}:{}", escaped(&span.file), span.line, span.column)?;
+            }
+            if let Some(message) = &check.message {
+                write!(f, " {}", escaped(message))?;
+            }
+        }
+        if left_out > 0 {
+            write!(f, "\n  {left_out} more did not pass and are not listed")?;
+        }
+        if let Some(stop) = report.stopped {
+            write!(f, "\nstopped early: {}", stop.as_str())?;
+        }
+        if report.engine_error {
+            f.write_str("\nengine error: this is a bug of mihengir, please report it")?;
+        }
+        for diagnostic in &report.diagnostics {
+            write!(f, "\n{diagnostic}")?;
+        }
+        Ok(())
+    }
+}
+
 impl Display for Report {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let status = if self.is_ok() { "ok" } else { "failed" };
@@ -429,36 +492,7 @@ impl Display for Report {
         for part in &self.parts {
             write!(f, "\n{part}")?;
         }
-        write!(
-            f,
-            "\nchecks {}/{} pass",
-            self.count(Some(true)),
-            self.checks.len()
-        )?;
-        let (listed, left_out) = self.open_checks();
-        if left_out > 0 {
-            let (failed, undecided) = (self.count(Some(false)), self.count(None));
-            write!(f, ", {failed} failed, {undecided} undecided")?;
-        }
-        for check in listed {
-            let state = match check.passed {
-                Some(_) => "failed",
-                None => "undecided",
-            };
-            write!(f, "\n  {state}")?;
-            if let Some(span) = &check.span {
-                write!(f, " {}:{}:{}", escaped(&span.file), span.line, span.column)?;
-            }
-            if let Some(message) = &check.message {
-                write!(f, " {}", escaped(message))?;
-            }
-        }
-        if left_out > 0 {
-            write!(f, "\n  {left_out} more did not pass and are not listed")?;
-        }
-        for diagnostic in &self.diagnostics {
-            write!(f, "\n{diagnostic}")?;
-        }
+        write!(f, "\n{}", self.brief())?;
         if !self.output.is_empty() {
             f.write_str("\noutput")?;
             let output = self.output.strip_suffix('\n').unwrap_or(&self.output);

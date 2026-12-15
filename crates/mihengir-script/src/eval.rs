@@ -16,7 +16,7 @@ use starlark::{Error, PrintHandler, starlark_module};
 use crate::codes;
 use crate::diagnostic::{Diagnostic, Severity};
 use crate::errors;
-use crate::model::{Cause, Check, Deadline, Model, Param, Part, QueryLimits, Work};
+use crate::model::{Cause, Check, Deadline, Model, Param, Part, QueryLimits, Stop, Work};
 use crate::quantity::{Quantity, units};
 use crate::registry::{BUILTINS, Form, PLANNED};
 use crate::scan::scan;
@@ -151,6 +151,11 @@ pub struct Evaluation {
     /// The names in [`Options::params`] whose value no call of `param` has
     /// accepted, because the script stopped before it or refused it.
     pub unconfirmed_params: Vec<String>,
+    /// The first limit that was passed. [`diagnostics`](Self::diagnostics)
+    /// has a limited length and may not show it.
+    pub stopped: Option<Stop>,
+    /// Whether the engine made a mistake, which may not be shown either.
+    pub engine_error: bool,
 }
 
 impl Evaluation {
@@ -166,6 +171,8 @@ impl Evaluation {
 
     fn failed(diagnostics: Vec<Diagnostic>) -> Self {
         Self {
+            stopped: diagnostics.iter().find_map(Stop::of),
+            engine_error: diagnostics.iter().any(crate::model::is_engine_error),
             diagnostics,
             output: String::new(),
             steps: 0,
@@ -447,6 +454,8 @@ fn run(
         checks: std::mem::take(&mut state.checks),
         work: state.work(),
         params_refused,
+        stopped: state.stop,
+        engine_error: state.engine_error,
         unused_params,
         unconfirmed_params: unconfirmed(options, &state.accepted),
         graph: std::mem::take(&mut state.graph),

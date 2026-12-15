@@ -322,6 +322,8 @@ pub(crate) fn param<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     let (min, max) = (bound("min")?, bound("max")?);
     let whole = call.value("default").is_some_and(is_whole);
 
+    let is_empty = matches!((min, max), (Some(min), Some(max)) if min > max);
+
     let state = &mut *call.model.lock();
     if state.params.iter().any(|param| param.name == name) {
         return Err(Diagnostic::error(
@@ -352,8 +354,9 @@ pub(crate) fn param<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
         dimension,
     });
     if min.is_some_and(|min| value < min) || max.is_some_and(|max| value > max) {
+        // No value fits into an empty range, which is a mistake of the script.
+        state.refused |= outside.is_some() && !is_empty;
         let what = if outside.is_some() {
-            state.refused = true;
             "value"
         } else {
             "default"

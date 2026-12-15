@@ -77,7 +77,7 @@ The box needs no tessellation. `bounding_box_while` asks its caller before every
 
 ### The cheat sheet
 
-`docs/src/reference/cheat-sheet.md` is generated and has 5,900 characters, about 2,000 tokens at three characters each. That is an estimate, because the tokenizers of the models are not public. A test keeps the file current and below 6,000 characters. `UPDATE_DOCS=1 cargo test -p mihengir-script documentation` writes it again.
+`docs/src/reference/cheat-sheet.md` is generated and has 6,000 characters, about 2,000 tokens at three characters each. That is an estimate, because the tokenizers of the models are not public. A test keeps the file current and below 6,000 characters. `UPDATE_DOCS=1 cargo test -p mihengir-script documentation` writes it again.
 
 ## Consequences
 

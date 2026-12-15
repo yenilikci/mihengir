@@ -107,6 +107,56 @@ pub struct Check {
 #[derive(Debug, Default)]
 pub(crate) struct Model(Mutex<State>);
 
+/// The limit that ended an evaluation early, so that its result is not
+/// complete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Stop {
+    /// The caller cancelled it.
+    Cancelled,
+    /// The time budget.
+    Time,
+    /// The steps of the script.
+    Steps,
+    /// The memory of the script or of the geometry.
+    Memory,
+    /// The nodes of the geometry.
+    Nodes,
+    /// The triangles of the geometry.
+    Triangles,
+}
+
+impl Stop {
+    /// The limit in one word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Cancelled => "cancelled",
+            Self::Time => "time",
+            Self::Steps => "steps",
+            Self::Memory => "memory",
+            Self::Nodes => "nodes",
+            Self::Triangles => "triangles",
+        }
+    }
+
+    pub(crate) fn of(diagnostic: &Diagnostic) -> Option<Self> {
+        Some(match diagnostic.code {
+            codes::CANCELLED => Self::Cancelled,
+            codes::TIME_BUDGET_EXCEEDED => Self::Time,
+            codes::STEP_BUDGET_EXCEEDED => Self::Steps,
+            codes::MEMORY_BUDGET_EXCEEDED => Self::Memory,
+            codes::NODE_BUDGET_EXCEEDED => Self::Nodes,
+            codes::TRIANGLE_BUDGET_EXCEEDED => Self::Triangles,
+            _ => return None,
+        })
+    }
+}
+
+pub(crate) fn is_engine_error(diagnostic: &Diagnostic) -> bool {
+    diagnostic.code == codes::INTERNAL
+}
+
 #[derive(Default)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -133,6 +183,10 @@ pub(crate) struct State {
     pub(crate) last_approx: Option<Span>,
     /// The names that `param` was called with, also if the call failed.
     pub(crate) declared: BTreeSet<String>,
+    /// The first limit that was passed, also if its error was not listed.
+    pub(crate) stop: Option<Stop>,
+    /// Whether a mistake of the engine was found, listed or not.
+    pub(crate) engine_error: bool,
     /// The names of the parameters whose value is in use.
     pub(crate) accepted: BTreeSet<String>,
     /// The bytes that checks and parts take. They lie outside the heap of the
@@ -184,13 +238,13 @@ pub(crate) fn unmeasurable(error: &PropsError) -> Diagnostic {
 }
 
 /// Why a measurement of a body has no result.
-enum Stop {
+enum Unmeasured {
     /// The time is up, or the evaluation was cancelled.
     Limit,
     Props(PropsError),
 }
 
-impl From<PropsError> for Stop {
+impl From<PropsError> for Unmeasured {
     fn from(error: PropsError) -> Self {
         Self::Props(error)
     }
@@ -492,18 +546,18 @@ impl State {
     fn measure<T>(
         &mut self,
         body: &Body,
-        measure: impl FnOnce(&Body, &dyn Fn() -> Result<(), Stop>) -> Result<T, Stop>,
+        measure: impl FnOnce(&Body, &dyn Fn() -> Result<(), Unmeasured>) -> Result<T, Unmeasured>,
     ) -> Option<T> {
         let limits = self.limits.as_ref()?;
         let check = || {
             let left = limits.deadline.time_left();
-            left.map(|_| ()).map_err(|_| Stop::Limit)
+            left.map(|_| ()).map_err(|_| Unmeasured::Limit)
         };
         match measure(body, &check) {
             Ok(measured) => Some(measured),
             // Reported as in `evaluate`.
-            Err(Stop::Limit) => None,
-            Err(Stop::Props(error)) => {
+            Err(Unmeasured::Limit) => None,
+            Err(Unmeasured::Props(error)) => {
                 self.report(unmeasurable(&error));
                 None
             }
@@ -624,6 +678,8 @@ impl State {
         if diagnostic.span.is_none() {
             diagnostic.span = self.here().map(Box::new);
         }
+        self.stop = self.stop.or_else(|| Stop::of(&diagnostic));
+        self.engine_error |= is_engine_error(&diagnostic);
         // Warnings neither fail a run nor take the place of an error.
         let severity = diagnostic.severity;
         let alike = self.diagnostics.iter();
