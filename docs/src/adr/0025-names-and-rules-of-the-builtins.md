@@ -61,7 +61,7 @@ A builtin reports its problem and returns a value of type `failed`. Every operat
 
 ### Queries and limits
 
-`s.bbox`, `s.volume`, `s.area` and `s.center_of_mass` evaluate their node through the evaluator of ADR 0022, with its cache, budgets and cancellation. `Options` holds the script limits, the budgets, the clock and the token. `align` and `next_to` measure both solids in the same way, so they are the only builtins that place a solid and compute geometry. The time budget covers the whole run, script and queries together. The node budget also limits the graph that the script builds. The other budgets hold for each query. A failure of a node is reported once, at the call that made the node, and `Evaluation::failures` does the same for an evaluation that the caller runs on the parts.
+`s.bbox`, `s.volume`, `s.area` and `s.center_of_mass` evaluate their node through the evaluator of ADR 0022, with its cache, budgets and cancellation. `Options` holds the script limits, the budgets, the clock and the token. `align` and `next_to` measure both solids in the same way, so they are the only builtins that place a solid and compute geometry. The time budget covers the whole run, script and queries together. The node budget also limits the graph that the script builds. The other budgets hold for each query. A failure of a node is reported once, at the call that made the node, also if a part needs the node too (ADR 0028).
 
 **The limits are not a security boundary.** They stop mistakes, not attacks: ADR 0023 lists what they do not see, and they are checked between statements and operations, never inside one. Whoever runs scripts of others (`Session` in M2.4, the CLI in M2.5 and the MCP server in M2.6) must put the engine in a process of its own with memory and time limits from the operating system, or say that it does not.
 
@@ -83,5 +83,5 @@ The box needs no tessellation. `bounding_box_while` asks its caller before every
 
 - The `unsafe` exception of ADR 0023 now covers six modules: the four new ones are for the types `solid`, `failed`, `function` and `approx`.
 - The kernel's corner and base conventions stay as they are for Rust callers, so the same numbers give another position there.
-- The records of `expect` do not count against the memory limit; only the step limit bounds them. M2.4 decides.
+- The records of `expect` do not count against the memory limit; only the step limit bounds them. ADR 0028 closes this.
 - A new builtin is an entry in the registry and a function in `builtins.rs`.

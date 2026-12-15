@@ -43,6 +43,8 @@ pub(crate) const DUPLICATE_NAME: &str = "E_DUPLICATE_NAME";
 pub(crate) const PARAMETER_OUT_OF_RANGE: &str = "E_PARAMETER_OUT_OF_RANGE";
 /// Builtins: a value for a parameter that the script does not have.
 pub(crate) const UNKNOWN_PARAMETER: &str = "E_UNKNOWN_PARAMETER";
+/// Sessions: a build without a source before any build was ok.
+pub const NO_SOURCE: &str = "E_NO_SOURCE";
 /// Builtins: an expectation that does not hold.
 pub(crate) const EXPECTATION_FAILED: &str = "E_EXPECTATION_FAILED";
 /// Limits: more problems than one report shows.
@@ -688,6 +690,12 @@ pub static CODES: &[CodeInfo] = &[
         "triangle without a normal",
         "No surface normal can be computed in a triangle for rendering.",
         REPORT,
+    ),
+    entry(
+        "E_NO_SOURCE",
+        "no source",
+        "A session was asked to change parameters, but none of its builds was ok yet, so it has no script to build.",
+        "Send the source, together with the values of the parameters.",
     ),
     entry(
         "E_OPEN_EDGE",

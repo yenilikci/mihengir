@@ -11,7 +11,7 @@ use starlark::values::structs::AllocStruct;
 
 use crate::call::{Call, is_whole, like};
 use crate::codes;
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, Span};
 use crate::errors;
 use crate::model::{Check, Mass, Param, Part, unmeasurable};
 use crate::quantity::{Dimension, Quantity};
@@ -395,6 +395,8 @@ pub(crate) fn part<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
         name: call.text("name")?,
         material: call.optional_text("material"),
         node: call.solid("solid")?,
+        span: call.span.clone().map(Box::new),
+        built: None,
     };
     let state = &mut *call.model.lock();
     if state.parts.iter().any(|other| other.name == part.name) {
@@ -403,8 +405,15 @@ pub(crate) fn part<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
             format_args!("there are two parts named \"{}\"", part.name),
         ));
     }
-    state.parts.push(part);
+    if state.store(stored::<Part>(part.material.as_deref())) {
+        state.parts.push(part);
+    }
     Ok(call.heap.alloc(NoneType))
+}
+
+/// The bytes that a part or a check takes, with its place and a text.
+fn stored<T>(text: Option<&str>) -> usize {
+    size_of::<T>() + size_of::<Span>() + text.map_or(0, str::len)
 }
 
 pub(crate) fn approx<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
@@ -473,6 +482,9 @@ pub(crate) fn expect<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
         None if state.any_failed => None,
         None => Some(true),
     };
+    if !state.store(stored::<Check>(message.as_deref())) {
+        return Ok(call.heap.alloc(NoneType));
+    }
     state.checks.push(Check {
         message: message.clone(),
         passed,

@@ -31,7 +31,7 @@ pub use diagnostic::{Diagnostic, Measured, Severity, Span};
 pub use eval::{
     Evaluation, Limits, MAX_CALL_DEPTH, MAX_NESTING, MAX_RANGE_LENGTH, Options, evaluate,
 };
-pub use model::{Check, MAX_DIAGNOSTICS, Param, Part};
+pub use model::{Built, Check, MAX_DIAGNOSTICS, Param, Part, Work};
 pub use quantity::{Dimension, Quantity};
 pub use reference::{cheat_sheet, reference};
 

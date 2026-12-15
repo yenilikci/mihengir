@@ -5,11 +5,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use mihengir_kernel::boolean::BooleanOp;
+use mihengir_kernel::math::Length;
 use mihengir_kernel::model::{
     self, Budgets, CancelToken, Clock, EvalError, EvalOptions, Evaluator, Graph, NodeKey, Operation,
 };
 use mihengir_kernel::props::{
-    BoundingBox, MassProperties, PropsError, bounding_box_while, mass_properties,
+    Bounded, BoundingBox, MassProperties, PropsError, bounding_box_while, mass_properties,
 };
 use mihengir_kernel::tol;
 use mihengir_kernel::topo::{Body, FeatureId};
@@ -42,17 +43,47 @@ pub struct Param {
 }
 
 /// A result of the script, named with `part`.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Part {
     /// The name.
     pub name: String,
     /// The material, as the script gives it.
     pub material: Option<String>,
-    /// Its node in [`Evaluation::graph`](crate::Evaluation::graph). It has
-    /// not been evaluated, unless an expectation needed it.
-    #[serde(skip)]
+    /// Its node in [`Evaluation::graph`](crate::Evaluation::graph).
     pub node: NodeKey,
+    /// The call.
+    pub span: Option<Box<Span>>,
+    /// The solid: `None` if it could not be built, which is then an error
+    /// among the diagnostics.
+    pub built: Option<Built>,
+}
+
+/// The solid of a part. It is valid: the kernel checks every body before it
+/// hands it out. It is not empty.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Built {
+    /// The geometry.
+    pub body: Arc<Body>,
+    /// The box around it, with the bound on how much too large it is.
+    pub bounds: Bounded<BoundingBox, Length>,
+    /// Its volume, area and moments.
+    pub properties: Box<MassProperties>,
+}
+
+/// What the kernel did for an evaluation. The sum is the number of nodes that
+/// its queries and parts are built from, unless the cache was too small to
+/// keep a node from one query to the next.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Work {
+    /// The nodes computed, also those that failed.
+    pub evaluated: usize,
+    /// The nodes known from an earlier evaluation.
+    pub cached: usize,
+    /// The nodes left out because one that they are built from failed.
+    pub skipped: usize,
 }
 
 /// An expectation that the script checked with `expect`.
@@ -95,9 +126,18 @@ pub(crate) struct State {
     pub(crate) last_approx: Option<Span>,
     /// The names that `param` was called with, also if the call failed.
     pub(crate) declared: BTreeSet<String>,
+    /// The bytes that checks and parts take. They lie outside the heap of the
+    /// evaluator, which is why they are counted here.
+    pub(crate) stored: usize,
     limits: Option<QueryLimits>,
     properties: BTreeMap<NodeKey, Mass>,
-    bounds: BTreeMap<NodeKey, BoundingBox>,
+    bounds: BTreeMap<NodeKey, Bounded<BoundingBox, Length>>,
+    /// The nodes that were evaluated or taken from the cache.
+    needed: BTreeSet<NodeKey>,
+    /// How many of them were evaluated.
+    evaluated: usize,
+    /// The part that is being measured, once the script has ended.
+    place: Option<Span>,
     /// The nodes whose failure has been reported.
     failed: BTreeSet<NodeKey>,
     /// Where the opening parentheses of the source are.
@@ -149,6 +189,8 @@ pub(crate) struct QueryLimits {
     pub(crate) clock: Arc<dyn Clock + Send + Sync>,
     /// When the script started.
     pub(crate) started: Duration,
+    /// The most that [`State::stored`] may reach.
+    pub(crate) storage: usize,
 }
 
 impl QueryLimits {
@@ -268,86 +310,23 @@ impl Model {
     /// The mass properties of a node. `None` if they cannot be computed,
     /// which has then been reported.
     pub(crate) fn properties(&self, node: NodeKey) -> Option<Mass> {
-        let known = self.lock().properties.get(&node).cloned();
-        known.or_else(|| {
-            let properties = self.measure(node, |body, _| {
-                Ok(if body.faces().next().is_none() {
-                    Mass::Empty
-                } else {
-                    Mass::Of(Box::new(mass_properties(body)?))
-                })
-            })?;
-            self.lock().properties.insert(node, properties.clone());
-            Some(properties)
-        })
+        let state = &mut *self.lock();
+        if let Some(known) = state.properties.get(&node) {
+            return Some(known.clone());
+        }
+        let evaluation = state.evaluate(&[node])?;
+        state.properties_of(node, evaluation.body(node)?)
     }
 
     /// The bounding box of a node, as [`Self::properties`].
     pub(crate) fn bounds(&self, node: NodeKey) -> Option<BoundingBox> {
-        let known = self.lock().bounds.get(&node).copied();
-        known.or_else(|| {
-            let bounds = self.measure(node, bounding_box_while)?;
-            let state = &mut *self.lock();
-            if bounds.error > tol::MIN_CHORD_DEVIATION {
-                state.report(
-                    Diagnostic::warning(
-                        codes::LOOSE_BOX,
-                        "the bounding box may be larger than the solid",
-                    )
-                    .with_measured("error", bounds.error.mm(), Some("mm"))
-                    .with_hint("place solids before you cut or turn them"),
-                );
-            }
-            state.bounds.insert(node, bounds.value);
-            Some(bounds.value)
-        })
-    }
-
-    /// Evaluates a node within what is left of the budgets and measures it.
-    fn measure<T>(
-        &self,
-        node: NodeKey,
-        measure: impl FnOnce(&Body, &dyn Fn() -> Result<(), Stop>) -> Result<T, Stop>,
-    ) -> Option<T> {
         let state = &mut *self.lock();
-        let limits = state.limits.as_ref()?;
-        let options = EvalOptions::new(&*limits.clock)
-            .with_budgets(Budgets {
-                wall_time: limits.time_left(),
-                ..limits.budgets
-            })
-            .with_cancellation(limits.cancellation.clone());
-        let evaluation = match state.evaluator.evaluate(&state.graph, &[node], &options) {
-            Ok(evaluation) => evaluation,
-            // The check before the next statement reports these.
-            Err(EvalError::Cancelled | EvalError::TimeBudgetExceeded { .. }) => return None,
-            Err(error) => {
-                state.report(Diagnostic::error(error.code(), error));
-                return None;
-            }
-        };
-        let Some(body) = evaluation.body(node) else {
-            for diagnostic in failures(&evaluation, &state.spans, &mut state.failed) {
-                state.report(diagnostic);
-            }
-            return None;
-        };
-        let check = || {
-            let late = limits.time_left().is_zero();
-            if late || limits.cancellation.is_cancelled() {
-                return Err(Stop::Limit);
-            }
-            Ok(())
-        };
-        match measure(body, &check) {
-            Ok(measured) => Some(measured),
-            // As above.
-            Err(Stop::Limit) => None,
-            Err(Stop::Props(error)) => {
-                state.report(unmeasurable(&error));
-                None
-            }
+        if let Some(known) = state.bounds.get(&node) {
+            return Some(known.value);
         }
+        let evaluation = state.evaluate(&[node])?;
+        let bounds = state.bounds_of(node, evaluation.body(node)?)?;
+        Some(bounds.value)
     }
 }
 
@@ -372,7 +351,168 @@ pub(crate) fn failures(
         .collect()
 }
 
+/// `outputs` and the nodes that they are built from.
+fn needed(graph: &Graph, outputs: &[NodeKey]) -> BTreeSet<NodeKey> {
+    let mut found = BTreeSet::new();
+    let mut open = outputs.to_vec();
+    while let Some(node) = open.pop() {
+        if found.insert(node) {
+            open.extend(graph.get(node).into_iter().flat_map(Operation::inputs));
+        }
+    }
+    found
+}
+
 impl State {
+    /// Evaluates nodes within what is left of the budgets, and reports those
+    /// that fail. `None` if nothing was evaluated: the budgets or the caller
+    /// stopped it.
+    fn evaluate(&mut self, nodes: &[NodeKey]) -> Option<model::Evaluation> {
+        let limits = self.limits.as_ref()?;
+        let options = EvalOptions::new(&*limits.clock)
+            .with_budgets(Budgets {
+                wall_time: limits.time_left(),
+                ..limits.budgets
+            })
+            .with_cancellation(limits.cancellation.clone());
+        let evaluation = match self.evaluator.evaluate(&self.graph, nodes, &options) {
+            Ok(evaluation) => evaluation,
+            // The check before the next statement, or at the end, reports these.
+            Err(EvalError::Cancelled | EvalError::TimeBudgetExceeded { .. }) => return None,
+            Err(error) => {
+                self.report(Diagnostic::error(error.code(), error));
+                return None;
+            }
+        };
+        let needed = needed(&self.graph, nodes);
+        // The cache keeps no failure, so a node that failed before ran again.
+        let again = needed.intersection(&self.failed).count();
+        self.evaluated += evaluation.stats().evaluated.saturating_sub(again);
+        self.needed.extend(needed);
+        for diagnostic in failures(&evaluation, &self.spans, &mut self.failed) {
+            self.report(diagnostic);
+        }
+        Some(evaluation)
+    }
+
+    /// Measures a body within the time left.
+    fn measure<T>(
+        &mut self,
+        body: &Body,
+        measure: impl FnOnce(&Body, &dyn Fn() -> Result<(), Stop>) -> Result<T, Stop>,
+    ) -> Option<T> {
+        let limits = self.limits.as_ref()?;
+        let check = || {
+            if limits.time_left().is_zero() || limits.cancellation.is_cancelled() {
+                return Err(Stop::Limit);
+            }
+            Ok(())
+        };
+        match measure(body, &check) {
+            Ok(measured) => Some(measured),
+            // Reported as in `evaluate`.
+            Err(Stop::Limit) => None,
+            Err(Stop::Props(error)) => {
+                self.report(unmeasurable(&error));
+                None
+            }
+        }
+    }
+
+    fn properties_of(&mut self, node: NodeKey, body: &Body) -> Option<Mass> {
+        if let Some(known) = self.properties.get(&node) {
+            return Some(known.clone());
+        }
+        let properties = self.measure(body, |body, check| {
+            check()?;
+            Ok(if body.faces().next().is_none() {
+                Mass::Empty
+            } else {
+                Mass::Of(Box::new(mass_properties(body)?))
+            })
+        })?;
+        self.properties.insert(node, properties.clone());
+        Some(properties)
+    }
+
+    fn bounds_of(&mut self, node: NodeKey, body: &Body) -> Option<Bounded<BoundingBox, Length>> {
+        if let Some(known) = self.bounds.get(&node) {
+            return Some(*known);
+        }
+        let bounds = self.measure(body, bounding_box_while)?;
+        if bounds.error > tol::MIN_CHORD_DEVIATION {
+            self.report(
+                Diagnostic::warning(
+                    codes::LOOSE_BOX,
+                    "the bounding box may be larger than the solid",
+                )
+                .with_measured("error", bounds.error.mm(), Some("mm"))
+                .with_hint("place solids before you cut or turn them"),
+            );
+        }
+        self.bounds.insert(node, bounds);
+        Some(bounds)
+    }
+
+    /// Builds and measures all parts. They are evaluated together, so that
+    /// the kernel can work on them side by side.
+    pub(crate) fn build_parts(&mut self) {
+        let nodes: Vec<_> = self.parts.iter().map(|part| part.node).collect();
+        if nodes.is_empty() {
+            return;
+        }
+        self.statement = None;
+        let Some(evaluation) = self.evaluate(&nodes) else {
+            return;
+        };
+        for (index, node) in nodes.into_iter().enumerate() {
+            self.place = self.parts[index].span.as_deref().cloned();
+            self.parts[index].built = evaluation
+                .body(node)
+                .and_then(|body| self.build_part(node, body));
+        }
+        self.place = None;
+    }
+
+    fn build_part(&mut self, node: NodeKey, body: &Arc<Body>) -> Option<Built> {
+        let Mass::Of(properties) = self.properties_of(node, body)? else {
+            self.report(unmeasurable(&PropsError::EmptyBody));
+            return None;
+        };
+        Some(Built {
+            body: Arc::clone(body),
+            bounds: self.bounds_of(node, body)?,
+            properties,
+        })
+    }
+
+    pub(crate) fn work(&self) -> Work {
+        let mut missing = self.failed.clone();
+        let mut skipped = 0;
+        // The inputs of a node come before it.
+        for (node, operation) in self.graph.nodes() {
+            if self.needed.contains(&node)
+                && operation.inputs().any(|input| missing.contains(&input))
+            {
+                missing.insert(node);
+                skipped += 1;
+            }
+        }
+        Work {
+            evaluated: self.evaluated,
+            cached: self.needed.len().saturating_sub(self.evaluated + skipped),
+            skipped,
+        }
+    }
+
+    /// Counts what a part or a check takes besides its struct. `false` if
+    /// there is no room for it; the script is then stopped soon.
+    pub(crate) fn store(&mut self, bytes: usize) -> bool {
+        let limit = self.limits.as_ref().map_or(0, |limits| limits.storage);
+        self.stored = self.stored.saturating_add(bytes);
+        self.stored <= limit
+    }
+
     /// The same problem again, as from a loop, is not reported again.
     pub(crate) fn report(&mut self, mut diagnostic: Diagnostic) {
         if diagnostic.span.is_none() {
@@ -399,7 +539,8 @@ impl State {
     }
 
     fn here(&self) -> Option<Span> {
-        self.statement.as_ref().map(Span::from)
+        let statement = || self.statement.as_ref().map(Span::from);
+        self.place.clone().or_else(statement)
     }
 
     pub(crate) fn has_errors(&self) -> bool {

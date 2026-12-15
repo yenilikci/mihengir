@@ -16,6 +16,10 @@ mihengir-io.workspace = true
 mihengir-kernel.workspace = true
 mihengir-render.workspace = true
 mihengir-script.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
 
 [lints]
 workspace = true

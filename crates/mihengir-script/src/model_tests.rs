@@ -536,10 +536,7 @@ fn a_variable_named_like_a_builtin_gets_a_fitting_hint() {
 }
 
 #[test]
-fn building_computes_no_geometry() {
-    let mut evaluator = Evaluator::default();
-    let evaluation = evaluate("part.star", BRACKET, &options(), &mut evaluator);
-    assert_eq!(evaluation.diagnostics, []);
+fn only_queries_and_parts_compute_geometry() {
     let computed = |source: &str| {
         let mut evaluator = Evaluator::default();
         let evaluation = evaluate("part.star", source, &options(), &mut evaluator);
@@ -551,7 +548,11 @@ fn building_computes_no_geometry() {
             .unwrap();
         after.stats().cached
     };
-    assert_eq!(computed("a = box(1, 1, 1) + sphere(r=1)\npart('a', a)"), 0);
+    assert_eq!(computed("a = box(1, 1, 1) + sphere(r=1)"), 0);
+    assert_eq!(
+        computed("a = box(1, 1, 1)\nb = a + sphere(r=3)\npart('a', a)"),
+        2
+    );
     // A query needs its own node and those below it: here the box and its
     // move to the origin.
     assert_eq!(
@@ -659,14 +660,9 @@ fn a_kernel_failure_points_at_the_line_that_made_the_node() {
     error[E_NOT_RING_TORUS]: a torus with major radius 1 mm and minor radius 2 mm is not a ring torus
      --> part.star:2:8
     ");
-    // The same failure from an evaluation by the caller.
-    let mut evaluator = Evaluator::default();
-    let clock = MonotonicClock::new();
-    let parts: Vec<_> = evaluation.parts.iter().map(|part| part.node).collect();
-    let built = evaluator
-        .evaluate(&evaluation.graph, &parts, &EvalOptions::new(&clock))
-        .unwrap();
-    assert_eq!(evaluation.failures(&built), evaluation.diagnostics);
+    assert!(evaluation.parts[0].built.is_none());
+    let work = evaluation.work;
+    assert_eq!((work.evaluated, work.cached, work.skipped), (3, 0, 2));
 }
 
 #[test]
@@ -761,6 +757,27 @@ fn a_loop_does_not_flood_the_report_or_the_graph() {
     let evaluation = run("for i in range(100000):\n  sphere(r=1)");
     assert_eq!(code(&evaluation), codes::NODE_BUDGET_EXCEEDED);
     assert_eq!(evaluation.graph.len(), Budgets::default().nodes);
+}
+
+#[test]
+fn what_the_report_keeps_counts_as_memory() {
+    let small = Options {
+        limits: crate::Limits {
+            heap_bytes: 1 << 20,
+            ..crate::Limits::default()
+        },
+        ..options()
+    };
+    let long = "m = 'm' * 100000\n";
+    for text in [
+        "for i in range(1000):\n  expect(True, m)",
+        "[expect(True, m) for i in range(1000)]",
+        "for i in range(1000):\n  part(str(i), box(1, 1, 1), m)",
+    ] {
+        let evaluation = run_with(&format!("{long}{text}"), &small);
+        assert_eq!(code(&evaluation), codes::MEMORY_BUDGET_EXCEEDED, "{text}");
+        assert_eq!(evaluation.checks.len().max(evaluation.parts.len()), 10);
+    }
 }
 
 #[test]
