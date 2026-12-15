@@ -12,6 +12,7 @@ repository.workspace = true
 
 [dependencies]
 allocative.workspace = true
+blake3.workspace = true
 mihengir-kernel.workspace = true
 serde.workspace = true
 serde_json.workspace = true

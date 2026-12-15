@@ -1,0 +1,52 @@
+# Cheat sheet
+
+A model is a script in Starlark: Python without `import`, `class`, `while`, `try`, recursion and `**`. `def`, comprehensions, and `for` and `if` at the top level work. There is no `pi`, `sin` or `cos`. f-strings take plain names only: `f"{x}"`.
+
+```python
+width = param("width", 40*mm, min=20*mm, max=120*mm)
+t = param("t", 4*mm)
+
+base = box(width, 20*mm, t)
+wall = box(t, 20*mm, 25*mm).move(x=(t - width)/2, z=(25*mm - t)/2)
+holes = [cylinder(h=t + 2*mm, d=5.5*mm).move(x=x) for x in (-8*mm, 12*mm)]
+bracket = base + wall - holes
+
+part("bracket", bracket, material="aluminium_6061")
+expect(bracket.volume, approx(4.69*cm3, rel=0.01))
+```
+
+## Rules
+
+- Units: `mm`, `cm`, `m`, `inch`, `deg`, `rad`, `mm2`, `cm2`, `mm3`, `cm3`. Write `5*mm`, `45*deg`. A bare number as an argument is in mm or degrees.
+- Quantities calculate: `mm*mm` is an area, `mm/mm` a number, `360*deg/6` an angle. Adding or comparing a quantity and a bare number is an error: write `x + 1*mm`, `x > 0*mm`.
+- `a + b` unites solids, `a - b` cuts, `a & b` intersects. `a + [b, c]` and `a - [b, c]` take a list, which is faster than a loop.
+- Solids never change: `s.move(…)` returns a new one. Below, `s` is any solid.
+- Every primitive is centred on the origin in x, y and z: `box(10, 10, 4)` reaches from z = -2 to z = 2.
+- A cutting tool should reach past the faces it goes through, by 1 mm for example.
+- End with at least one `part`. A failed `expect` is reported and the script goes on.
+
+## Functions
+
+- `box(x, y, z)`: A box with these side lengths, centred on the origin. `box(40*mm, 20*mm, 4*mm)`
+- `cylinder(h, r=None, d=None)`: A cylinder along z, centred on the origin. Give the radius `r` or the diameter `d`. `cylinder(h=10*mm, d=5.5*mm)`
+- `cone(h, r1, r2=0)`: A cone along z, centred on the origin, with radius `r1` at the bottom and `r2` at the top. The radii must differ; one may be 0. `cone(h=10*mm, r1=8*mm, r2=3*mm)`
+- `sphere(r=None, d=None)`: A ball centred on the origin. Give the radius `r` or the diameter `d`. `sphere(r=8*mm)`
+- `torus(major_radius, minor_radius)`: A ring about z, centred on the origin. `major_radius` is the radius of the ring, `minor_radius` the smaller one of its tube. `torus(major_radius=20*mm, minor_radius=3*mm)`
+- `union(solids)`: One solid from a list with at least one. `union([sphere(r=3*mm).move(x=x) for x in (0, 10, 20)])`
+- `param(name, default, min=None, max=None)`: A value that can be set from outside by name. The default fixes the unit; a whole number stays whole. `w = param("width", 40*mm, min=20*mm, max=120*mm)`
+- `part(name, solid, material=None)`: Names a solid as a result of the script. The material is free text. `part("bracket", s, material="aluminium_6061")`
+- `expect(actual, expected=None, message=None)`: Reports an error if `actual` is not true, or not equal to `expected`. Compare measured values with `approx`. A condition may have its message second. `expect(s.volume, approx(8*cm3, rel=0.01), "volume")`
+- `approx(value, rel=None, abs=None)`: A value with a tolerance: `rel` is a fraction of the value, `abs` a quantity. Give at least one; the larger counts. `expect(s.area, approx(24*cm2, abs=0.1*cm2))`
+
+## Methods of a solid
+
+- `s.move(x=0, y=0, z=0)`: A copy moved by these distances. `s.move(x=10*mm, z=-2*mm)`
+- `s.rotate(axis, angle)`: A copy turned about the `"x"`, `"y"` or `"z"` axis through the origin, counterclockwise seen from the tip of the axis. A solid away from the axis goes round it, as for a bolt circle. `s.rotate("x", 90*deg)`
+
+## Attributes of a solid
+
+- `s.volume`: The volume. `expect(s.volume > 1*cm3)`
+- `s.area`: The area of the surface. `expect(s.area < 100*cm2)`
+- `s.center_of_mass`: The centre of mass, for a uniform density. `expect(s.center_of_mass.x, approx(0*mm, abs=0.01*mm))`
+
+Standard functions: `None`, `True`, `False`, `abs`, `all`, `any`, `bool`, `bytes`, `chr`, `dict`, `dir`, `enumerate`, `fail`, `float`, `getattr`, `hasattr`, `hash`, `int`, `len`, `list`, `max`, `min`, `ord`, `print`, `range`, `repr`, `reversed`, `sorted`, `str`, `tuple`, `type`, `zip`.

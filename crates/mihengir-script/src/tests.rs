@@ -1,51 +1,56 @@
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use insta::assert_snapshot;
-use starlark::environment::GlobalsBuilder;
-use starlark::eval::Evaluator;
-use starlark::starlark_module;
-use starlark::values::Value;
-use starlark::values::none::NoneType;
+use mihengir_kernel::model::{CancelToken, Clock, Evaluator, MonotonicClock};
 
-use crate::eval::{DIALECT, builtins, evaluate_with};
+use crate::eval::DIALECT;
 use crate::scan::scan;
 use crate::{
-    Context, Diagnostic, Dimension, Evaluation, Limits, MAX_CALL_DEPTH, MAX_NESTING, args, codes,
-    evaluate,
+    Diagnostic, Evaluation, Limits, MAX_CALL_DEPTH, MAX_NESTING, Options, codes, evaluate,
 };
 
-fn run(source: &str) -> Evaluation {
-    evaluate("part.star", source, &Limits::default(), &|| false)
+pub(crate) fn options() -> Options {
+    Options::new(Arc::new(MonotonicClock::new()))
+}
+
+pub(crate) fn run_with(source: &str, options: &Options) -> Evaluation {
+    evaluate("part.star", source, options, &mut Evaluator::default())
+}
+
+pub(crate) fn run(source: &str) -> Evaluation {
+    run_with(source, &options())
 }
 
 /// The output of a script that must succeed.
-fn output(source: &str) -> String {
+pub(crate) fn output(source: &str) -> String {
     let evaluation = run(source);
     assert_eq!(evaluation.diagnostics, [], "{source}");
     evaluation.output
 }
 
 /// What `str` gives for an expression that must succeed.
-fn value(expression: &str) -> String {
+pub(crate) fn value(expression: &str) -> String {
     output(&format!("print({expression})"))
         .trim_end()
         .to_owned()
 }
 
 /// The diagnostics of a script that must fail, in their text form.
-fn problems(source: &str) -> String {
+pub(crate) fn problems(source: &str) -> String {
     let evaluation = run(source);
     assert!(!evaluation.is_ok(), "{source}");
     texts(&evaluation.diagnostics)
 }
 
-fn texts(diagnostics: &[Diagnostic]) -> String {
+pub(crate) fn texts(diagnostics: &[Diagnostic]) -> String {
     let texts: Vec<_> = diagnostics.iter().map(ToString::to_string).collect();
     texts.join("\n")
 }
 
 /// The code of the only diagnostic.
-fn code(evaluation: &Evaluation) -> &'static str {
+pub(crate) fn code(evaluation: &Evaluation) -> &'static str {
     let [diagnostic] = evaluation.diagnostics.as_slice() else {
         unreachable!("one diagnostic: {:?}", evaluation.diagnostics);
     };
@@ -211,79 +216,6 @@ fn floor_division_and_remainder_do_not_take_quantities() {
         assert_eq!(code(&run(&format!("x = {expression}"))), codes::TYPE);
     }
     assert_eq!(value("int((5*mm) / (2*mm))"), "2");
-}
-
-// Arguments of builtins.
-
-#[starlark_module]
-fn probes(globals: &mut GlobalsBuilder) {
-    fn probe<'v>(
-        kind: &str,
-        x: Value<'v>,
-        eval: &mut Evaluator<'v, '_, '_>,
-    ) -> starlark::Result<NoneType> {
-        let read = match kind {
-            "length" => args::length("x", x).map(mihengir_kernel::math::Length::mm),
-            "angle" => args::angle("x", x).map(mihengir_kernel::math::Angle::radians),
-            "volume" => args::quantity("x", x, Dimension::VOLUME),
-            _ => args::number("x", x),
-        };
-        let diagnostic = match read {
-            Ok(value) => {
-                Diagnostic::warning(codes::EVALUATION, "read").with_measured("x", value, None)
-            }
-            Err(diagnostic) => diagnostic,
-        };
-        Context::report(eval, diagnostic)?;
-        Ok(NoneType)
-    }
-}
-
-fn probe(source: &str) -> Evaluation {
-    let globals = builtins().with(probes).build();
-    evaluate_with("part.star", source, &Limits::default(), &|| false, &globals)
-}
-
-#[test]
-fn a_bare_number_is_millimetres_or_degrees_as_an_argument() {
-    let evaluation = probe(
-        "probe('length', 5)\nprobe('length', 1*inch)\nprobe('angle', 180)\nprobe('angle', 180*deg)\nprobe('number', 2.5)\nprobe('volume', 1*cm3)",
-    );
-    assert!(evaluation.is_ok());
-    let values: Vec<_> = evaluation
-        .diagnostics
-        .iter()
-        .map(|d| d.measured[0].value)
-        .collect();
-    let pi = std::f64::consts::PI;
-    assert_eq!(values, [5.0, 25.4, pi, pi, 2.5, 1000.0]);
-}
-
-#[test]
-fn one_evaluation_reports_several_wrong_arguments() {
-    let evaluation = probe(
-        "def part(r):\n  probe('length', r)\npart(45*deg)\npart('5')\nprobe('angle', 5*mm)\nprobe('volume', 5)\nprobe('number', 5*mm)\nprobe('length', True)",
-    );
-    assert!(!evaluation.is_ok());
-    assert_snapshot!(texts(&evaluation.diagnostics), @r"
-    error[E_DIMENSION_MISMATCH]: `x` expects a length, not an angle
-     --> part.star:2:3
-      x = 45 deg
-    error[E_TYPE]: `x` expects a length, not a value of type string
-     --> part.star:2:3
-    error[E_DIMENSION_MISMATCH]: `x` expects an angle, not a length
-     --> part.star:5:1
-      x = 5 mm
-    error[E_DIMENSION_MISMATCH]: `x` expects a volume, not a plain number
-     --> part.star:6:1
-      x = 5
-      hint: give it a unit, as in x = 5*mm3
-    error[E_DIMENSION_MISMATCH]: `x` expects a plain number, not a length
-     --> part.star:7:1
-      x = 5 mm
-    error[E_TYPE]: `x` expects a length, not a value of type bool
-     --> part.star:8:1
-    ");
 }
 
 // Starlark's own errors.
@@ -499,7 +431,13 @@ fn python_idioms_work() {
 // Limits.
 
 fn limited(source: &str, limits: &Limits) -> Evaluation {
-    evaluate("part.star", source, limits, &|| false)
+    run_with(
+        source,
+        &Options {
+            limits: *limits,
+            ..options()
+        },
+    )
 }
 
 #[test]
@@ -624,23 +562,66 @@ fn a_limit_of_zero_is_refused() {
     }
 }
 
+/// A clock that moves on by a second, or cancels, when it is read for the
+/// `at`-th time.
+pub(crate) struct Interrupt {
+    pub(crate) reads: AtomicU32,
+    pub(crate) at: u32,
+    pub(crate) cancel: Option<CancelToken>,
+}
+
+impl Clock for Interrupt {
+    fn now(&self) -> Duration {
+        let late = self.reads.fetch_add(1, Ordering::Relaxed) >= self.at;
+        match &self.cancel {
+            Some(token) if late => token.cancel(),
+            None if late => return Duration::from_secs(3600),
+            _ => {}
+        }
+        Duration::ZERO
+    }
+}
+
+/// Options that cancel, or run out of time, at the `at`-th read of the clock.
+pub(crate) fn interrupted(at: u32, cancel: bool) -> Options {
+    let cancellation = CancelToken::new();
+    let clock = Interrupt {
+        reads: AtomicU32::new(0),
+        at,
+        cancel: cancel.then(|| cancellation.clone()),
+    };
+    Options {
+        cancellation,
+        ..Options::new(Arc::new(clock))
+    }
+}
+
 #[test]
-fn an_evaluation_can_be_cancelled() {
-    let evaluation = evaluate("part.star", "x = 1", &Limits::default(), &|| true);
-    assert_snapshot!(texts(&evaluation.diagnostics), @r"
+fn an_evaluation_can_be_stopped() {
+    let cancelled = options();
+    cancelled.cancellation.cancel();
+    assert_snapshot!(texts(&run_with("x = 1", &cancelled).diagnostics), @r"
     error[E_CANCELLED]: the evaluation was cancelled
      --> part.star:1:1
+    ");
+    assert_snapshot!(texts(&run_with("x = 1", &interrupted(1, false)).diagnostics), @r"
+    error[E_TIME_BUDGET_EXCEEDED]: the evaluation takes too much time
+     --> part.star:1:1
+      limit = 30 s
     ");
     // It also stops in the middle, and inside a comprehension.
     for source in [
         "for i in range(100000):\n  x = i",
         "x = [i for i in range(100000)]",
     ] {
-        let asked = AtomicU32::new(0);
-        let cancelled = || asked.fetch_add(1, Ordering::Relaxed) >= 5;
-        let evaluation = evaluate("part.star", source, &Limits::default(), &cancelled);
-        assert_eq!(code(&evaluation), codes::CANCELLED);
-        assert!(evaluation.steps < 10_000);
+        for (cancel, expected) in [
+            (true, codes::CANCELLED),
+            (false, codes::TIME_BUDGET_EXCEEDED),
+        ] {
+            let evaluation = run_with(source, &interrupted(5, cancel));
+            assert_eq!(code(&evaluation), expected);
+            assert!(evaluation.steps < 10_000);
+        }
     }
 }
 
@@ -884,7 +865,7 @@ fn odd_sources_do_not_panic() {
 
 #[test]
 fn json_has_the_same_content_as_the_text() {
-    let evaluation = probe("probe('length', 45*deg)\nx = 5 + 1*mm");
+    let evaluation = run("box(45*deg, 1, 1)\nx = 5 + 1*mm");
     let json = serde_json::to_string_pretty(&evaluation.diagnostics).unwrap();
     assert_snapshot!(json, @r#"
     [
@@ -897,7 +878,7 @@ fn json_has_the_same_content_as_the_text() {
           "line": 1,
           "column": 1,
           "end_line": 1,
-          "end_column": 24
+          "end_column": 18
         },
         "measured": [
           {
@@ -1060,6 +1041,6 @@ mod sources {
                 modules += 1;
             }
         }
-        assert_eq!(modules, 2, "a new module needs its reason in ADR 0023");
+        assert_eq!(modules, 6, "a new module needs its reason in ADR 0023");
     }
 }

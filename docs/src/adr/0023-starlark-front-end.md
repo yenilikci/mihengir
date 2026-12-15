@@ -42,7 +42,7 @@ Every Starlark value type must implement `ProvidesStaticType`, an `unsafe` trait
 - A struct that needs the derive sits in a module of its own with `#![expect(unsafe_code)]`. The module holds the struct and its derives, and no functions.
 - There is no handwritten `unsafe`. A test checks that for every Rust file of the crate, checks what the modules contain, and counts them, so that a new one is a deliberate change.
 
-There are two such modules, for `Quantity` and `Context`. Reopen this, and go back to `forbid`, when `starlark` offers a safe way or marks the derive's output so that the lint skips it.
+There were two such modules, for `Quantity` and `Context`; ADR 0025 adds four. Reopen this, and go back to `forbid`, when `starlark` offers a safe way or marks the derive's output so that the lint skips it.
 
 ### The file extension is `.star`
 

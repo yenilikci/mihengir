@@ -1,8 +1,10 @@
 //! Running a script within its limits.
 
 use std::cell::{Cell, RefCell};
-use std::sync::LazyLock;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, LazyLock};
 
+use mihengir_kernel::model::{self, Budgets, CancelToken, Clock, Graph, NodeKey};
 use serde::Serialize;
 use starlark::codemap::FileSpanRef;
 use starlark::environment::{Globals, GlobalsBuilder, LibraryExtension, Module};
@@ -15,8 +17,11 @@ use starlark::{Error, PrintHandler, starlark_module};
 use crate::codes;
 use crate::diagnostic::{Diagnostic, Severity, Span};
 use crate::errors;
+use crate::model::{Check, Model, Param, Part, QueryLimits, failures};
 use crate::quantity::{Quantity, units};
+use crate::registry::{BUILTINS, Form, PLANNED};
 use crate::scan::scan;
+use crate::values::Function;
 
 /// The syntax that scripts may use. `load` is parsed so that each one gets its
 /// own diagnostic.
@@ -74,8 +79,41 @@ impl Default for Limits {
     }
 }
 
+/// What one evaluation runs with.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct Options {
+    /// The limits of the script itself.
+    pub limits: Limits,
+    /// The budgets of the geometry that its queries need. `wall_time` and
+    /// `nodes` are for the whole evaluation, the others for each query.
+    pub budgets: Budgets,
+    /// The values for the script's parameters, by name. A bare number is in
+    /// millimetres or degrees where the parameter is a length or an angle.
+    pub params: BTreeMap<String, Quantity>,
+    /// Stops the evaluation from outside.
+    pub cancellation: CancelToken,
+    /// The clock for the time budget.
+    pub clock: Arc<dyn Clock + Send + Sync>,
+}
+
+impl Options {
+    /// The default limits and budgets, and no parameters.
+    #[must_use]
+    pub fn new(clock: Arc<dyn Clock + Send + Sync>) -> Self {
+        Self {
+            limits: Limits::default(),
+            budgets: Budgets::default(),
+            params: BTreeMap::new(),
+            cancellation: CancelToken::new(),
+            clock,
+        }
+    }
+}
+
 /// The result of one evaluation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[non_exhaustive]
 pub struct Evaluation {
     /// The problems found, in the order they were found.
     pub diagnostics: Vec<Diagnostic>,
@@ -83,10 +121,23 @@ pub struct Evaluation {
     pub output: String,
     /// The loop iterations and function calls made.
     pub steps: u64,
+    /// The parameters, in the order the script declares them.
+    pub params: Vec<Param>,
+    /// The results, in the order the script names them.
+    pub parts: Vec<Part>,
+    /// The expectations, in the order the script checks them.
+    pub checks: Vec<Check>,
+    /// The feature graph that the script built.
+    #[serde(skip)]
+    pub graph: Graph,
+    /// The place in the script that made each node.
+    #[serde(skip)]
+    spans: BTreeMap<NodeKey, Span>,
 }
 
 impl Evaluation {
-    /// Whether the script ran to its end without an error.
+    /// Whether the script ran to its end without an error. Its parts may
+    /// still fail when they are evaluated; see [`Self::failures`].
     #[must_use]
     pub fn is_ok(&self) -> bool {
         self.diagnostics
@@ -94,10 +145,17 @@ impl Evaluation {
             .all(|diagnostic| diagnostic.severity != Severity::Error)
     }
 
-    /// The evaluation as a JSON object.
+    /// The evaluation as a JSON object, without the graph.
     #[must_use]
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::json!(self)
+    }
+
+    /// The nodes that failed in an evaluation of [`Self::graph`], each as a
+    /// diagnostic at the place in the script that made the node.
+    #[must_use]
+    pub fn failures(&self, evaluation: &model::Evaluation) -> Vec<Diagnostic> {
+        failures(evaluation, &self.spans, &mut BTreeSet::new())
     }
 
     fn failed(diagnostics: Vec<Diagnostic>) -> Self {
@@ -105,6 +163,11 @@ impl Evaluation {
             diagnostics,
             output: String::new(),
             steps: 0,
+            params: Vec::new(),
+            parts: Vec::new(),
+            checks: Vec::new(),
+            graph: Graph::new(),
+            spans: BTreeMap::new(),
         }
     }
 }
@@ -116,86 +179,65 @@ mod context {
     )]
 
     use std::cell::{Cell, RefCell};
+    use std::sync::Arc;
 
     use starlark::any::ProvidesStaticType;
-    use starlark::codemap::FileSpan;
 
-    use crate::diagnostic::Diagnostic;
+    use crate::model::Model;
 
-    use super::Limits;
+    use super::Options;
 
-    /// The state of one evaluation that builtins can reach.
+    /// The state of one evaluation that the hooks of the evaluator use.
     #[derive(ProvidesStaticType)]
-    pub struct Context<'e> {
-        pub(super) limits: Limits,
-        pub(super) cancelled: &'e (dyn Fn() -> bool + Sync),
-        pub(super) diagnostics: RefCell<Vec<Diagnostic>>,
+    pub struct Context {
+        pub(super) options: Options,
+        pub(super) started: std::time::Duration,
+        pub(super) model: Arc<Model>,
         pub(super) output: RefCell<String>,
-        /// Where the statement that runs now is. Errors that a limit raises
-        /// have no place of their own.
-        pub(super) statement: RefCell<Option<FileSpan>>,
         pub(super) was_cancelled: Cell<bool>,
     }
 }
 
-pub use context::Context;
+pub(crate) use context::Context;
 
-impl<'e> Context<'e> {
-    const fn new(limits: Limits, cancelled: &'e (dyn Fn() -> bool + Sync)) -> Self {
-        Self {
-            limits,
-            cancelled,
-            diagnostics: RefCell::new(Vec::new()),
-            output: RefCell::new(String::new()),
-            statement: RefCell::new(None),
-            was_cancelled: Cell::new(false),
-        }
-    }
-
+impl Context {
     /// Asks the caller, and remembers the answer for [`exceeded`].
     fn is_cancelled(&self) -> bool {
-        let cancelled = (self.cancelled)();
+        let cancelled = self.options.cancellation.is_cancelled() || self.is_late();
         self.was_cancelled.set(cancelled);
         cancelled
     }
 
-    fn of<'a>(eval: &Evaluator<'_, 'a, 'e>) -> Option<&'a Self> {
+    fn is_late(&self) -> bool {
+        let used = self.options.clock.now().saturating_sub(self.started);
+        used >= self.options.budgets.wall_time
+    }
+
+    fn of<'a>(eval: &Evaluator<'_, 'a, '_>) -> Option<&'a Self> {
         eval.extra?.downcast_ref()
     }
 
-    /// Records a diagnostic and lets the script go on, so that one evaluation
-    /// can report several problems. A diagnostic without a span gets the one
-    /// of the running builtin's call.
-    ///
-    /// # Errors
-    ///
-    /// The diagnostic itself, if the evaluator does not come from this crate
-    /// and has no context to record it in.
-    pub fn report(
-        eval: &Evaluator<'_, '_, 'e>,
-        mut diagnostic: Diagnostic,
-    ) -> starlark::Result<()> {
-        if diagnostic.span.is_none() {
-            diagnostic.span = eval
-                .call_stack_top_location()
-                .map(|span| Box::new(Span::from(&span)));
-        }
-        let Some(context) = Self::of(eval) else {
-            return Err(Error::new_native(diagnostic));
-        };
-        context.diagnostics.borrow_mut().push(diagnostic);
-        Ok(())
+    /// The model that the running script builds.
+    pub(crate) fn model(eval: &Evaluator<'_, '_, '_>) -> starlark::Result<Arc<Model>> {
+        Self::of(eval)
+            .map(|context| Arc::clone(&context.model))
+            .ok_or_else(|| {
+                Error::new_native(Diagnostic::error(
+                    codes::INTERNAL,
+                    "the evaluator has no context",
+                ))
+            })
     }
 }
 
-impl PrintHandler for Context<'_> {
+impl PrintHandler for Context {
     fn println(&self, text: &str) -> starlark::Result<()> {
         let mut output = self.output.borrow_mut();
-        if output.len() + text.len() >= self.limits.heap_bytes {
+        if output.len() + text.len() >= self.options.limits.heap_bytes {
             return Err(Error::new_native(memory_exceeded(
                 "printed text",
                 output.len() + text.len() + 1,
-                self.limits.heap_bytes,
+                self.options.limits.heap_bytes,
             )));
         }
         output.push_str(text);
@@ -206,9 +248,12 @@ impl PrintHandler for Context<'_> {
 
 /// Runs the script `source`, which diagnostics call `file`.
 ///
-/// `cancelled` is asked before each statement and every 1000 steps; the
-/// evaluation stops once it returns true. A time limit is a function that
-/// compares a clock.
+/// Solids become nodes of a feature graph. Only what a query such as
+/// `s.volume` needs is evaluated, with `evaluator`, whose cache serves the
+/// next evaluation; the parts are left to the caller.
+///
+/// Cancellation and the time budget are checked before each statement, every
+/// 1000 steps and during queries.
 ///
 /// # Untrusted scripts
 ///
@@ -223,21 +268,9 @@ impl PrintHandler for Context<'_> {
 pub fn evaluate(
     file: &str,
     source: &str,
-    limits: &Limits,
-    cancelled: &(dyn Fn() -> bool + Sync),
+    options: &Options,
+    evaluator: &mut model::Evaluator,
 ) -> Evaluation {
-    evaluate_with(file, source, limits, cancelled, &GLOBALS)
-}
-
-/// [`evaluate`] with a choice of builtins.
-pub(crate) fn evaluate_with(
-    file: &str,
-    source: &str,
-    limits: &Limits,
-    cancelled: &(dyn Fn() -> bool + Sync),
-    globals: &Globals,
-) -> Evaluation {
-    let run = || run(file, source, limits, cancelled, globals);
     // The caller's stack can be too small for the nesting that is allowed.
     // WebAssembly has no threads; its release build fits its stack.
     #[cfg(not(target_family = "wasm"))]
@@ -245,7 +278,7 @@ pub(crate) fn evaluate_with(
         let thread = std::thread::Builder::new()
             .name("mihengir-script".to_owned())
             .stack_size(STACK_BYTES)
-            .spawn_scoped(scope, run);
+            .spawn_scoped(scope, || run(file, source, options, evaluator));
         match thread {
             Ok(thread) => thread
                 .join()
@@ -257,16 +290,17 @@ pub(crate) fn evaluate_with(
         }
     });
     #[cfg(target_family = "wasm")]
-    run()
+    run(file, source, options, evaluator)
 }
 
 fn run(
     file: &str,
     source: &str,
-    limits: &Limits,
-    cancelled: &(dyn Fn() -> bool + Sync),
-    globals: &Globals,
+    options: &Options,
+    evaluator: &mut model::Evaluator,
 ) -> Evaluation {
+    let limits = &options.limits;
+    let globals: &Globals = &GLOBALS;
     if limits.source_bytes == 0 || limits.steps == 0 || limits.heap_bytes == 0 {
         return Evaluation::failed(vec![Diagnostic::error(
             codes::INVALID_LIMIT,
@@ -306,41 +340,72 @@ fn run(
     }
     let undefined = errors::undefined_names(&ast, globals, &scan.names);
 
-    let context = Context::new(*limits, cancelled);
-    let (error, steps) = Module::with_temp_heap(|module| {
+    let started = options.clock.now();
+    let model = Model::new(
+        source,
+        options.params.clone(),
+        std::mem::take(evaluator),
+        QueryLimits {
+            budgets: options.budgets,
+            cancellation: options.cancellation.clone(),
+            clock: Arc::clone(&options.clock),
+            started,
+        },
+    );
+    let context = Context {
+        options: options.clone(),
+        started,
+        model: Arc::new(model),
+        output: RefCell::new(String::new()),
+        was_cancelled: Cell::new(false),
+    };
+    let (errors, steps) = Module::with_temp_heap(|module| {
         let mut eval = Evaluator::new(&module);
         let error = match prepare(&mut eval, &context) {
             Err(error) => Some(error),
             Ok(()) => eval.eval_module(ast, globals).err(),
         };
-        let diagnostic = error.map(|error| {
+        let diagnostics = error.map(|error| {
             errors::limit(&eval, &context, &error).map_or_else(
                 || errors::evaluation(&error, undefined),
                 |limit| vec![limit],
             )
         });
-        (diagnostic, eval.get_total_tick_count())
+        (diagnostics, eval.get_total_tick_count())
     });
-    let statement = context.statement.into_inner();
-    let mut diagnostics = context.diagnostics.into_inner();
-    diagnostics.extend(error.unwrap_or_default().into_iter().map(|mut diagnostic| {
-        if diagnostic.span.is_none() {
-            diagnostic.span = statement.as_ref().map(|span| Box::new(Span::from(span)));
+    let state = &mut *context.model.lock();
+    *evaluator = std::mem::take(&mut state.evaluator);
+    if let Some(errors) = errors {
+        for error in errors {
+            // What happens to a failed value after it was reported.
+            if !(state.has_errors() && errors::is_about_failed(&error)) {
+                state.report(error);
+            }
         }
-        diagnostic
-    }));
+    } else {
+        // A query that was stopped in the last statement.
+        if context.is_cancelled()
+            && let Some(limit) = stopped(&context)
+        {
+            state.report(limit);
+        }
+        let unknown = errors::unknown_params(&state.declared, &options.params);
+        state.diagnostics.extend(unknown);
+    }
     Evaluation {
-        diagnostics,
-        output: context.output.into_inner(),
+        diagnostics: std::mem::take(&mut state.diagnostics),
+        output: context.output.take(),
         steps,
+        params: std::mem::take(&mut state.params),
+        parts: std::mem::take(&mut state.parts),
+        checks: std::mem::take(&mut state.checks),
+        graph: std::mem::take(&mut state.graph),
+        spans: std::mem::take(&mut state.spans),
     }
 }
 
-fn prepare<'a, 'e: 'a>(
-    eval: &mut Evaluator<'_, 'a, 'e>,
-    context: &'a Context<'e>,
-) -> starlark::Result<()> {
-    let limits = &context.limits;
+fn prepare<'a>(eval: &mut Evaluator<'_, 'a, '_>, context: &'a Context) -> starlark::Result<()> {
+    let limits = &context.options.limits;
     // The collector recurses into nested values and can overflow the stack.
     // Without it, values that are no longer used count as well.
     eval.disable_gc();
@@ -372,20 +437,41 @@ impl<'e> BeforeStmtFuncDyn<'e> for Watch {
         let Some(context) = Context::of(eval) else {
             return Ok(());
         };
-        context.statement.replace(Some(span.to_file_span()));
+        context.model.lock().statement = Some(span.to_file_span());
         context.is_cancelled();
         exceeded(eval, context).map_or(Ok(()), |limit| Err(Error::new_native(limit)))
     }
 }
 
-/// The limit that the evaluation has passed, if any.
-pub(crate) fn exceeded(eval: &Evaluator<'_, '_, '_>, context: &Context<'_>) -> Option<Diagnostic> {
-    let limits = &context.limits;
-    if context.was_cancelled.get() {
+/// Why the evaluation was stopped, if it was: cancelled, or out of time.
+fn stopped(context: &Context) -> Option<Diagnostic> {
+    if !context.was_cancelled.get() {
+        return None;
+    }
+    if context.options.cancellation.is_cancelled() {
         return Some(Diagnostic::error(
             codes::CANCELLED,
             "the evaluation was cancelled",
         ));
+    }
+    Some(
+        Diagnostic::error(
+            codes::TIME_BUDGET_EXCEEDED,
+            "the evaluation takes too much time",
+        )
+        .with_measured(
+            "limit",
+            context.options.budgets.wall_time.as_secs_f64(),
+            Some("s"),
+        ),
+    )
+}
+
+/// The limit that the evaluation has passed, if any.
+pub(crate) fn exceeded(eval: &Evaluator<'_, '_, '_>, context: &Context) -> Option<Diagnostic> {
+    let limits = &context.options.limits;
+    if let Some(stopped) = stopped(context) {
+        return Some(stopped);
     }
     let heap = eval.heap().peak_allocated_bytes() + eval.frozen_heap().allocated_bytes();
     if heap > limits.heap_bytes {
@@ -422,14 +508,27 @@ pub(crate) const fn count(value: u64) -> f64 {
 static STANDARD: LazyLock<Globals> =
     LazyLock::new(|| Globals::extended_by(&[LibraryExtension::Print]));
 
-static GLOBALS: LazyLock<Globals> = LazyLock::new(|| builtins().build());
-
-/// The globals of every script. The modelling builtins join here.
-pub(crate) fn builtins() -> GlobalsBuilder {
-    GlobalsBuilder::extended_by(&[LibraryExtension::Print])
+/// The globals of every script: Starlark's own, the units, and what the
+/// registry holds.
+pub(crate) static GLOBALS: LazyLock<Globals> = LazyLock::new(|| {
+    let mut globals = GlobalsBuilder::extended_by(&[LibraryExtension::Print])
         .with(units)
-        .with(numbers)
-}
+        .with(numbers);
+    let builtins = BUILTINS.iter().map(|builtin| (builtin.name, builtin.form));
+    let planned = PLANNED.iter().map(|&(name, form, _)| (name, form));
+    for (name, form) in builtins.chain(planned) {
+        if form == Form::Function {
+            globals.set(
+                name,
+                Function {
+                    name: name.to_owned(),
+                    this: None,
+                },
+            );
+        }
+    }
+    globals.build()
+});
 
 /// Calls the builtin of Starlark's own library that ours replaces.
 fn standard<'v>(

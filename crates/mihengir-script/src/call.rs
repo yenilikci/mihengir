@@ -1,0 +1,401 @@
+//! Calling a builtin: binds and checks the arguments from its registry entry.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use mihengir_kernel::math::{Angle, Length};
+use mihengir_kernel::model::NodeKey;
+use starlark::eval::{Arguments, Evaluator};
+use starlark::values::list::ListRef;
+use starlark::values::tuple::TupleRef;
+use starlark::values::{Heap, Value};
+
+use crate::args;
+use crate::codes;
+use crate::diagnostic::{Diagnostic, Span};
+use crate::eval::Context;
+use crate::model::Model;
+use crate::quantity::{Dimension, Quantity};
+use crate::registry::{Builtin, Default, Form, Kind, Parameter, find};
+use crate::scan::closest;
+use crate::values::{Failed, Function, Solid, not_available, planned};
+
+/// An argument, read as the [`Kind`] of its parameter.
+pub(crate) enum Argument {
+    Length(Length),
+    Angle(Angle),
+    Number(f64),
+    Quantity(Quantity),
+    Text(String),
+    Solid(NodeKey),
+    Solids(Vec<NodeKey>),
+    Any,
+}
+
+/// One call of a builtin, with checked arguments.
+pub(crate) struct Call<'a, 'v> {
+    pub(crate) model: &'a Arc<Model>,
+    pub(crate) heap: Heap<'v>,
+    /// The call, or nothing for an attribute.
+    pub(crate) span: Option<Span>,
+    /// The solid of a method or an attribute.
+    this: Option<&'a Solid>,
+    /// Where the calls from the script down to this one are.
+    pub(crate) site: Vec<usize>,
+    arguments: BTreeMap<&'static str, Argument>,
+    /// The arguments as the script gives them.
+    values: BTreeMap<&'static str, Value<'v>>,
+}
+
+/// Reads an argument of this type: for the first name one that the registry
+/// requires, for the second one that can be left out.
+macro_rules! getters {
+    ($($($name:ident)?, $optional:ident, $variant:ident, $type:ty;)*) => {$(
+        $(pub(crate) fn $name(&self, name: &str) -> Result<$type, Diagnostic> {
+            self.$optional(name).ok_or_else(|| internal(name))
+        })?
+
+        pub(crate) fn $optional(&self, name: &str) -> Option<$type> {
+            match self.arguments.get(name) {
+                Some(Argument::$variant(value)) => Some(value.clone()),
+                _ => None,
+            }
+        }
+    )*};
+}
+
+impl<'v> Call<'_, 'v> {
+    getters! {
+        length, optional_length, Length, Length;
+        angle, optional_angle, Angle, Angle;
+        , optional_number, Number, f64;
+        quantity, optional_quantity, Quantity, Quantity;
+        text, optional_text, Text, String;
+        solid, optional_solid, Solid, NodeKey;
+        solids, optional_solids, Solids, Vec<NodeKey>;
+    }
+
+    /// An argument as the script gives it.
+    pub(crate) fn value(&self, name: &str) -> Option<Value<'v>> {
+        self.values.get(name).copied()
+    }
+
+    /// The solid that the method or attribute belongs to.
+    pub(crate) fn this(&self) -> Result<NodeKey, Diagnostic> {
+        node(self.this.ok_or_else(|| internal("self"))?)
+    }
+
+    pub(crate) fn alloc_solid(&self, node: NodeKey) -> Value<'v> {
+        self.heap.alloc(Solid::new(node, self.model))
+    }
+}
+
+fn internal(name: &str) -> Diagnostic {
+    Diagnostic::error(
+        codes::INTERNAL,
+        format_args!("the registry and the builtin disagree about `{name}`"),
+    )
+}
+
+pub(crate) fn node(solid: &Solid) -> Result<NodeKey, Diagnostic> {
+    solid.node.ok_or_else(|| internal("solid"))
+}
+
+/// Computes an attribute. Reports a problem and gives [`Failed`].
+pub(crate) fn attribute<'v>(builtin: &Builtin, this: &Solid, heap: Heap<'v>) -> Value<'v> {
+    let call = Call {
+        model: &this.model,
+        heap,
+        span: None,
+        this: Some(this),
+        site: Vec::new(),
+        arguments: BTreeMap::new(),
+        values: BTreeMap::new(),
+    };
+    (builtin.run)(&call).unwrap_or_else(|diagnostic| {
+        this.model.report(diagnostic);
+        Failed::alloc(&this.model, heap)
+    })
+}
+
+/// Calls a function or method. Reports problems and gives [`Failed`], so that
+/// the script goes on.
+pub(crate) fn invoke<'v>(
+    function: &Function,
+    args: &Arguments<'v, '_>,
+    eval: &mut Evaluator<'v, '_, '_>,
+) -> starlark::Result<Value<'v>> {
+    let heap = eval.heap();
+    let model = Context::model(eval)?;
+    let frames = eval.call_stack().frames;
+    let site = frames
+        .iter()
+        .filter_map(|frame| Some(frame.location.as_ref()?.span.begin().get() as usize))
+        .collect();
+    let span = eval.call_stack_top_location().map(|span| Span::from(&span));
+    let report = |mut diagnostic: Diagnostic| {
+        if diagnostic.span.is_none() {
+            diagnostic.span = span.clone().map(Box::new);
+        }
+        model.report(diagnostic);
+    };
+    let forms: &[Form] = if function.this.is_some() {
+        &[Form::Method]
+    } else {
+        &[Form::Function]
+    };
+    let Some(builtin) = find(&function.name, forms) else {
+        report(match planned(&function.name, Form::Function) {
+            Some((name, _, hint)) => not_available(name, hint),
+            None => internal(&function.name),
+        });
+        return Ok(Failed::alloc(&model, heap));
+    };
+    let positions: Vec<_> = args.positions(heap)?.collect();
+    let names: Vec<_> = args
+        .names_map()?
+        .into_iter()
+        .map(|(name, value)| (name.as_str(), value))
+        .collect();
+    if builtin.name == "param"
+        && let Some(name) = positions
+            .first()
+            .or_else(|| Some(&names.iter().find(|(name, _)| *name == "name")?.1))
+            .and_then(|name| name.unpack_str())
+    {
+        model.lock().declared.insert(name.to_owned());
+    }
+    let (bound, problems) = bind(builtin, &positions, &names);
+    let Some((arguments, values)) = bound else {
+        problems.into_iter().for_each(report);
+        return Ok(Failed::alloc(&model, heap));
+    };
+    let call = Call {
+        model: &model,
+        heap,
+        span: span.clone(),
+        this: function.this.as_ref(),
+        site,
+        arguments,
+        values,
+    };
+    Ok((builtin.run)(&call).unwrap_or_else(|diagnostic| {
+        report(diagnostic);
+        Failed::alloc(&model, heap)
+    }))
+}
+
+/// The arguments of a call by parameter, as read and as given.
+type Bound<'v> = (
+    BTreeMap<&'static str, Argument>,
+    BTreeMap<&'static str, Value<'v>>,
+);
+
+/// The arguments, or all that is wrong with them. Neither if an argument has
+/// failed and nothing else is wrong.
+fn bind<'v>(
+    builtin: &Builtin,
+    positions: &[Value<'v>],
+    names: &[(&str, Value<'v>)],
+) -> (Option<Bound<'v>>, Vec<Diagnostic>) {
+    let parameters = builtin.parameters;
+    let mut problems = Vec::new();
+    let wrong = |message: String| {
+        Diagnostic::error(codes::CALL_ARGUMENTS, message)
+            .with_hint(format!("the signature is `{}`", builtin.signature()))
+    };
+    if positions.len() > parameters.len() {
+        problems.push(wrong(format!(
+            "`{}` takes at most {} arguments, not {}",
+            builtin.name,
+            parameters.len(),
+            positions.len()
+        )));
+    }
+    let mut given: BTreeMap<&str, Value<'v>> = parameters
+        .iter()
+        .zip(positions)
+        .map(|(parameter, value)| (parameter.name, *value))
+        .collect();
+    for &(name, value) in names {
+        if !parameters.iter().any(|parameter| parameter.name == name) {
+            let known = parameters.iter().map(|parameter| parameter.name);
+            let guess = closest(name, known)
+                .map_or_else(String::new, |known| format!("; did you mean `{known}`?"));
+            problems.push(wrong(format!(
+                "`{}` has no parameter `{name}`{guess}",
+                builtin.name
+            )));
+        } else if given.insert(name, value).is_some() {
+            problems.push(wrong(format!("`{name}` is given twice")));
+        }
+    }
+    let mut arguments = BTreeMap::new();
+    let mut values = BTreeMap::new();
+    let mut failed = false;
+    for parameter in parameters {
+        // As in Python, `None` stands for an optional argument left out.
+        let value = given
+            .get(parameter.name)
+            .filter(|value| parameter.default == Default::Required || !value.is_none());
+        let argument = match (value, parameter.default) {
+            (Some(&value), _) => {
+                values.insert(parameter.name, value);
+                read(parameter, value)
+            }
+            (None, Default::Zero) => Ok(Some(Argument::Length(Length::from_mm(0.0)))),
+            (None, Default::None) => continue,
+            (None, Default::Required) => Err(wrong(format!(
+                "`{}` needs `{}`",
+                builtin.name, parameter.name
+            ))),
+        };
+        match argument {
+            Ok(Some(argument)) => {
+                arguments.insert(parameter.name, argument);
+            }
+            Ok(None) => failed = true,
+            Err(problem) => problems.push(problem),
+        }
+    }
+    let complete = !failed && problems.is_empty();
+    (complete.then_some((arguments, values)), problems)
+}
+
+/// Reads one argument; `None` if it has [`Failed`].
+fn read(parameter: &Parameter, value: Value<'_>) -> Result<Option<Argument>, Diagnostic> {
+    let name = parameter.name;
+    if Failed::from_value(value).is_some() {
+        return Ok(None);
+    }
+    let expects = |what: &str| {
+        Diagnostic::error(
+            codes::TYPE,
+            format_args!(
+                "`{name}` expects {what}, not a value of type {}",
+                value.get_type()
+            ),
+        )
+    };
+    Ok(Some(match parameter.kind {
+        Kind::Length => Argument::Length(args::length(name, value)?),
+        Kind::Size => {
+            let length = args::length(name, value)?;
+            if length.mm() <= 0.0 {
+                return Err(Diagnostic::error(
+                    codes::INVALID_DIMENSION,
+                    format_args!("`{name}` must be greater than zero"),
+                )
+                .with_measured(name, length.mm(), Some("mm")));
+            }
+            Argument::Length(length)
+        }
+        Kind::Angle => Argument::Angle(args::angle(name, value)?),
+        Kind::Number => Argument::Number(args::number(name, value)?),
+        Kind::Quantity => Argument::Quantity(
+            Quantity::read(value)?.ok_or_else(|| expects("a number or a quantity"))?,
+        ),
+        Kind::Text => Argument::Text(
+            value
+                .unpack_str()
+                .ok_or_else(|| expects("a string"))?
+                .to_owned(),
+        ),
+        Kind::Choice(choices) => {
+            let list = choices
+                .iter()
+                .map(|choice| format!("\"{choice}\""))
+                .collect::<Vec<_>>()
+                .join(", ");
+            match value.unpack_str() {
+                Some(text) if choices.contains(&text) => Argument::Text(text.to_owned()),
+                Some(text) => {
+                    return Err(Diagnostic::error(
+                        codes::CALL_ARGUMENTS,
+                        format_args!("`{name}` cannot be \"{text}\""),
+                    )
+                    .with_hint(format!("use one of {list}")));
+                }
+                None => return Err(expects(&format!("one of {list}"))),
+            }
+        }
+        Kind::Solid => match operand(value)? {
+            Operand::Solid(node) => Argument::Solid(node),
+            Operand::Failed => return Ok(None),
+            Operand::Other => return Err(expects("a solid")),
+        },
+        Kind::Solids => {
+            if items(value).is_none() {
+                return Err(expects("a list of solids"));
+            }
+            match solids(&format!("`{name}`"), value)? {
+                Some(nodes) => Argument::Solids(nodes),
+                None => return Ok(None),
+            }
+        }
+        Kind::Any => Argument::Any,
+    }))
+}
+
+/// A value where a solid is expected.
+pub(crate) enum Operand {
+    Solid(NodeKey),
+    Failed,
+    Other,
+}
+
+pub(crate) fn operand(value: Value<'_>) -> Result<Operand, Diagnostic> {
+    Ok(if Failed::from_value(value).is_some() {
+        Operand::Failed
+    } else if let Some(solid) = Solid::from_value(value) {
+        Operand::Solid(node(solid)?)
+    } else {
+        Operand::Other
+    })
+}
+
+/// The items of a list or tuple.
+pub(crate) fn items(value: Value<'_>) -> Option<Vec<Value<'_>>> {
+    ListRef::from_value(value)
+        .map(|list| list.content().to_vec())
+        .or_else(|| TupleRef::from_value(value).map(|tuple| tuple.content().to_vec()))
+}
+
+/// The nodes of a list of solids, which messages call `what`. `None` if one
+/// of them has failed.
+pub(crate) fn solids(what: &str, value: Value<'_>) -> Result<Option<Vec<NodeKey>>, Diagnostic> {
+    let mut nodes = Vec::new();
+    let mut failed = false;
+    for (index, item) in items(value).unwrap_or_default().into_iter().enumerate() {
+        match operand(item)? {
+            Operand::Solid(node) => nodes.push(node),
+            Operand::Failed => failed = true,
+            Operand::Other => {
+                return Err(Diagnostic::error(
+                    codes::TYPE,
+                    format_args!(
+                        "{what} holds a value of type {} at index {index}, not a solid",
+                        item.get_type()
+                    ),
+                ));
+            }
+        }
+    }
+    Ok((!failed).then_some(nodes))
+}
+
+/// Reads `value` in the dimension of `like`. A bare number gets the unit of a
+/// length or an angle, as for every argument.
+pub(crate) fn like(name: &str, value: Quantity, like: Dimension) -> Result<f64, Diagnostic> {
+    args::convert(
+        name,
+        value,
+        like,
+        matches!(like, Dimension::LENGTH | Dimension::ANGLE),
+    )
+}
+
+/// Whether the value is a Starlark integer.
+pub(crate) fn is_whole(value: Value<'_>) -> bool {
+    value.get_type() == "int"
+}

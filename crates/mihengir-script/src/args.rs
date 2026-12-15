@@ -1,8 +1,8 @@
 //! Reading the arguments of builtins.
 //!
 //! Each function takes the name of the parameter, for the message, and the
-//! value. The diagnostic it returns has no span: [`crate::Context::report`]
-//! adds the one of the call.
+//! value. The diagnostic it returns has no span; `call.rs` adds the one of the
+//! call.
 //!
 //! This is the only place where a bare number gets a unit: millimetres where
 //! a length is expected, degrees where an angle is. Areas and volumes have no
@@ -21,7 +21,7 @@ use crate::quantity::{Dimension, Quantity};
 ///
 /// `E_TYPE` if the value is not a number or quantity, `E_DIMENSION_MISMATCH`
 /// if it measures something else, `E_QUANTITY_OUT_OF_RANGE` if it is infinite.
-pub fn length(name: &str, value: Value<'_>) -> Result<Length, Diagnostic> {
+pub(crate) fn length(name: &str, value: Value<'_>) -> Result<Length, Diagnostic> {
     read(name, value, Dimension::LENGTH, true).map(Length::from_mm)
 }
 
@@ -30,7 +30,7 @@ pub fn length(name: &str, value: Value<'_>) -> Result<Length, Diagnostic> {
 /// # Errors
 ///
 /// As for [`length`].
-pub fn angle(name: &str, value: Value<'_>) -> Result<Angle, Diagnostic> {
+pub(crate) fn angle(name: &str, value: Value<'_>) -> Result<Angle, Diagnostic> {
     read(name, value, Dimension::ANGLE, true).map(Angle::from_degrees)
 }
 
@@ -39,18 +39,8 @@ pub fn angle(name: &str, value: Value<'_>) -> Result<Angle, Diagnostic> {
 /// # Errors
 ///
 /// As for [`length`].
-pub fn number(name: &str, value: Value<'_>) -> Result<f64, Diagnostic> {
+pub(crate) fn number(name: &str, value: Value<'_>) -> Result<f64, Diagnostic> {
     read(name, value, Dimension::NUMBER, false)
-}
-
-/// Reads a quantity of `dimension`, in millimetres and degrees. A bare number
-/// is an error.
-///
-/// # Errors
-///
-/// As for [`length`].
-pub fn quantity(name: &str, value: Value<'_>, dimension: Dimension) -> Result<f64, Diagnostic> {
-    read(name, value, dimension, false)
 }
 
 fn read(
@@ -68,6 +58,16 @@ fn read(
             ),
         ));
     };
+    convert(name, read, expected, bare_number)
+}
+
+/// The value in millimetres and degrees, if it has the `expected` dimension.
+pub(crate) fn convert(
+    name: &str,
+    read: Quantity,
+    expected: Dimension,
+    bare_number: bool,
+) -> Result<f64, Diagnostic> {
     let found = read.dimension();
     if found == expected || (bare_number && found == Dimension::NUMBER) {
         return Ok(read.value());

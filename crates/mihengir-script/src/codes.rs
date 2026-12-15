@@ -33,6 +33,24 @@ pub(crate) const INTERNAL: &str = "E_INTERNAL";
 pub(crate) const DIMENSION_MISMATCH: &str = "E_DIMENSION_MISMATCH";
 /// Quantities: a result that cannot be represented.
 pub(crate) const QUANTITY_OUT_OF_RANGE: &str = "E_QUANTITY_OUT_OF_RANGE";
+/// Builtins: a size that is not positive.
+pub(crate) const INVALID_DIMENSION: &str = "E_INVALID_DIMENSION";
+/// Builtins: a name that a later version will have.
+pub(crate) const NOT_AVAILABLE: &str = "E_NOT_AVAILABLE";
+/// Builtins: two parameters or parts with one name.
+pub(crate) const DUPLICATE_NAME: &str = "E_DUPLICATE_NAME";
+/// Builtins: a parameter outside its bounds.
+pub(crate) const PARAMETER_OUT_OF_RANGE: &str = "E_PARAMETER_OUT_OF_RANGE";
+/// Builtins: a value for a parameter that the script does not have.
+pub(crate) const UNKNOWN_PARAMETER: &str = "E_UNKNOWN_PARAMETER";
+/// Builtins: an expectation that does not hold.
+pub(crate) const EXPECTATION_FAILED: &str = "E_EXPECTATION_FAILED";
+/// Limits: more problems than one report shows.
+pub(crate) const TOO_MANY_PROBLEMS: &str = "E_TOO_MANY_PROBLEMS";
+/// Limits: the script builds too large a graph.
+pub(crate) const NODE_BUDGET_EXCEEDED: &str = "E_NODE_BUDGET_EXCEEDED";
+/// Limits: the evaluation took too long.
+pub(crate) const TIME_BUDGET_EXCEEDED: &str = "E_TIME_BUDGET_EXCEEDED";
 /// Limits: the evaluation was cancelled.
 pub(crate) const CANCELLED: &str = "E_CANCELLED";
 /// Limits: too many loop iterations and calls.
@@ -292,6 +310,12 @@ pub static CODES: &[CodeInfo] = &[
         "Check the divisor, for example a count or a length that can become zero.",
     ),
     entry(
+        "E_DUPLICATE_NAME",
+        "name used twice",
+        "Two parameters or two parts of the script have the same name.",
+        "Give each one a name of its own.",
+    ),
+    entry(
         "E_DUPLICATE_NODE",
         "graph node repeated",
         "Two nodes of a feature graph's JSON have the same content. Equal nodes are one node.",
@@ -326,6 +350,12 @@ pub static CODES: &[CodeInfo] = &[
         "operation failed",
         "A Starlark operation or function could not do what was asked; the message says why.",
         "Correct the expression the span points to.",
+    ),
+    entry(
+        "E_EXPECTATION_FAILED",
+        "expectation not met",
+        "A condition or value that the script checks with `expect` is not as it should be.",
+        "Correct the model, or the expectation if it is wrong. The message shows the measured and the expected value.",
     ),
     entry(
         "E_EXPORT_EMPTY_MESH",
@@ -622,6 +652,12 @@ pub static CODES: &[CodeInfo] = &[
         "Let the parts overlap, or keep them clearly apart. For a body built by hand, correct the vertex the message names.",
     ),
     entry(
+        "E_NOT_AVAILABLE",
+        "not available yet",
+        "The script uses a name that this version of the engine does not have yet.",
+        "Build the shape or the check from the builtins that exist. The hint of the message says how.",
+    ),
+    entry(
         "E_NOT_RIGID",
         "not a rigid motion",
         "The matrix of a transform scales, shears or mirrors, or has a value that is not finite.",
@@ -650,6 +686,12 @@ pub static CODES: &[CodeInfo] = &[
         "model too large",
         "A vertex lies outside the model extent of 100 m from the origin, or is not finite.",
         "Keep the model within 100 m of the origin.",
+    ),
+    entry(
+        "E_PARAMETER_OUT_OF_RANGE",
+        "parameter out of range",
+        "The value of a parameter is below its `min` or above its `max`.",
+        "Give a value within the bounds that the message shows, or change the bounds in the script.",
     ),
     entry(
         "E_PNG_ENCODE",
@@ -766,6 +808,12 @@ pub static CODES: &[CodeInfo] = &[
         "Split the model.",
     ),
     entry(
+        "E_TOO_MANY_PROBLEMS",
+        "too many problems",
+        "The script has more problems than one report shows, often because a loop repeats one.",
+        "Correct the problems shown and run the script again.",
+    ),
+    entry(
         "E_TRIANGLE_BUDGET_EXCEEDED",
         "triangle limit exceeded",
         "The mesh of the body, or the booleans of the model, need more triangles than the limit allows.",
@@ -830,6 +878,12 @@ pub static CODES: &[CodeInfo] = &[
         "unknown graph node",
         "The key does not name a node of this feature graph. It may come from another graph.",
         "Use the keys that this graph returned.",
+    ),
+    entry(
+        "E_UNKNOWN_PARAMETER",
+        "unknown parameter",
+        "A value was given for a parameter that the script does not declare.",
+        "Use a name that the script declares with `param`.",
     ),
     entry(
         "E_UNKNOWN_SHELL",

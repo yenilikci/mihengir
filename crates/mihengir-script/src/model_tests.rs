@@ -1,0 +1,610 @@
+//! Tests of the builtins: solids, placement, queries, parameters, parts and
+//! expectations.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use insta::assert_snapshot;
+use mihengir_kernel::model::{Budgets, EvalOptions, Evaluator, MonotonicClock, Operation};
+
+use crate::eval::GLOBALS;
+use crate::quantity::UNITS;
+use crate::registry::{BUILTINS, Form, PLANNED, STANDARD};
+use crate::tests::{code, interrupted, options, output, problems, run, run_with, texts, value};
+use crate::{Dimension, Evaluation, Options, Quantity, codes, evaluate};
+
+const BRACKET: &str = include_str!("../../../examples/bracket.star");
+
+/// The numbers of a quantity or point that the script prints.
+fn numbers(expression: &str) -> Vec<f64> {
+    value(expression)
+        .split([' ', ',', '[', ']'])
+        .filter_map(|word| word.parse().ok())
+        .collect()
+}
+
+#[track_caller]
+fn assert_close(expression: &str, expected: &[f64]) {
+    let found = numbers(expression);
+    assert_eq!(found.len(), expected.len(), "{expression}: {found:?}");
+    for (found, expected) in found.iter().zip(expected) {
+        assert!(
+            (found - expected).abs() <= 1e-6 * expected.abs().max(1.0),
+            "{expression}: {found}, not {expected}"
+        );
+    }
+}
+
+fn features(evaluation: &Evaluation) -> Vec<u64> {
+    evaluation
+        .graph
+        .nodes()
+        .filter_map(|(_, operation)| match operation {
+            Operation::Cuboid { feature, .. }
+            | Operation::Cylinder { feature, .. }
+            | Operation::Cone { feature, .. }
+            | Operation::Sphere { feature, .. }
+            | Operation::Torus { feature, .. } => Some(feature.get()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn with_params(params: &[(&str, f64, Dimension)]) -> Options {
+    Options {
+        params: params
+            .iter()
+            .map(|&(name, value, dimension)| {
+                (name.to_owned(), Quantity::new(value, dimension).unwrap())
+            })
+            .collect(),
+        ..options()
+    }
+}
+
+// The registry.
+
+#[test]
+fn nothing_is_callable_without_being_registered() {
+    let globals: BTreeSet<_> = GLOBALS
+        .names()
+        .map(|name| name.as_str().to_owned())
+        .collect();
+    let functions = BUILTINS
+        .iter()
+        .filter(|builtin| builtin.form == Form::Function)
+        .map(|builtin| builtin.name)
+        .chain(
+            PLANNED
+                .iter()
+                .filter(|planned| planned.1 == Form::Function)
+                .map(|planned| planned.0),
+        );
+    let known: BTreeSet<_> = functions
+        .chain(STANDARD.iter().copied())
+        .chain(UNITS.iter().map(|unit| unit.0))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(globals, known);
+    // Methods and attributes.
+    let members: BTreeSet<_> = BUILTINS
+        .iter()
+        .filter(|builtin| builtin.form != Form::Function)
+        .map(|builtin| builtin.name.to_owned())
+        .collect();
+    let listed = output("for name in dir(sphere(r=1)):\n  print(name)");
+    assert_eq!(
+        listed.lines().map(str::to_owned).collect::<BTreeSet<_>>(),
+        members
+    );
+}
+
+#[test]
+fn names_are_unique_and_every_example_runs() {
+    let names: BTreeSet<_> = BUILTINS.iter().map(|builtin| builtin.name).collect();
+    let planned: BTreeSet<_> = PLANNED.iter().map(|planned| planned.0).collect();
+    assert_eq!(names.len(), BUILTINS.len());
+    assert!(names.is_disjoint(&planned));
+    for builtin in BUILTINS {
+        assert!(builtin.example.contains(builtin.name), "{}", builtin.name);
+        assert!(builtin.description.ends_with('.'), "{}", builtin.name);
+        output(&format!(
+            "s = box(20*mm, 20*mm, 20*mm)\n{}",
+            builtin.example
+        ));
+    }
+}
+
+#[test]
+fn a_planned_name_says_what_to_do_instead() {
+    assert_snapshot!(problems("s = box(1, 1, 1)\nexpect(min_wall(s) >= 2*mm)\nexpect(clearance(s, s) > 1)\nt = s.fillet(s.edges(), r=1)\nprint(s.bbox.size)"), @r"
+    error[E_NOT_AVAILABLE]: `min_wall` is not available yet
+     --> part.star:2:8
+      hint: compare the dimensions that make the wall
+    error[E_NOT_AVAILABLE]: `clearance` is not available yet
+     --> part.star:3:8
+      hint: check that `(a & b).volume` is 0*mm3
+    error[E_NOT_AVAILABLE]: `edges` is not available yet
+     --> part.star:4:1
+      hint: edges cannot be selected yet
+    error[E_NOT_AVAILABLE]: `fillet` is not available yet
+     --> part.star:4:1
+      hint: leave the edges sharp
+    error[E_NOT_AVAILABLE]: `bbox` is not available yet
+     --> part.star:5:1
+      hint: work with the dimensions and positions you chose
+    ");
+}
+
+// Solids.
+
+#[test]
+fn primitives_are_centred_on_the_origin() {
+    let pi = std::f64::consts::PI;
+    for (solid, volume) in [
+        ("box(10, 20*mm, 3*cm)", 6000.0),
+        ("cylinder(h=10, r=2)", 40.0 * pi),
+        ("cylinder(10, d=4)", 40.0 * pi),
+        ("sphere(d=4)", 32.0 / 3.0 * pi),
+        ("torus(10, 2)", 80.0 * pi * pi),
+    ] {
+        assert_close(&format!("{solid}.volume"), &[volume]);
+        assert_close(
+            &format!(
+                "[{solid}.center_of_mass.x, {solid}.center_of_mass.y, {solid}.center_of_mass.z]"
+            ),
+            &[0.0; 3],
+        );
+    }
+    // The centre of mass of a cone is a quarter of the height above its base.
+    assert_close("cone(h=8, r1=4).center_of_mass.z", &[-2.0]);
+    assert_close("cone(h=8, r1=0, r2=4).center_of_mass.z", &[2.0]);
+    assert_close("cone(h=3, r1=2, r2=1).volume", &[7.0 * pi]);
+    assert_close("box(1, 2, 3).area", &[22.0]);
+}
+
+#[test]
+fn solids_combine_with_operators_and_lists() {
+    for (solid, volume) in [
+        ("a + b", 12.0),
+        ("a - b", 4.0),
+        ("a & b", 4.0),
+        ("a + [b, far]", 20.0),
+        ("[b, far] + a", 20.0),
+        ("a - (b, far)", 4.0),
+        ("a - []", 8.0),
+        ("a + []", 8.0),
+        ("union([a, b, far])", 20.0),
+        ("union([a])", 8.0),
+    ] {
+        let script = format!(
+            "a = box(2, 2, 2)\nb = a.move(x=1)\nfar = a.move(z=10)\nprint(({solid}).volume)"
+        );
+        let evaluation = run(&script);
+        assert_eq!(evaluation.diagnostics, [], "{solid}");
+        let found: f64 = evaluation
+            .output
+            .split(' ')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!((found - volume).abs() < 1e-9, "{solid}: {found}");
+    }
+}
+
+#[test]
+fn a_list_is_united_in_a_balanced_tree() {
+    let evaluation = run(
+        "holes = [cylinder(h=4, r=1).move(x=4*i) for i in range(8)]\nplate = box(80, 10, 2) - holes",
+    );
+    assert_eq!(evaluation.diagnostics, []);
+    let mut depth: BTreeMap<_, u32> = BTreeMap::new();
+    for (key, operation) in evaluation.graph.nodes() {
+        let own = match operation {
+            Operation::Boolean { first, second, .. } => 1 + depth[first].max(depth[second]),
+            Operation::Transform { input, .. } => depth[input],
+            _ => 0,
+        };
+        depth.insert(key, own);
+    }
+    // Three levels for eight holes, and one cut.
+    assert_eq!(depth.values().max(), Some(&4));
+}
+
+#[test]
+fn solids_turn_and_move() {
+    let center = |placed: &str| {
+        format!(
+            "[box(2, 2, 2).move(x=10){placed}.center_of_mass.x, box(2, 2, 2).move(x=10){placed}.center_of_mass.y, box(2, 2, 2).move(x=10){placed}.center_of_mass.z]"
+        )
+    };
+    assert_close(&center(""), &[10.0, 0.0, 0.0]);
+    assert_close(&center(".rotate('z', 90*deg)"), &[0.0, 10.0, 0.0]);
+    assert_close(&center(".rotate('y', 90)"), &[0.0, 0.0, -10.0]);
+    assert_close(&center(".rotate('x', 90)"), &[10.0, 0.0, 0.0]);
+    assert_close(&center(".rotate('z', -90)"), &[0.0, -10.0, 0.0]);
+    assert_close(&center(".rotate('z', 180)"), &[-10.0, 0.0, 0.0]);
+    let half = 10.0 * std::f64::consts::FRAC_1_SQRT_2;
+    assert_close(&center(".rotate('z', 45)"), &[half, half, 0.0]);
+    assert_close(
+        &center(".rotate('z', 45).move(y=1)"),
+        &[half, half + 1.0, 0.0],
+    );
+    // Quarter turns are exact.
+    for axis in ["x", "y", "z"] {
+        for angle in [-360, -270, -90, 0, 90, 180, 270, 450] {
+            let evaluation = run(&format!("sphere(r=1).rotate('{axis}', {angle}*deg)"));
+            let rows = evaluation
+                .graph
+                .nodes()
+                .find_map(|(_, operation)| match operation {
+                    Operation::Transform { transform, .. } => Some(transform.to_rows()),
+                    _ => None,
+                })
+                .unwrap();
+            for entry in rows.iter().flatten() {
+                assert!([-1.0, 0.0, 1.0].contains(entry), "{axis} {angle}: {rows:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn building_computes_no_geometry() {
+    let mut evaluator = Evaluator::default();
+    let evaluation = evaluate("part.star", BRACKET, &options(), &mut evaluator);
+    assert_eq!(evaluation.diagnostics, []);
+    let computed = |source: &str| {
+        let mut evaluator = Evaluator::default();
+        let evaluation = evaluate("part.star", source, &options(), &mut evaluator);
+        assert_eq!(evaluation.diagnostics, [], "{source}");
+        let all: Vec<_> = evaluation.graph.nodes().map(|(key, _)| key).collect();
+        let clock = MonotonicClock::new();
+        let after = evaluator
+            .evaluate(&evaluation.graph, &all, &EvalOptions::new(&clock))
+            .unwrap();
+        after.stats().cached
+    };
+    assert_eq!(computed("a = box(1, 1, 1) + sphere(r=1)\npart('a', a)"), 0);
+    // A query needs its own node and those below it: here the box and its
+    // move to the origin.
+    assert_eq!(
+        computed("a = box(1, 1, 1)\nb = a + sphere(r=3)\nexpect(a.volume > 0*mm3)"),
+        2
+    );
+}
+
+// Feature ids.
+
+#[test]
+fn feature_ids_do_not_depend_on_values() {
+    let source = |width: &str, n: u32| {
+        format!(
+            "w = param('w', {width})\ndef post(x):\n  return cylinder(h=w, r=1).move(x=x)\nposts = [post(4*i) for i in range({n})]\nfor i in range(2):\n  posts.append(sphere(r=w + i*mm))\nlast = box(w, w, w) + posts + [post(1), post(2)]"
+        )
+    };
+    let first = run(&source("4*mm", 3));
+    assert_eq!(first.diagnostics, []);
+    let ids: BTreeSet<_> = features(&first).into_iter().collect();
+    assert_eq!(ids.len(), 3 + 2 + 1 + 2);
+    // A longer number in the source, and a value from outside.
+    for other in [
+        run(&source("400.25*mm", 3)),
+        run_with(
+            &source("4*mm", 3),
+            &with_params(&[("w", 7.0, Dimension::LENGTH)]),
+        ),
+    ] {
+        assert_eq!(other.diagnostics, []);
+        assert_eq!(features(&other).into_iter().collect::<BTreeSet<_>>(), ids);
+    }
+    // More of them: the new ones are new, the others stay.
+    let more: BTreeSet<_> = features(&run(&source("4*mm", 5))).into_iter().collect();
+    assert!(more.is_superset(&ids));
+    assert_eq!(more.len(), ids.len() + 2);
+}
+
+// Errors.
+
+#[test]
+fn one_run_reports_independent_errors_and_no_follow_ups() {
+    assert_snapshot!(problems(
+        "a = box(40*deg, -1, 4)\nb = cylinder(h=4)\nc = (a + b - [a]).move(x=1).rotate('x', 1)\nv = c.volume * 2 + 1*mm3\nif v > 3*mm3 and 3*mm3 < v:\n  print('no')\npart('c', c)\nexpect(c.volume, approx(5*mm3, rel=0.1))\nexpect(c.area > 1*mm2)\nok = 1*mm2 < c.area\nexpect(ok, 'ok')\nexpect([c.volume], [1*mm3])\nexpect(2*mm, 3*mm, 'independent')\nexpect(c.volume, 1*mm3)\nexpect(1*mm3, c.volume)\nd = box(1, 1, 1) & 5\ne = sphere(radius=4, d=3)\nf = box(1, 2, 3, 4)\ng = box(1, 2).move(w=1)\nh = box(1, 1, 1) - [b, 7]\ni = box(1, 1, 1) & [a]"
+    ), @r"
+    error[E_DIMENSION_MISMATCH]: `x` expects a length, not an angle
+     --> part.star:1:5
+      x = 40 deg
+    error[E_INVALID_DIMENSION]: `y` must be greater than zero
+     --> part.star:1:5
+      y = -1 mm
+    error[E_CALL_ARGUMENTS]: neither `r` nor `d` is given
+     --> part.star:2:5
+      hint: give the radius `r` or the diameter `d`
+    error[E_EXPECTATION_FAILED]: independent: the value is not as expected
+     --> part.star:13:1
+      measured = 2 mm; expected = 3 mm
+      hint: compare measured values with approx(value, rel=…) or approx(value, abs=…)
+    error[E_TYPE]: cannot use `&` between solid and int
+     --> part.star:16:1
+    error[E_CALL_ARGUMENTS]: `sphere` has no parameter `radius`
+     --> part.star:17:5
+      hint: the signature is `sphere(r=None, d=None)`
+    error[E_CALL_ARGUMENTS]: `box` takes at most 3 arguments, not 4
+     --> part.star:18:5
+      hint: the signature is `box(x, y, z)`
+    error[E_CALL_ARGUMENTS]: `box` needs `z`
+     --> part.star:19:5
+      hint: the signature is `box(x, y, z)`
+    error[E_TYPE]: the list after `-` holds a value of type int at index 1, not a solid
+     --> part.star:20:1
+    error[E_TYPE]: cannot use `&` between solid and list
+     --> part.star:21:1
+      hint: intersect with one solid, such as union(list)
+    ");
+}
+
+#[test]
+fn an_error_after_a_failed_value_is_not_reported_if_it_is_about_it() {
+    // `failed` has no meaning in `**`, `//` or a format, so Starlark stops.
+    assert_snapshot!(problems("a = box(-1, 1, 1)\nb = a.volume // 2\nc = 1 // 0"), @r"
+    error[E_INVALID_DIMENSION]: `x` must be greater than zero
+     --> part.star:1:5
+      x = -1 mm
+    ");
+    assert_snapshot!(problems("a = box(-1, 1, 1)\nfail('failed for good')"), @r"
+    error[E_INVALID_DIMENSION]: `x` must be greater than zero
+     --> part.star:1:5
+      x = -1 mm
+    error[E_SCRIPT_FAILED]: failed for good
+     --> part.star:2:1
+    ");
+    assert_snapshot!(problems("a = box(-1, 1, 1)\nfor x in a:\n  pass"), @r"
+    error[E_INVALID_DIMENSION]: `x` must be greater than zero
+     --> part.star:1:5
+      x = -1 mm
+    ");
+}
+
+#[test]
+fn a_kernel_failure_points_at_the_line_that_made_the_node() {
+    let source = "a = box(1, 1, 1)\nring = torus(1*mm, 2*mm)\nb = a + ring\nc = b.move(x=1)\nprint(c.volume)\nprint(c.area)\npart('c', c)";
+    let evaluation = run(source);
+    assert_snapshot!(texts(&evaluation.diagnostics), @r"
+    error[E_NOT_RING_TORUS]: a torus with major radius 1 mm and minor radius 2 mm is not a ring torus
+     --> part.star:2:8
+    ");
+    // The same failure from an evaluation by the caller.
+    let mut evaluator = Evaluator::default();
+    let clock = MonotonicClock::new();
+    let parts: Vec<_> = evaluation.parts.iter().map(|part| part.node).collect();
+    let built = evaluator
+        .evaluate(&evaluation.graph, &parts, &EvalOptions::new(&clock))
+        .unwrap();
+    assert_eq!(evaluation.failures(&built), evaluation.diagnostics);
+}
+
+#[test]
+fn a_query_stays_within_the_budgets() {
+    let source = "s = sphere(r=3) - box(1, 9, 1)\nprint(s.volume)";
+    let reads = (0..400)
+        .map(|at| (at, run_with(source, &interrupted(at, true))))
+        .inspect(|(_, evaluation)| {
+            if !evaluation.is_ok() {
+                assert_eq!(code(evaluation), codes::CANCELLED);
+            }
+        })
+        .find(|(_, evaluation)| evaluation.is_ok())
+        .map(|(at, _)| at);
+    // The clock is read before both statements, and by the evaluator.
+    assert!(reads.is_some_and(|reads| reads > 4), "{reads:?}");
+    for at in 0..reads.unwrap() {
+        let evaluation = run_with(source, &interrupted(at, false));
+        assert!(
+            evaluation.is_ok() || code(&evaluation) == codes::TIME_BUDGET_EXCEEDED,
+            "{at}: {}",
+            texts(&evaluation.diagnostics)
+        );
+    }
+    let small = Options {
+        budgets: Budgets {
+            nodes: 2,
+            ..Budgets::default()
+        },
+        ..options()
+    };
+    assert_snapshot!(texts(&run_with(source, &small).diagnostics), @r"
+    error[E_NODE_BUDGET_EXCEEDED]: the script builds more than 2 nodes
+     --> part.star:1:19
+    ");
+}
+
+#[test]
+fn a_loop_does_not_flood_the_report_or_the_graph() {
+    assert_eq!(
+        code(&run("for i in range(100000):\n  box(-1, 1, 1)")),
+        codes::INVALID_DIMENSION
+    );
+    let many = run("for i in range(1000):\n  box(-1 - i, 1, 1)").diagnostics;
+    assert_eq!(many.len(), crate::MAX_DIAGNOSTICS + 1);
+    assert_eq!(many.last().unwrap().code, codes::TOO_MANY_PROBLEMS);
+    let evaluation = run("for i in range(100000):\n  sphere(r=1)");
+    assert_eq!(code(&evaluation), codes::NODE_BUDGET_EXCEEDED);
+    assert_eq!(evaluation.graph.len(), Budgets::default().nodes);
+}
+
+#[test]
+fn a_query_fits_the_stack_at_the_deepest_call() {
+    let depth = crate::MAX_CALL_DEPTH - 3;
+    output(&format!(
+        "def f(n):\n  if n == 0:\n    return (sphere(r=3) - [cylinder(h=20, r=1).move(x=1), box(1, 9, 1).rotate('z', 20)]).volume\n  return f(n - 1)\nprint(f({depth}))"
+    ));
+}
+
+// Parameters, parts and expectations.
+
+#[test]
+fn parameters_take_values_from_outside() {
+    let source = "w = param('width', 40*mm, min=20, max=12*cm)\nn = param('count', 3, min=1)\nf = param('factor', 0.5)\na = param('angle', 30*deg)\nprint(w, n, type(n), f, a)";
+    let evaluation = run(source);
+    assert_eq!(evaluation.output, "40 mm 3 int 0.5 30 deg\n");
+    let options = with_params(&[
+        ("width", 50.0, Dimension::NUMBER),
+        ("count", 4.0, Dimension::NUMBER),
+        ("factor", 2.0, Dimension::NUMBER),
+        ("angle", 45.0, Dimension::ANGLE),
+    ]);
+    let evaluation = run_with(source, &options);
+    assert_eq!(evaluation.diagnostics, []);
+    assert_eq!(evaluation.output, "50 mm 4 int 2.0 45 deg\n");
+    let width = &evaluation.params[0];
+    assert_eq!((width.value, width.default), (50.0, 40.0));
+    assert_eq!((width.min, width.max), (Some(20.0), Some(120.0)));
+    assert_eq!(width.unit.as_deref(), Some("mm"));
+}
+
+#[test]
+fn wrong_parameters_are_reported() {
+    let source = "w = param('width', 40*mm, min=20*mm, max=120*mm)\nn = param('count', 3)";
+    let options = with_params(&[
+        ("widhth", 50.0, Dimension::LENGTH),
+        ("color", 50.0, Dimension::LENGTH),
+        ("width", 500.0, Dimension::LENGTH),
+        ("count", 1.5, Dimension::NUMBER),
+    ]);
+    assert_snapshot!(texts(&run_with(source, &options).diagnostics), @r#"
+    error[E_PARAMETER_OUT_OF_RANGE]: the value of the parameter "width" is out of range
+     --> part.star:1:5
+      width = 500 mm; min = 20 mm; max = 120 mm
+    error[E_TYPE]: the parameter "count" must be a whole number, like its default
+     --> part.star:2:5
+      count = 1.5
+    error[E_UNKNOWN_PARAMETER]: the script has no parameter "color"
+      hint: its parameters are count, width
+    error[E_UNKNOWN_PARAMETER]: the script has no parameter "widhth"
+      hint: did you mean "width"?
+    "#);
+    let options = with_params(&[("width", 5.0, Dimension::ANGLE)]);
+    assert_snapshot!(texts(&run_with(source, &options).diagnostics), @r"
+    error[E_DIMENSION_MISMATCH]: `width` expects a length, not an angle
+     --> part.star:1:5
+      width = 5 deg
+    ");
+    assert_snapshot!(problems("a = param('a', 5*mm, min=6*mm)\nb = param('b', 5*mm, min=6*deg)\nc = param('c', 'x')\nc = param('c', 1)\nc = param('c', 2)"), @r#"
+    error[E_PARAMETER_OUT_OF_RANGE]: the default of the parameter "a" is out of range
+     --> part.star:1:5
+      a = 5 mm; min = 6 mm
+    error[E_DIMENSION_MISMATCH]: `min` expects a length, not an angle
+     --> part.star:2:5
+      min = 6 deg
+    error[E_TYPE]: `default` expects a number or a quantity, not a value of type string
+     --> part.star:3:5
+    error[E_DUPLICATE_NAME]: there are two parameters named "c"
+     --> part.star:5:5
+    "#);
+}
+
+#[test]
+fn parts_have_a_name_and_a_material() {
+    let evaluation = run("s = sphere(r=1)\npart('a', s)\npart('b', s, material='steel')");
+    assert_eq!(evaluation.diagnostics, []);
+    let parts: Vec<_> = evaluation
+        .parts
+        .iter()
+        .map(|part| (part.name.as_str(), part.material.as_deref()))
+        .collect();
+    assert_eq!(parts, [("a", None), ("b", Some("steel"))]);
+    assert_snapshot!(problems("s = sphere(r=1)\npart('a', s)\npart('a', s)\npart(s, 'a')"), @r#"
+    error[E_DUPLICATE_NAME]: there are two parts named "a"
+     --> part.star:3:1
+    error[E_TYPE]: `name` expects a string, not a value of type solid
+     --> part.star:4:1
+    error[E_TYPE]: `solid` expects a solid, not a value of type string
+     --> part.star:4:1
+    "#);
+}
+
+#[test]
+fn expectations_show_the_measured_and_the_expected_value() {
+    let passed = run(
+        "expect(True)\nexpect(1 < 2, 'order')\nexpect(5*mm, 0.5*cm)\nexpect('a', 'a')\nexpect(5.004*mm, approx(5*mm, rel=0.001))\nexpect(5.09*mm, approx(5*mm, rel=0.001, abs=0.1), 'both')\nexpect(0*mm, approx(0*mm, abs=0))",
+    );
+    assert_eq!(passed.diagnostics, []);
+    assert_eq!(passed.checks.len(), 7);
+    assert!(passed.checks.iter().all(|check| check.passed));
+    assert_snapshot!(problems("x = 5*mm\nexpect(x > 6*mm, 'x is large')\nexpect(x, approx(6*mm, rel=0.01), 'x')\nexpect(x, 6*mm)\nexpect('a', 'b')\nexpect([1], [2])\nexpect(x)\nexpect(x, approx(6*deg, rel=1))\nexpect(x, approx(6*mm))\nexpect(x, approx(5*mm, rel=-1))"), @r#"
+    error[E_EXPECTATION_FAILED]: x is large: the condition is false, not true
+     --> part.star:2:1
+    error[E_EXPECTATION_FAILED]: x: the value is not as expected
+     --> part.star:3:1
+      measured = 5 mm; expected = 6 mm; tolerance = 0.06 mm
+    error[E_EXPECTATION_FAILED]: the value is not as expected
+     --> part.star:4:1
+      measured = 5 mm; expected = 6 mm
+      hint: compare measured values with approx(value, rel=…) or approx(value, abs=…)
+    error[E_EXPECTATION_FAILED]: measured "a", expected "b"
+     --> part.star:5:1
+    error[E_EXPECTATION_FAILED]: measured a value of type list, expected a value of type list
+     --> part.star:6:1
+    error[E_TYPE]: `actual` expects a condition, not a value of type quantity
+     --> part.star:7:1
+      hint: compare it, as in expect(x > 2*mm) or expect(x, approx(2*mm, rel=0.01))
+    error[E_DIMENSION_MISMATCH]: `actual` expects an angle, not a length
+     --> part.star:8:1
+      actual = 5 mm
+    error[E_CALL_ARGUMENTS]: `approx` needs a tolerance
+     --> part.star:9:11
+      hint: give `rel`, a fraction such as rel=0.01, or `abs`, such as abs=0.1*mm
+    error[E_CALL_ARGUMENTS]: the tolerance of `approx` is negative
+     --> part.star:10:11
+    "#);
+}
+
+#[test]
+fn the_bracket_builds_and_meets_its_expectations() {
+    let evaluation = run(BRACKET);
+    assert_eq!(evaluation.diagnostics, []);
+    assert_eq!(evaluation.parts.len(), 1);
+    assert!(evaluation.checks.iter().all(|check| check.passed));
+    let wide = run_with(BRACKET, &with_params(&[("width", 60.0, Dimension::LENGTH)]));
+    assert_eq!(code(&wide), codes::EXPECTATION_FAILED);
+    let measured = &wide.diagnostics[0].measured[0];
+    assert!((measured.value - 6289.93).abs() < 0.01, "{measured:?}");
+}
+
+// The documentation.
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn the_documentation_is_current() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/src/reference/");
+    for (file, text) in [
+        ("cheat-sheet.md", crate::cheat_sheet()),
+        ("builtins.md", crate::reference()),
+    ] {
+        let path = format!("{root}{file}");
+        if std::env::var_os("UPDATE_DOCS").is_some() {
+            std::fs::write(&path, &text).unwrap();
+        }
+        let found = std::fs::read_to_string(&path).unwrap_or_default();
+        assert_eq!(
+            found.replace("\r\n", "\n"),
+            text,
+            "run `UPDATE_DOCS=1 cargo test -p mihengir-script documentation`"
+        );
+    }
+}
+
+#[test]
+fn the_script_in_the_cheat_sheet_runs() {
+    let sheet = crate::cheat_sheet();
+    // About 2,000 tokens (ADR 0025).
+    assert!(sheet.chars().count() <= 6000);
+    let script = sheet
+        .split("```")
+        .nth(1)
+        .unwrap()
+        .trim_start_matches("python\n");
+    let evaluation = run(script);
+    assert_eq!(evaluation.diagnostics, []);
+    assert_eq!(evaluation.parts.len(), 1);
+}

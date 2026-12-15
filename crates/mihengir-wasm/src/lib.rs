@@ -1,8 +1,12 @@
 //! WebAssembly bindings of the mihengir solid-modelling engine.
 //!
 //! The playground and the npm package build on these bindings. Model building
-//! is exposed from milestone M2.
+//! is exposed through [`evaluate`].
 
+use std::sync::Arc;
+
+use mihengir::kernel::model::Evaluator;
+use mihengir::script::Options;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 /// Version of the engine.
@@ -12,15 +16,51 @@ pub fn version() -> String {
     mihengir::VERSION.to_owned()
 }
 
-/// Runs a script with the default limits. Returns a JSON object with the
-/// `diagnostics`, the printed `output` and the number of `steps`.
+/// Runs a script with the default limits and budgets. Returns a JSON object
+/// with the `diagnostics`, the printed `output`, the number of `steps`, and
+/// the `params`, `parts` and `checks` of the script.
 #[wasm_bindgen]
 #[must_use]
 pub fn evaluate(file: &str, source: &str) -> String {
-    let limits = mihengir::script::Limits::default();
-    mihengir::script::evaluate(file, source, &limits, &|| false)
+    let options = Options::new(Arc::new(clock::SystemClock::new()));
+    mihengir::script::evaluate(file, source, &options, &mut Evaluator::default())
         .to_json()
         .to_string()
+}
+
+/// The time since 1970 from the JavaScript host. `performance.now` would not
+/// jump when the system clock is set, but some hosts do not have it.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod clock {
+    use std::time::Duration;
+
+    use mihengir::kernel::model::Clock;
+    use wasm_bindgen::prelude::wasm_bindgen;
+
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_namespace = Date, js_name = now)]
+        fn now() -> f64;
+    }
+
+    pub(crate) struct SystemClock;
+
+    impl SystemClock {
+        pub(crate) const fn new() -> Self {
+            Self
+        }
+    }
+
+    impl Clock for SystemClock {
+        fn now(&self) -> Duration {
+            Duration::try_from_secs_f64(now() / 1e3).unwrap_or_default()
+        }
+    }
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod clock {
+    pub(crate) use mihengir::kernel::model::MonotonicClock as SystemClock;
 }
 
 #[cfg(test)]

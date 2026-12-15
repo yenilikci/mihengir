@@ -1118,6 +1118,7 @@ name = "mihengir-script"
 version = "0.0.0"
 dependencies = [
  "allocative",
+ "blake3",
  "getrandom",
  "insta",
  "mihengir-kernel",

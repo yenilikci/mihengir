@@ -1,6 +1,6 @@
 //! Turning the errors of the `starlark` crate into diagnostics.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use starlark::analysis::AstModuleLint;
 use starlark::environment::Globals;
@@ -12,7 +12,7 @@ use starlark::{Error, ErrorKind};
 use crate::codes;
 use crate::diagnostic::{Diagnostic, Span};
 use crate::eval::{Context, MAX_CALL_DEPTH, MAX_NESTING, count, exceeded};
-use crate::quantity::mismatch;
+use crate::quantity::{Quantity, mismatch};
 use crate::scan::closest;
 
 /// The most undefined names that one evaluation reports.
@@ -136,12 +136,50 @@ pub(crate) fn undefined_names(
 /// own checks give such errors no place in the source and no public type.
 pub(crate) fn limit(
     eval: &Evaluator<'_, '_, '_>,
-    context: &Context<'_>,
+    context: &Context,
     error: &Error,
 ) -> Option<Diagnostic> {
     (matches!(error.kind(), ErrorKind::Other(_)) && error.span().is_none())
         .then(|| exceeded(eval, context))
         .flatten()
+}
+
+/// Whether an error only says that a value which has failed cannot be used.
+pub(crate) fn is_about_failed(error: &Diagnostic) -> bool {
+    error.code != codes::SCRIPT_FAILED
+        && error
+            .message
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| word == "failed")
+}
+
+/// One diagnostic for each value from outside that no parameter takes.
+pub(crate) fn unknown_params(
+    declared: &BTreeSet<String>,
+    given: &BTreeMap<String, Quantity>,
+) -> Vec<Diagnostic> {
+    given
+        .keys()
+        .filter(|name| !declared.contains(*name))
+        .map(|name| {
+            let diagnostic = Diagnostic::error(
+                codes::UNKNOWN_PARAMETER,
+                format_args!("the script has no parameter \"{name}\""),
+            );
+            let known = || declared.iter().map(String::as_str);
+            if let Some(known) = closest(name, known()) {
+                return diagnostic.with_hint(format!("did you mean \"{known}\"?"));
+            }
+            diagnostic.with_hint(if declared.is_empty() {
+                "the script declares no parameters".to_owned()
+            } else {
+                format!(
+                    "its parameters are {}",
+                    known().collect::<Vec<_>>().join(", ")
+                )
+            })
+        })
+        .collect()
 }
 
 /// The diagnostics for an error of a running script. `undefined` is from
