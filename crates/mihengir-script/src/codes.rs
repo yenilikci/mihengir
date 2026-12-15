@@ -664,7 +664,7 @@ pub static CODES: &[CodeInfo] = &[
     entry(
         "E_NON_FINITE_PARAMETER",
         "parameter not finite",
-        "A size of a primitive is infinite or not a number.",
+        "A size or a coordinate is infinite or not a number.",
         "Check the calculation that gives the value.",
     ),
     entry(
@@ -724,8 +724,8 @@ pub static CODES: &[CodeInfo] = &[
     entry(
         "E_OUT_OF_EXTENT",
         "model too large",
-        "A vertex lies outside the model extent of 100 m from the origin, or is not finite.",
-        "Keep the model within 100 m of the origin.",
+        "A vertex, or a segment of a sketch or the centre of its arc, lies outside the model extent of 100 m from the origin, or is not finite.",
+        "Keep the model within 100 m of the origin. An almost straight arc has its centre far away: use a straight line.",
     ),
     entry(
         "E_PARAMETER_OUT_OF_RANGE",
@@ -744,6 +744,54 @@ pub static CODES: &[CodeInfo] = &[
         "profile curve not supported",
         "An intersection curve cannot be extruded or revolved.",
         "Use a line, a circle, an ellipse or a polyline as the profile.",
+    ),
+    entry(
+        "E_PROFILE_EMPTY_LOOP",
+        "outline without segments",
+        "The outline of a sketch or of a hole has no segments.",
+        "Give at least two segments that enclose an area, or a circle.",
+    ),
+    entry(
+        "E_PROFILE_HOLE_OUTSIDE",
+        "hole outside the sketch",
+        "A hole lies beside the outline of the sketch or around it. Holes are counted from 0.",
+        "Move the hole inside the outline, or leave it out. To join shapes, extrude each and add the solids.",
+    ),
+    entry(
+        "E_PROFILE_INCONSISTENT_ARC",
+        "arc does not fit its centre",
+        "The start and the end of an arc are not equally far from its centre. Segments are counted from 0, the one that starts at the first point.",
+        "Correct the centre or an end, or give a point on the arc with `through` instead.",
+    ),
+    entry(
+        "E_PROFILE_LOOPS_MEET",
+        "hole touches an edge or another hole",
+        "A hole crosses or touches the outline of the sketch or another hole. The message names a point where they meet.",
+        "Leave material between them. To open the outline, draw the notch as part of it, or extrude the shapes and cut the solids.",
+    ),
+    entry(
+        "E_PROFILE_NESTED_HOLES",
+        "hole inside a hole",
+        "A hole lies inside another hole, where there is nothing to cut.",
+        "Leave out the inner hole. For an island inside a hole, extrude it alone and add the solids.",
+    ),
+    entry(
+        "E_PROFILE_OPEN",
+        "outline not closed",
+        "The last segment of an outline does not end where the first starts.",
+        "End the outline at its start, with a last segment back to it if needed.",
+    ),
+    entry(
+        "E_PROFILE_SELF_INTERSECTION",
+        "outline crosses itself",
+        "An outline crosses or touches itself, runs back along itself, or encloses nothing. The message names the segments, counted from 0, and a point where they meet.",
+        "Check the order and the coordinates of the points: go once round the shape. Draw shapes that meet in a point as two sketches.",
+    ),
+    entry(
+        "E_PROFILE_ZERO_LENGTH",
+        "segment without length",
+        "Two points of an outline that follow each other are the same.",
+        "Leave out one of them. A full circle is not one arc: use a circle.",
     ),
     entry(
         "E_PROJECTION_FAILED",

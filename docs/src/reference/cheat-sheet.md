@@ -23,8 +23,9 @@ expect(bracket.volume, approx(20*mm * t * (width + 25*mm - t) - holes_volume, re
 - Do not name a variable like a builtin: after `box = …`, `box(…)` no longer works.
 - `a + b` unites solids, `a - b` cuts, `a & b` intersects. `a + [b, c]` and `a - [b, c]` take a list, which is faster than a loop.
 - Solids never change: `s.move(…)` returns a new one. Below, `s` is any solid. `rotate` turns about the world axes through the origin, so rotate first, then move: `cylinder(h=9*mm, d=3*mm).rotate("x", 90*deg).move(z=5*mm)`.
-- There is no fillet, chamfer, extrude, sketch, mirror, scale or face selection yet, and no `sum` or `round`.
-- Every primitive is centred on the origin in x, y and z: `box(10, 10, 4)` reaches from z = -2 to z = 2.
+- There is no fillet, chamfer, revolve, sweep, mirror, scale or face selection yet, and no `sum` or `round`.
+- Every primitive is centred on the origin in x, y and z: `box(10, 10, 4)` reaches from z = -2 to z = 2. So is an extrusion in z; in x and y it lies where its sketch does.
+- A sketch is flat and no solid: only `extrude` takes it. `sketch - hole` and `sketch - [a, b]` cut sketches out of it, which must lie inside without touching an edge or each other. Sketches cannot be added: draw one outline, or add the extruded solids.
 - Put one solid on or beside another without arithmetic: `lid.next_to(base, "+z")` moves the lid up or down onto the base, `rib.align(base, x="min")` makes their left faces flush. Place solids before you cut them; both measure their solids, which takes time for complex ones.
 - A cutting tool should reach past the faces it goes through, by 1 mm for example.
 - End with at least one `part`. Names of parts and of parameters must be unique. A failed `expect` is reported and the script goes on. Expect only values that you can calculate.
@@ -37,6 +38,13 @@ expect(bracket.volume, approx(20*mm * t * (width + 25*mm - t) - holes_volume, re
 - `cone(h, r1, r2=0)`: A cone along z, centred on the origin, with radius `r1` at the bottom and `r2` at the top. The radii must differ; one may be 0. `cone(h=10*mm, r1=8*mm, r2=3*mm)`
 - `sphere(r=None, d=None)`: A ball centred on the origin. Give the radius `r` or the diameter `d`. `sphere(r=8*mm)`
 - `torus(major_radius, minor_radius)`: A ring about z, centred on the origin. `major_radius` is the radius of the ring, `minor_radius` the smaller one of its tube. `torus(major_radius=20*mm, minor_radius=3*mm)`
+- `outline(path)`: A sketch with straight lines from point `(x, y)` to point and back to the first. An `arc` in the list is round. `outline([(0, 0), (20*mm, 0), arc((0, 20*mm), center=(0, 0))])`
+- `arc(end, through=None, center=None)`: Only in `outline`: an arc from the point before it to `end`. Give a point on it, `through`, or its `center` if it is less than half a turn. `outline([(-5*mm, 0), (5*mm, 0), arc((-5*mm, 0), through=(0, 5*mm))])`
+- `circle(r=None, d=None)`: A circle, by its radius `r` or diameter `d`. `circle(d=5.5*mm)`
+- `rectangle(x, y, r=0)`: A rectangle with these side lengths, and corners of radius `r`. `rectangle(40*mm, 20*mm, r=3*mm)`
+- `regular_polygon(sides, r=None, d=None, flats=None)`: A polygon with equal sides and a corner on +x. Give the radius `r` or diameter `d` of the circle through its corners, or the width across `flats` if `sides` is even. `regular_polygon(6, flats=10*mm)`
+- `slot(x, y)`: A slot with these overall sizes, whose short ends are half circles. `slot(20*mm, 5*mm)`
+- `extrude(sketch, h)`: The solid with the sketch as its section and height `h` along z, centred on z = 0. `extrude(rectangle(40*mm, 20*mm) - circle(d=8*mm), 4*mm)`
 - `union(solids)`: One solid from a list with at least one. `union([sphere(r=3*mm).move(x=x) for x in (0, 10, 20)])`
 - `param(name, default, min=None, max=None)`: A value that can be set from outside by name. The default fixes the unit; a whole number stays whole. `w = param("width", 40*mm, min=20*mm, max=120*mm)`
 - `part(name, solid, material=None)`: Names a solid as a result of the script. The material is free text. `part("bracket", s, material="aluminium_6061")`
@@ -56,5 +64,9 @@ expect(bracket.volume, approx(20*mm * t * (width + 25*mm - t) - holes_volume, re
 - `s.volume`: The volume. `expect(s.volume > 1*cm3)`
 - `s.area`: The area of the surface. `expect(s.area < 100*cm2)`
 - `s.center_of_mass`: The centre of mass, for a uniform density. `expect(s.center_of_mass.x, approx(0*mm, abs=0.01*mm))`
+
+## Methods of a sketch
+
+- `sketch.move(x=0, y=0)`: A copy moved by these distances. `circle(d=4*mm).move(x=10*mm)`
 
 Standard functions: `None`, `True`, `False`, `abs`, `all`, `any`, `bool`, `bytes`, `chr`, `dict`, `dir`, `enumerate`, `fail`, `float`, `getattr`, `hasattr`, `hash`, `int`, `len`, `list`, `max`, `min`, `ord`, `print`, `range`, `repr`, `reversed`, `sorted`, `str`, `tuple`, `type`, `zip`.

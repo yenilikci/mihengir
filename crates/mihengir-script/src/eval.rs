@@ -600,6 +600,7 @@ pub(crate) static GLOBALS: LazyLock<Globals> = LazyLock::new(|| {
                 Function {
                     name: name.to_owned(),
                     this: None,
+                    sketch: None,
                 },
             );
         }

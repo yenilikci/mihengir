@@ -1,0 +1,405 @@
+//! Tests of the sketch builtins and of `extrude`.
+
+use core::f64::consts::PI;
+
+use insta::assert_snapshot;
+use mihengir_kernel::model::{Evaluator, Operation};
+
+use crate::model_tests::assert_close;
+use crate::tests::{code, options, output, problems, run, value};
+use crate::{codes, evaluate};
+
+/// The volume and area of `sketch` extruded by 2 mm, and its box.
+#[track_caller]
+fn assert_extrusion(sketch: &str, area: f64, perimeter: f64, size: [f64; 2]) {
+    let solid = format!("extrude({sketch}, 2*mm)");
+    assert_close(&format!("{solid}.volume"), &[2.0 * area]);
+    assert_close(&format!("{solid}.area"), &[2.0 * (area + perimeter)]);
+    for (axis, size) in ["x", "y"].into_iter().zip(size) {
+        assert_close(&format!("{solid}.bbox.size.{axis}"), &[size]);
+    }
+    assert_close(&format!("{solid}.bbox.center.z"), &[0.0]);
+    assert_close(&format!("{solid}.bbox.size.z"), &[2.0]);
+}
+
+#[track_caller]
+fn assert_centred(sketch: &str) {
+    for axis in ["x", "y"] {
+        let solid = format!("extrude({sketch}, 2*mm)");
+        assert_close(&format!("{solid}.bbox.center.{axis}"), &[0.0]);
+        assert_close(&format!("{solid}.center_of_mass.{axis}"), &[0.0]);
+    }
+}
+
+#[test]
+fn the_ready_made_sketches_have_their_closed_form() {
+    let root = 3.0_f64.sqrt();
+    for (sketch, area, perimeter, size) in [
+        ("circle(d=6*mm)", 9.0 * PI, 6.0 * PI, [6.0, 6.0]),
+        ("circle(3)", 9.0 * PI, 6.0 * PI, [6.0, 6.0]),
+        ("rectangle(8*mm, 5*mm)", 40.0, 26.0, [8.0, 5.0]),
+        (
+            "rectangle(8, 5, r=2*mm)",
+            40.0 - 4.0 * (4.0 - PI),
+            10.0 + 4.0 * PI,
+            [8.0, 5.0],
+        ),
+        ("slot(10, 4)", 24.0 + 4.0 * PI, 12.0 + 4.0 * PI, [10.0, 4.0]),
+        (
+            "slot(x=4, y=10)",
+            24.0 + 4.0 * PI,
+            12.0 + 4.0 * PI,
+            [4.0, 10.0],
+        ),
+        // A hexagon of width 6 across flats, in three ways.
+        (
+            "regular_polygon(6, flats=6*mm)",
+            18.0 * root,
+            12.0 * root,
+            [4.0 * root, 6.0],
+        ),
+        (
+            "regular_polygon(6, d=4*mm)",
+            6.0 * root,
+            12.0,
+            [4.0, 2.0 * root],
+        ),
+        (
+            "regular_polygon(sides=4, r=5)",
+            50.0,
+            20.0 * 2.0_f64.sqrt(),
+            [10.0, 10.0],
+        ),
+    ] {
+        assert_extrusion(sketch, area, perimeter, size);
+        assert_centred(sketch);
+    }
+}
+
+#[test]
+fn an_outline_is_drawn_through_its_points() {
+    // From points alone, as tuples or lists, closed or not, in either
+    // direction.
+    for path in [
+        "[(0, 0), (6*mm, 0), (0, 4*mm)]",
+        "((0, 0), [0, 4], [6, 0], (0, 0))",
+    ] {
+        let perimeter = 10.0 + 52.0_f64.sqrt();
+        assert_extrusion(&format!("outline({path})"), 12.0, perimeter, [6.0, 4.0]);
+    }
+    // The same half disc, with the centre for two quarters and a point on it
+    // for the half.
+    for path in [
+        "[(-3, 0), (3, 0), arc((-3, 0), through=(0, 3))]",
+        "[(-3, 0), (3, 0), arc((-3, 0), through=(-1.8, 2.4))]",
+        "[(-3, 0), (3, 0), arc((0, 3), center=(0, 0)), arc((-3, 0), center=(0, 0))]",
+    ] {
+        assert_extrusion(
+            &format!("outline({path})"),
+            4.5 * PI,
+            6.0 + 3.0 * PI,
+            [6.0, 3.0],
+        );
+    }
+    // A square with a bite, whose arc turns the other way; and an arc longer
+    // than half a turn.
+    let bite = "outline([(0, 0), (4, 0), (4, 2), arc((2, 4), center=(4, 4)), (0, 4)])";
+    assert_extrusion(bite, 16.0 - PI, 12.0 + PI, [4.0, 4.0]);
+    let pie = "outline([(0, 0), (0, 2), arc((2, 0), through=(-1.2, -1.6))])";
+    assert_extrusion(pie, 3.0 * PI, 4.0 + 3.0 * PI, [4.0, 4.0]);
+}
+
+#[test]
+fn holes_are_cut_out_of_a_sketch() {
+    let plate = "rectangle(20, 10)";
+    assert_extrusion(
+        &format!("({plate} - circle(d=4))"),
+        200.0 - 4.0 * PI,
+        60.0 + 4.0 * PI,
+        [20.0, 10.0],
+    );
+    let holes = "[circle(r=1).move(x=x*mm, y=2*mm) for x in (-6, 0, 6)]";
+    for sketch in [
+        format!("({plate} - {holes})"),
+        format!("({plate} - {holes}).move(x=3)"),
+    ] {
+        assert_extrusion(&sketch, 200.0 - 3.0 * PI, 60.0 + 6.0 * PI, [20.0, 10.0]);
+    }
+    assert_close(
+        &format!("extrude(({plate} - {holes}).move(x=3*mm, y=-1), 1).bbox.center.x"),
+        &[3.0],
+    );
+    assert_eq!(value(&format!("{plate} - [] == {plate}")), "True");
+    assert_eq!(value("circle(1) == circle(2)"), "False");
+}
+
+#[test]
+fn an_extrusion_is_a_solid_like_any_other() {
+    let script = "
+plate = extrude(rectangle(40, 20, r=4), 5)
+cutter = extrude(slot(20, 6), 7)
+part('plate', plate - cutter)
+expect((plate - cutter).volume, approx((800 - 16 * (4 - 3.14159265)) * 5 * mm3 - (14 * 6 + 9 * 3.14159265) * 5 * mm3, rel=1e-6))
+expect(plate.next_to(box(5, 5, 5), '+z').bbox.min.z, approx(2.5*mm, abs=0.001*mm))
+";
+    let evaluation = run(script);
+    assert_eq!(evaluation.diagnostics, []);
+    let features: Vec<u64> = evaluation
+        .graph
+        .nodes()
+        .filter_map(|(_, operation)| match operation {
+            Operation::Extrude { feature, .. } => Some(feature.get()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(features.len(), 2);
+    assert_ne!(features[0], features[1]);
+}
+
+#[test]
+fn a_sketch_is_not_a_solid() {
+    assert_snapshot!(problems("
+s = box(1, 1, 1)
+c = circle(d=5)
+part('a', c)
+s - c
+s + [s, c]
+union(c)
+union([c])
+c.volume
+c.rotate('z', 5)
+c.fillet(1)
+c - s
+c - 5
+c + c
+c & c
+extrude(s, 5)
+extrude([(0, 0), (1, 0), (0, 1)], 5)
+"), @r#"
+    error[E_TYPE]: `solid` expects a solid, not a value of type sketch
+     --> part.star:4:1
+      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)`
+    error[E_TYPE]: cannot use `-` between solid and sketch
+     --> part.star:5:1
+      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)`
+    error[E_TYPE]: the list after `+` holds a value of type sketch at index 1, not a solid
+     --> part.star:6:1
+      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)`
+    error[E_TYPE]: `solids` expects a list of solids, not a value of type sketch
+     --> part.star:7:1
+      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)`
+    error[E_TYPE]: `solids` holds a value of type sketch at index 0, not a solid
+     --> part.star:8:1
+      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)`
+    error[E_UNKNOWN_ATTRIBUTE]: a sketch has no `volume`
+     --> part.star:9:1
+      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)`
+    error[E_UNKNOWN_ATTRIBUTE]: a sketch has no `rotate`
+     --> part.star:10:1
+      hint: turn the solid: `extrude(sketch, h).rotate("z", angle)`
+    error[E_UNKNOWN_ATTRIBUTE]: a sketch has no `fillet`
+     --> part.star:11:1
+      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)`
+    error[E_TYPE]: cannot use `-` between sketch and solid
+     --> part.star:12:1
+      hint: a sketch is flat, as `circle`, `rectangle` and `outline` draw it
+    error[E_TYPE]: cannot use `-` between sketch and int
+     --> part.star:13:1
+    error[E_TYPE]: a sketch cannot be used with `+`
+     --> part.star:14:1
+      hint: draw it as one `outline`, or extrude each sketch and combine the solids
+    error[E_TYPE]: a sketch cannot be used with `&`
+     --> part.star:15:1
+      hint: draw it as one `outline`, or extrude each sketch and combine the solids
+    error[E_TYPE]: `sketch` expects a sketch, not a value of type solid
+     --> part.star:16:1
+      hint: a sketch is flat, as `circle`, `rectangle` and `outline` draw it
+    error[E_TYPE]: `sketch` expects a sketch, not a value of type list
+     --> part.star:17:1
+      hint: draw points with `outline([…])`; extrude several sketches one after the other
+    "#);
+}
+
+#[test]
+fn wrong_arguments_are_explained() {
+    assert_snapshot!(problems("
+circle()
+circle(r=1, d=2)
+rectangle(10, 4, r=2)
+rectangle(10, 4, r=-1)
+slot(5, 5)
+regular_polygon(2, r=5)
+regular_polygon(6.5, r=5)
+regular_polygon(6)
+regular_polygon(6, r=5, flats=3)
+regular_polygon(5, flats=3)
+outline([])
+outline([(0, 0)])
+outline(5)
+outline([arc((1, 1), through=(0, 1)), (0, 0)])
+outline([(0, 0), 5*mm, (1, 1)])
+outline([(0, 0), (1, 2, 3)])
+outline([(0, 0), (1*deg, 2)])
+arc((1, 1))
+arc((1, 1), through=(1, 2), center=(0, 0))
+outline([(0, 0), arc((0, 0), center=(1, 0))])
+outline([(-1, 0), arc((1, 0), center=(0, 0))])
+outline([(-1, 0), arc((1, 0), through=(0, 0))])
+extrude(circle(1), 0)
+circle(1) - (circle(0.5) - circle(0.2))
+"), @r"
+    error[E_CALL_ARGUMENTS]: neither `r` nor `d` is given
+     --> part.star:2:1
+      hint: give the radius `r` or the diameter `d`
+    error[E_CALL_ARGUMENTS]: `r` and `d` are both given
+     --> part.star:3:1
+      hint: give the radius `r` or the diameter `d`
+    error[E_INVALID_DIMENSION]: `r` must be at least zero and less than half of the shorter side
+     --> part.star:4:1
+      r = 2 mm
+      hint: use `slot(x, y)` for half circles at the ends, or `circle`
+    error[E_INVALID_DIMENSION]: `r` must be at least zero and less than half of the shorter side
+     --> part.star:5:1
+      r = -1 mm
+      hint: use `slot(x, y)` for half circles at the ends, or `circle`
+    error[E_INVALID_DIMENSION]: a slot is longer one way than the other
+     --> part.star:6:1
+      x = 5 mm; y = 5 mm
+      hint: use `circle(d)` where both are equal
+    error[E_CALL_ARGUMENTS]: `sides` must be a whole number of at least 3
+     --> part.star:7:1
+      sides = 2
+    error[E_CALL_ARGUMENTS]: `sides` must be a whole number of at least 3
+     --> part.star:8:1
+      sides = 6.5
+    error[E_CALL_ARGUMENTS]: neither `r` nor `d` is given
+     --> part.star:9:1
+      hint: give one of `r`, `d` and `flats`, the width across flats
+    error[E_CALL_ARGUMENTS]: `flats` is given together with `r` or `d`
+     --> part.star:10:1
+      hint: give one of `r`, `d` and `flats`
+    error[E_CALL_ARGUMENTS]: `flats` needs an even number of sides, so that each has one opposite
+     --> part.star:11:1
+      sides = 5
+      hint: give the circle through the corners, as `r` or `d`
+    error[E_CALL_ARGUMENTS]: `path` must start with a point
+     --> part.star:12:1
+      hint: as in outline([(0, 0), (20*mm, 0), (0, 10*mm)])
+    error[E_CALL_ARGUMENTS]: `path` is a single point
+     --> part.star:13:1
+      hint: give all corners, or use `circle`
+    error[E_TYPE]: `path` expects a list of points and arcs, not a value of type int
+     --> part.star:14:1
+    error[E_CALL_ARGUMENTS]: `path` must start with a point
+     --> part.star:15:1
+      hint: as in outline([(0, 0), (20*mm, 0), (0, 10*mm)])
+    error[E_TYPE]: `path[1]` expects a point `(x, y)`, not a value of type quantity
+     --> part.star:16:1
+    error[E_TYPE]: `path[1]` expects a point `(x, y)`, not 3 values
+     --> part.star:17:1
+    error[E_DIMENSION_MISMATCH]: `path[1]` expects a length, not an angle
+     --> part.star:18:1
+      path[1] = 1 deg
+    error[E_CALL_ARGUMENTS]: neither `through` nor `center` is given
+     --> part.star:19:1
+      hint: give a point on the arc with `through`, or its `center`
+    error[E_CALL_ARGUMENTS]: `through` and `center` are both given
+     --> part.star:20:1
+      hint: give a point on the arc with `through`, or its `center`
+    error[E_CALL_ARGUMENTS]: the arc to (0 mm, 0 mm) ends where it starts
+     --> part.star:21:1
+      hint: use `circle` for a full circle, or draw it as two arcs
+    error[E_CALL_ARGUMENTS]: the arc to (1 mm, 0 mm) is half a turn, so `center` does not say on which side it runs
+     --> part.star:22:1
+      hint: give a point on the arc with `through` instead
+    error[E_CALL_ARGUMENTS]: the arc to (1 mm, 0 mm) passes `through` a point on the straight line to its end
+     --> part.star:23:1
+      hint: write the end alone, as a point, for a straight line
+    error[E_INVALID_DIMENSION]: `h` must be greater than zero
+     --> part.star:24:1
+      h = 0 mm
+    error[E_CALL_ARGUMENTS]: a sketch that has holes cannot be a hole itself
+     --> part.star:25:1
+      hint: extrude both sketches, then cut one solid out of the other
+    ");
+}
+
+#[test]
+fn guessed_names_lead_to_a_sketch() {
+    assert_snapshot!(problems("polygon([(0, 0), (1, 0), (0, 1)])\nrect(5, 5)\nlinear_extrude(1)"), @r"
+    error[E_UNDEFINED_NAME]: `polygon` is not defined
+     --> part.star:1:1
+      hint: use `outline([(x, y), …])`
+    error[E_UNDEFINED_NAME]: `rect` is not defined
+     --> part.star:2:1
+      hint: use `rectangle(x, y)`
+    error[E_UNDEFINED_NAME]: `linear_extrude` is not defined
+     --> part.star:3:1
+      hint: use `extrude(sketch, h)`
+    ");
+}
+
+#[test]
+fn a_sketch_that_is_no_region_is_reported_where_it_is_extruded() {
+    assert_snapshot!(problems("
+part('crossed', extrude(outline([(0, 0), (4, 4), (4, 0), (0, 4)]), 1))
+part('doubled', extrude(outline([(0, 0), (4, 0), (4, 0), (0, 4)]), 1))
+part('arc', extrude(outline([(0, 0), (4, 0), arc((0, 3), center=(0, 0))]), 1))
+part('centre', extrude(outline([(0, 0), (4, 0), arc((6, 0), center=(0, 0)), (4, 4)]), 1))
+part('cut', extrude(circle(2) - circle(1).move(x=1), 1))
+part('outside', extrude(circle(2) - circle(1).move(x=9), 1))
+part('nested', extrude(circle(9) - [circle(2), circle(1)], 1))
+part('empty', extrude(outline([(0, 0), (4, 0)]), 1))
+part('arch', extrude(rectangle(300000, 1), 1))
+"), @r"
+    error[E_PROFILE_SELF_INTERSECTION]: segment 0 of the outer loop and segment 2 of the outer loop cross or touch near (2 mm, 2 mm)
+     --> part.star:2:17
+    error[E_PROFILE_ZERO_LENGTH]: segment 1 of the outer loop has no length: it starts and ends at (4 mm, 0 mm)
+     --> part.star:3:17
+    error[E_PROFILE_INCONSISTENT_ARC]: segment 1 of the outer loop is not an arc: its start is 4 mm from the centre and its end 3 mm
+     --> part.star:4:13
+    error[E_PROFILE_INCONSISTENT_ARC]: segment 1 of the outer loop is not an arc: its start is 4 mm from the centre and its end 6 mm
+     --> part.star:5:16
+    error[E_PROFILE_LOOPS_MEET]: segment 0 of the outer loop and segment 0 of hole 0 cross or touch near (2 mm, 0 mm)
+     --> part.star:6:13
+    error[E_PROFILE_HOLE_OUTSIDE]: hole 0 lies outside the outer loop
+     --> part.star:7:17
+    error[E_PROFILE_NESTED_HOLES]: hole 1 lies inside hole 0
+     --> part.star:8:16
+    error[E_PROFILE_SELF_INTERSECTION]: segment 0 of the outer loop and segment 1 of the outer loop cross or touch near (2 mm, 0 mm)
+     --> part.star:9:15
+    error[E_OUT_OF_EXTENT]: segment 0 of the outer loop or its centre reaches 150000 mm from the origin along an axis; the limit is 100000 mm
+     --> part.star:10:14
+    ");
+}
+
+#[test]
+fn a_failed_sketch_is_reported_once() {
+    let evaluation = run("
+c = circle()
+s = extrude(rectangle(5, 5) - [c, circle(1)], 2)
+t = extrude(c.move(x=1) - circle(1), 2)
+u = outline([(0, 0), (c.volume, 1), c, (2, 2)])
+part('a', s + t)
+");
+    assert_eq!(code(&evaluation), codes::CALL_ARGUMENTS);
+}
+
+#[test]
+fn sketches_count_against_the_memory_of_the_script() {
+    for script in [
+        "s = rectangle(900, 900)\nfor i in range(100000):\n  s = s - circle(r=1).move(x=i*3*mm)",
+        "regular_polygon(4000000000, r=10)",
+    ] {
+        let evaluation = evaluate("part.star", script, &options(), &mut Evaluator::default());
+        assert_eq!(code(&evaluation), codes::MEMORY_BUDGET_EXCEEDED, "{script}");
+    }
+}
+
+#[test]
+fn printing_a_sketch_shows_no_coordinates() {
+    assert_eq!(
+        output("print(circle(1), type(circle(1)))"),
+        "<sketch> sketch\n"
+    );
+}

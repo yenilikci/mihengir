@@ -28,7 +28,7 @@ fn numbers(expression: &str) -> Vec<f64> {
 }
 
 #[track_caller]
-fn assert_close(expression: &str, expected: &[f64]) {
+pub(crate) fn assert_close(expression: &str, expected: &[f64]) {
     let found = numbers(expression);
     assert_eq!(found.len(), expected.len(), "{expression}: {found:?}");
     for (found, expected) in found.iter().zip(expected) {
@@ -91,23 +91,33 @@ fn nothing_is_callable_without_being_registered() {
         .collect();
     assert_eq!(globals, known);
     // Methods and attributes.
-    let members: BTreeSet<_> = BUILTINS
-        .iter()
-        .filter(|builtin| builtin.form != Form::Function)
-        .map(|builtin| builtin.name.to_owned())
-        .collect();
-    let listed = output("for name in dir(sphere(r=1)):\n  print(name)");
-    assert_eq!(
-        listed.lines().map(str::to_owned).collect::<BTreeSet<_>>(),
-        members
-    );
+    for (value, forms) in [
+        ("sphere(r=1)", &[Form::Method, Form::Attribute][..]),
+        ("circle(r=1)", &[Form::SketchMethod]),
+    ] {
+        let members: BTreeSet<_> = BUILTINS
+            .iter()
+            .filter(|builtin| forms.contains(&builtin.form))
+            .map(|builtin| builtin.name.to_owned())
+            .collect();
+        let listed = output(&format!("for name in dir({value}):\n  print(name)"));
+        assert_eq!(
+            listed.lines().map(str::to_owned).collect::<BTreeSet<_>>(),
+            members
+        );
+    }
 }
 
 #[test]
 fn names_are_unique_and_every_example_runs() {
+    // A sketch may have a method of the same name as a solid.
+    let names: BTreeSet<_> = BUILTINS
+        .iter()
+        .map(|builtin| (builtin.name, builtin.form == Form::SketchMethod))
+        .collect();
+    assert_eq!(names.len(), BUILTINS.len());
     let names: BTreeSet<_> = BUILTINS.iter().map(|builtin| builtin.name).collect();
     let planned: BTreeSet<_> = PLANNED.iter().map(|planned| planned.0).collect();
-    assert_eq!(names.len(), BUILTINS.len());
     assert!(names.is_disjoint(&planned));
     for builtin in BUILTINS {
         assert!(builtin.example.contains(builtin.name), "{}", builtin.name);
@@ -348,6 +358,7 @@ fn guessed_names_get_the_right_one() {
     for (index, (name, form, _)) in GUESSES.iter().enumerate() {
         let forms: &[Form] = match form {
             Form::Function => &[Form::Function],
+            Form::SketchMethod => &[Form::SketchMethod],
             _ => &[Form::Method, Form::Attribute],
         };
         assert!(crate::registry::find(name, forms).is_none(), "{name}");
@@ -1208,8 +1219,8 @@ fn the_documentation_is_current() {
 #[test]
 fn the_script_in_the_cheat_sheet_runs() {
     let sheet = crate::cheat_sheet();
-    // About 2,000 tokens (ADR 0025).
-    assert!(sheet.chars().count() <= 6000);
+    // About 2,700 tokens (ADR 0036).
+    assert!(sheet.chars().count() <= 8000);
     let script = sheet
         .split("```")
         .nth(1)

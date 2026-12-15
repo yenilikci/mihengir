@@ -1,6 +1,6 @@
 # Builtins
 
-What a script can call, besides the standard functions of Starlark. `s` is any solid. The [cheat sheet](cheat-sheet.md) has the language on one page.
+What a script can call, besides the standard functions of Starlark. `s` is any solid and `sketch` any sketch. The [cheat sheet](cheat-sheet.md) has the language on one page.
 
 ## `box(x, y, z)`
 
@@ -68,6 +68,113 @@ A ring about z, centred on the origin. `major_radius` is the radius of the ring,
 
 ```python
 torus(major_radius=20*mm, minor_radius=3*mm)
+```
+
+## `outline(path)`
+
+A sketch with straight lines from point `(x, y)` to point and back to the first. An `arc` in the list is round. Returns: sketch.
+
+| Parameter | Takes | Default |
+|---|---|---|
+| `path` | list of points `(x, y)` and arcs | required |
+
+```python
+outline([(0, 0), (20*mm, 0), arc((0, 20*mm), center=(0, 0))])
+```
+
+## `arc(end, through=None, center=None)`
+
+Only in `outline`: an arc from the point before it to `end`. Give a point on it, `through`, or its `center` if it is less than half a turn. Returns: arc for `outline`.
+
+| Parameter | Takes | Default |
+|---|---|---|
+| `end` | point `(x, y)` | required |
+| `through` | point `(x, y)` | none |
+| `center` | point `(x, y)` | none |
+
+```python
+outline([(-5*mm, 0), (5*mm, 0), arc((-5*mm, 0), through=(0, 5*mm))])
+```
+
+## `circle(r=None, d=None)`
+
+A circle, by its radius `r` or diameter `d`. Returns: sketch.
+
+| Parameter | Takes | Default |
+|---|---|---|
+| `r` | length > 0 | none |
+| `d` | length > 0 | none |
+
+```python
+circle(d=5.5*mm)
+```
+
+## `rectangle(x, y, r=0)`
+
+A rectangle with these side lengths, and corners of radius `r`. Returns: sketch.
+
+| Parameter | Takes | Default |
+|---|---|---|
+| `x` | length > 0 | required |
+| `y` | length > 0 | required |
+| `r` | length | 0 |
+
+```python
+rectangle(40*mm, 20*mm, r=3*mm)
+```
+
+## `regular_polygon(sides, r=None, d=None, flats=None)`
+
+A polygon with equal sides and a corner on +x. Give the radius `r` or diameter `d` of the circle through its corners, or the width across `flats` if `sides` is even. Returns: sketch.
+
+| Parameter | Takes | Default |
+|---|---|---|
+| `sides` | number | required |
+| `r` | length > 0 | none |
+| `d` | length > 0 | none |
+| `flats` | length > 0 | none |
+
+```python
+regular_polygon(6, flats=10*mm)
+```
+
+## `slot(x, y)`
+
+A slot with these overall sizes, whose short ends are half circles. Returns: sketch.
+
+| Parameter | Takes | Default |
+|---|---|---|
+| `x` | length > 0 | required |
+| `y` | length > 0 | required |
+
+```python
+slot(20*mm, 5*mm)
+```
+
+## `extrude(sketch, h)`
+
+The solid with the sketch as its section and height `h` along z, centred on z = 0. Returns: solid.
+
+| Parameter | Takes | Default |
+|---|---|---|
+| `sketch` | sketch | required |
+| `h` | length > 0 | required |
+
+```python
+extrude(rectangle(40*mm, 20*mm) - circle(d=8*mm), 4*mm)
+```
+
+## `sketch.move(x=0, y=0)`
+
+A copy moved by these distances. Returns: sketch.
+
+| Parameter | Takes | Default |
+|---|---|---|
+| `x` | length | 0 |
+| `y` | length | 0 |
+
+```python
+circle(d=4*mm).move(x=10*mm)
 ```
 
 ## `union(solids)`

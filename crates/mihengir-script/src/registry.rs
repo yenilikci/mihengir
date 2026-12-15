@@ -9,6 +9,7 @@ use starlark::values::Value;
 use crate::builtins;
 use crate::call::Call;
 use crate::diagnostic::Diagnostic;
+use crate::sketch;
 
 /// What a parameter takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +33,12 @@ pub enum Kind {
     Solid,
     /// A list of solids.
     Solids,
+    /// A sketch.
+    Sketch,
+    /// A point of a sketch: `(x, y)`.
+    Point,
+    /// A list of points and arcs.
+    Path,
     /// Any value.
     Any,
 }
@@ -69,6 +76,8 @@ pub enum Form {
     Method,
     /// An attribute of a solid: `s.volume`.
     Attribute,
+    /// A method of a sketch: `sketch.move(…)`.
+    SketchMethod,
 }
 
 pub(crate) type Run = for<'v> fn(&Call<'_, 'v>) -> Result<Value<'v>, Diagnostic>;
@@ -177,6 +186,91 @@ pub static BUILTINS: &[Builtin] = &[
         description: "A ring about z, centred on the origin. `major_radius` is the radius of the ring, `minor_radius` the smaller one of its tube.",
         example: "torus(major_radius=20*mm, minor_radius=3*mm)",
         run: builtins::torus,
+    },
+    Builtin {
+        name: "outline",
+        form: Form::Function,
+        parameters: &[required("path", Kind::Path)],
+        returns: "sketch",
+        description: "A sketch with straight lines from point `(x, y)` to point and back to the first. An `arc` in the list is round.",
+        example: "outline([(0, 0), (20*mm, 0), arc((0, 20*mm), center=(0, 0))])",
+        run: sketch::outline,
+    },
+    Builtin {
+        name: "arc",
+        form: Form::Function,
+        parameters: &[
+            required("end", Kind::Point),
+            optional("through", Kind::Point),
+            optional("center", Kind::Point),
+        ],
+        returns: "arc for `outline`",
+        description: "Only in `outline`: an arc from the point before it to `end`. Give a point on it, `through`, or its `center` if it is less than half a turn.",
+        example: "outline([(-5*mm, 0), (5*mm, 0), arc((-5*mm, 0), through=(0, 5*mm))])",
+        run: sketch::arc,
+    },
+    Builtin {
+        name: "circle",
+        form: Form::Function,
+        parameters: &[optional("r", Kind::Size), optional("d", Kind::Size)],
+        returns: "sketch",
+        description: "A circle, by its radius `r` or diameter `d`.",
+        example: "circle(d=5.5*mm)",
+        run: sketch::circle,
+    },
+    Builtin {
+        name: "rectangle",
+        form: Form::Function,
+        parameters: &[
+            required("x", Kind::Size),
+            required("y", Kind::Size),
+            zero("r", Kind::Length),
+        ],
+        returns: "sketch",
+        description: "A rectangle with these side lengths, and corners of radius `r`.",
+        example: "rectangle(40*mm, 20*mm, r=3*mm)",
+        run: sketch::rectangle,
+    },
+    Builtin {
+        name: "regular_polygon",
+        form: Form::Function,
+        parameters: &[
+            required("sides", Kind::Number),
+            optional("r", Kind::Size),
+            optional("d", Kind::Size),
+            optional("flats", Kind::Size),
+        ],
+        returns: "sketch",
+        description: "A polygon with equal sides and a corner on +x. Give the radius `r` or diameter `d` of the circle through its corners, or the width across `flats` if `sides` is even.",
+        example: "regular_polygon(6, flats=10*mm)",
+        run: sketch::regular_polygon,
+    },
+    Builtin {
+        name: "slot",
+        form: Form::Function,
+        parameters: &[required("x", Kind::Size), required("y", Kind::Size)],
+        returns: "sketch",
+        description: "A slot with these overall sizes, whose short ends are half circles.",
+        example: "slot(20*mm, 5*mm)",
+        run: sketch::slot,
+    },
+    Builtin {
+        name: "extrude",
+        form: Form::Function,
+        parameters: &[required("sketch", Kind::Sketch), required("h", Kind::Size)],
+        returns: "solid",
+        description: "The solid with the sketch as its section and height `h` along z, centred on z = 0.",
+        example: "extrude(rectangle(40*mm, 20*mm) - circle(d=8*mm), 4*mm)",
+        run: sketch::extrude,
+    },
+    Builtin {
+        name: "move",
+        form: Form::SketchMethod,
+        parameters: &[zero("x", Kind::Length), zero("y", Kind::Length)],
+        returns: "sketch",
+        description: "A copy moved by these distances.",
+        example: "circle(d=4*mm).move(x=10*mm)",
+        run: sketch::move_by,
     },
     Builtin {
         name: "union",
@@ -343,7 +437,6 @@ pub(crate) static PLANNED: &[(&str, Form, &str)] = &[
         Form::Function,
         "check that `(a & b).volume` is 0*mm3; between curved solids that can miss a few hundredths of a millimetre",
     ),
-    ("extrude", Form::Function, "combine boxes and cylinders"),
     ("edges", Form::Method, "edges cannot be selected yet"),
     ("face", Form::Method, "faces cannot be selected yet"),
     ("fillet", Form::Method, "leave the edges sharp"),
@@ -355,7 +448,34 @@ pub(crate) static PLANNED: &[(&str, Form, &str)] = &[
 pub(crate) static GUESSES: &[(&str, Form, &str)] = &[
     ("cube", Form::Function, "use `box(x, y, z)`"),
     ("cuboid", Form::Function, "use `box(x, y, z)`"),
-    ("rect", Form::Function, "use `box(x, y, z)`"),
+    ("rect", Form::Function, "use `rectangle(x, y)`"),
+    ("square", Form::Function, "use `rectangle(x, y)`"),
+    (
+        "rounded_rectangle",
+        Form::Function,
+        "use `rectangle(x, y, r)`",
+    ),
+    ("polygon", Form::Function, "use `outline([(x, y), …])`"),
+    ("polyline", Form::Function, "use `outline([(x, y), …])`"),
+    ("path", Form::Function, "use `outline([(x, y), …])`"),
+    (
+        "sketch",
+        Form::Function,
+        "use `outline([(x, y), …])`, `circle` or `rectangle`",
+    ),
+    (
+        "line",
+        Form::Function,
+        "write the points alone: `outline([(x, y), …])`",
+    ),
+    (
+        "hexagon",
+        Form::Function,
+        "use `regular_polygon(6, flats=…)`",
+    ),
+    ("ngon", Form::Function, "use `regular_polygon(sides, r)`"),
+    ("linear_extrude", Form::Function, "use `extrude(sketch, h)`"),
+    ("prism", Form::Function, "use `extrude(sketch, h)`"),
     ("ball", Form::Function, "use `sphere(r)`"),
     (
         "ring",
@@ -439,6 +559,18 @@ pub(crate) static GUESSES: &[(&str, Form, &str)] = &[
     ("cut", Form::Method, "use `a - b`"),
     ("intersection", Form::Method, "use `a & b`"),
     ("intersect", Form::Method, "use `a & b`"),
+    ("extrude", Form::SketchMethod, "use `extrude(sketch, h)`"),
+    (
+        "rotate",
+        Form::SketchMethod,
+        "turn the solid: `extrude(sketch, h).rotate(\"z\", angle)`",
+    ),
+    ("translate", Form::SketchMethod, "use `sketch.move(x, y)`"),
+    ("at", Form::SketchMethod, "use `sketch.move(x, y)`"),
+    ("cut", Form::SketchMethod, "use `sketch - hole`"),
+    ("subtract", Form::SketchMethod, "use `sketch - hole`"),
+    ("difference", Form::SketchMethod, "use `sketch - hole`"),
+    ("hole", Form::SketchMethod, "use `sketch - hole`"),
 ];
 
 const SIDES: Kind = Kind::Choice(&["min", "center", "max"]);

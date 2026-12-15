@@ -1064,6 +1064,6 @@ mod sources {
                 modules += 1;
             }
         }
-        assert_eq!(modules, 6, "a new module needs its reason in ADR 0023");
+        assert_eq!(modules, 8, "a new module needs its reason in ADR 0023");
     }
 }
