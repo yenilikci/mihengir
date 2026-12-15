@@ -779,6 +779,29 @@ fn json_is_validated() {
             nodes(r#"{"op": "sphere", "feature": 1, "radius": 1e999}"#),
             "E_GRAPH_JSON",
         ),
+        (
+            nodes(r#"{"op": "sphere", "feature": 1, "radius": -1e400}"#),
+            "E_GRAPH_JSON",
+        ),
+        (
+            nodes(&format!(
+                r#"{{"op": "sphere", "feature": 1, "radius": 1{}}}"#,
+                "0".repeat(400)
+            )),
+            "E_GRAPH_JSON",
+        ),
+        (
+            matrix("[[1,0,0,1e400],[0,1,0,0],[0,0,1,0]]"),
+            "E_GRAPH_JSON",
+        ),
+        (
+            nodes(r#"{"op": "sphere", "feature": 1, "radius": "1"}"#),
+            "E_GRAPH_JSON",
+        ),
+        (
+            nodes(r#"{"op": "sphere", "feature": 1.5, "radius": 1}"#),
+            "E_GRAPH_JSON",
+        ),
         // Itself, a later node, and a node that does not exist.
         (
             nodes(r#"{"op": "union", "first": 0, "second": 0}"#),
@@ -812,6 +835,26 @@ fn json_is_validated() {
         let error = Graph::from_json(&json).unwrap_err();
         assert_eq!(error.code(), code, "{json}: {error}");
         assert!(serde_json::from_str::<Graph>(&json).is_err());
+    }
+}
+
+#[test]
+fn negative_zero_in_json_is_zero() {
+    let read = |zero: &str| {
+        Graph::from_json(&format!(
+            r#"{{"version": 1, "nodes": [
+                {{"op": "cone", "feature": 1, "bottom_radius": 3, "top_radius": {zero}, "height": 5}},
+                {{"op": "transform", "input": 0,
+                  "matrix": [[1, {zero}, 0, {zero}], [0, 1, 0, 0], [0, 0, 1, 2]]}}
+            ]}}"#
+        ))
+        .unwrap()
+    };
+    for zero in ["-0", "-0.0", "-0e5", "0.0", "-1e-400"] {
+        let graph = read(zero);
+        assert_eq!(graph, read("0"), "{zero}");
+        // `==` does not tell the two zeros apart.
+        assert_eq!(format!("{graph:?}"), format!("{:?}", read("0")), "{zero}");
     }
 }
 

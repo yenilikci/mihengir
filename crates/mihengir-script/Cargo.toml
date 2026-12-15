@@ -10,5 +10,34 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
-[lints]
-workspace = true
+[dependencies]
+allocative.workspace = true
+mihengir-kernel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+starlark.workspace = true
+starlark_syntax.workspace = true
+
+# `starlark` reaches `getrandom` through its dependencies, and `getrandom` has
+# no browser backend unless this feature is on (ADR 0023). Nothing here calls
+# it.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+proptest.workspace = true
+
+# The workspace lints, except that `unsafe_code` is denied and not forbidden:
+# the only public way to make a Starlark value is a derive that expands to an
+# `unsafe impl`. The modules that hold such a struct expect the lint; nothing
+# else may (ADR 0023).
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
