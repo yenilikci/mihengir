@@ -72,10 +72,55 @@ No CI job calls a model. CI only checks that our own scripts still solve the tas
 
 ## Results
 
-Open. To be filled in: the date, the commit of the cheat sheet, the exact models, the tables of both attempts, void answers, and failures of the engine.
+The test ran on 2026-12-15 with the cheat sheet of `e7765ff`. The models were `claude-haiku-5-5` and `claude-sonnet-5-5`, as Claude Code names them. Both reach both marks, and for valid scripts both reach exactly the mark.
+
+| First attempt, of 12 | Valid (mark: 10) | Correct (mark: 9) |
+|---|---|---|
+| Haiku | 10 | 10 |
+| Sonnet | 10 | 10 |
+
+| Task | Haiku valid | Haiku correct | Sonnet valid | Sonnet correct |
+|---|---|---|---|---|
+| `staircase` | yes | yes | no | no |
+| `pen_holder` | yes | yes | yes | yes |
+| `dumbbell` | yes | yes | yes | yes |
+| `hitch_pin` | yes | yes | yes | yes |
+| `traffic_cone` | yes | yes | yes | yes |
+| `bookcase` | yes | yes | yes | yes |
+| `dimpled_cube` | yes | yes | yes | yes |
+| `tenon_joint` | yes | yes | yes | yes |
+| `donut_mould` | yes | yes | yes | yes |
+| `grip_disc` | no | no | no | no |
+| `frame_bar` | no | no | yes | yes |
+| `cable_spool` | yes | yes | yes | yes |
+
+**The second attempt** mended all four, without counting towards the marks.
+
+| Task | Model | Valid | Correct |
+|---|---|---|---|
+| `grip_disc` | Haiku | yes | yes |
+| `frame_bar` | Haiku | yes | yes |
+| `staircase` | Sonnet | yes | yes |
+| `grip_disc` | Sonnet | yes | yes |
+
+**What went wrong.** No answer used a function or an argument that does not exist, and none confused the units.
+
+- `grip_disc`, both models: the disc was right, and their own `expect` was wrong. It expected a width of 60 mm, but the notches on the axes leave 59.47 mm. The cheat sheet says to expect only values that one can calculate.
+- `frame_bar`, Haiku: the two turned cutters were too short to reach the ends of the bar, so pieces of it were left. Its own `expect` found this.
+- `staircase`, Sonnet: the answer holds an unfinished draft, the remark that it has a bug, and then a second script. The first code block counts, and the draft names no part. The second script would have been valid and correct.
+
+**Void answers:** one, by a mistake of ours and not by the use of a tool. The first prompt for Sonnet's `staircase` gave the task in other words than the file. The answer was valid and correct, but it does not count, and a fresh conversation got the exact prompt. With it, Sonnet would have had 11 of 12. The other prompts were compared with the files and are the same. No model used a tool.
+
+**Failures of the engine:** none in the 24 answers. The second set is unused.
+
+**What the models saw besides the prompt.** The transcripts show more than this decision expected:
+
+- Plugins in the maintainer's Claude Code put instructions into each conversation: to write briefly, to write little code, and to end with a note on what was not checked. This is probably why Sonnet wrote such a note after most of its scripts. The instructions say nothing about the language.
+- The names of the branch and of the last commits, and one line of the maintainer's notes, say that the project uses Starlark and that there is a test of the cheat sheet. They give no task and no solution.
+- In the second attempt Claude Code put one sentence before the diagnostics and one after them, which say that a message has arrived and is to be dealt with.
 
 ## Consequences
 
 - The tasks are public from now on, so later models may have seen them. Another acceptance needs new ones.
 - The prompt holds one task at a time. How a model does in a long conversation, or when it changes a script, is not tested here.
-- One task was changed while it was prepared: the dents of `dimpled_cube` were half balls, and the kernel refuses a ball whose centre lies on a side face of a box. The tasks therefore do not show how often a user meets a limit of the kernel.
+- One task was changed while it was prepared: the dents of `dimpled_cube` were half balls, and the kernel refuses a ball whose centre lies on a side face of a box. That failure is being fixed. The tasks therefore do not show how often a user meets a limit of the kernel.
