@@ -27,6 +27,8 @@ pub(crate) const IMMUTABLE: &str = "E_IMMUTABLE";
 pub(crate) const EVALUATION: &str = "E_EVALUATION";
 /// Scripts: a call of `fail`.
 pub(crate) const SCRIPT_FAILED: &str = "E_SCRIPT_FAILED";
+/// A warning: the script used the result of a failed call and ended there.
+pub(crate) const FAILED_VALUE: &str = "E_FAILED_VALUE";
 /// Scripts: a defect in the evaluator.
 pub(crate) const INTERNAL: &str = "E_INTERNAL";
 /// Quantities: dimensions that do not fit.
@@ -394,6 +396,12 @@ pub static CODES: &[CodeInfo] = &[
         "triangle without area",
         "The three corners of a triangle lie on one line, so it has no normal to export.",
         CHECK_MESH,
+    ),
+    entry(
+        "E_FAILED_VALUE",
+        "script ended by a failed value",
+        "The script used a value that an earlier error left without a result, in a place that needs a real one, such as `range(v)`. Nothing after it ran.",
+        "Correct the errors that the report shows. This warning then goes away, and the rest of the script runs.",
     ),
     entry(
         "E_FEATURE_REUSED",

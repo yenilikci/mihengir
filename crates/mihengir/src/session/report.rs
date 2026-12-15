@@ -59,8 +59,8 @@ pub struct Report {
     pub checks: Vec<Check>,
     /// The problems, in the order they were found.
     pub diagnostics: Vec<Diagnostic>,
-    /// The place in [`diagnostics`](Self::diagnostics) of the error that ended
-    /// the script, if it ran and one did.
+    /// The place in [`diagnostics`](Self::diagnostics) of what ended the
+    /// script, if it ran and did not reach its end.
     pub ended_by: Option<usize>,
     /// What the script printed.
     pub output: String,
