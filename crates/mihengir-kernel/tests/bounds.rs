@@ -7,7 +7,7 @@ use mihengir_kernel::boolean::{BooleanOp, boolean};
 use mihengir_kernel::math::{Angle, Length, Point3, RigidTransform, UnitVector3, Vector3};
 use mihengir_kernel::mesh::{TessellationSettings, tessellate};
 use mihengir_kernel::ops;
-use mihengir_kernel::props::{PropsError, bounding_box};
+use mihengir_kernel::props::{PropsError, bounding_box, bounding_box_while};
 use mihengir_kernel::tol::{self, ChordDeviation};
 use mihengir_kernel::topo::{Body, BodyBuilder, FeatureId};
 use proptest::prelude::*;
@@ -15,6 +15,9 @@ use proptest::prelude::*;
 type Fallible<T = ()> = Result<T, Box<dyn Error>>;
 
 const CHORD: f64 = 0.02;
+
+/// The largest error that a cut primitive of a few millimetres may have.
+const LOOSEST: f64 = 1e-3;
 
 fn mm(value: f64) -> Length {
     Length::from_mm(value)
@@ -141,6 +144,75 @@ fn turned_cylinders_and_cones_have_exact_boxes() -> Fallible {
     Ok(())
 }
 
+/// The axis of a turned torus is often one rounding off a world axis, which
+/// leaves a tiny residual across it that points nowhere in particular.
+#[test]
+fn a_torus_turned_about_its_own_axis_keeps_its_height() -> Fallible {
+    let ring = torus(5.0, 2.0)?;
+    let exact = |body: &Body, height: usize| -> Fallible {
+        let found = bounding_box(body)?;
+        let mut expected = DVec3::splat(7.0);
+        expected[height] = 2.0;
+        let (min, max) = (found.value.min, found.value.max);
+        assert!(max.to_mm_dvec3().distance(expected) <= 1e-12, "{max:?}");
+        assert!(min.to_mm_dvec3().distance(-expected) <= 1e-12, "{min:?}");
+        assert!(found.error.mm() <= 1e-12, "{:?}", found.error);
+        Ok(())
+    };
+    for degrees in 0..=360 {
+        let degrees = f64::from(degrees);
+        exact(&turned(&ring, UnitVector3::Z, degrees), 2)?;
+        let there = turned(&ring, UnitVector3::X, degrees);
+        exact(&turned(&there, UnitVector3::X, -degrees), 2)?;
+        let side = turned(&ring, UnitVector3::X, 90.0);
+        exact(&turned(&side, UnitVector3::Y, degrees), 1)?;
+    }
+    let rows = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0 + f64::EPSILON, 0.0],
+    ];
+    exact(&ring.transformed(RigidTransform::from_rows(rows)?), 2)
+}
+
+#[test]
+fn an_interrupted_box_is_the_error_of_the_check() -> Fallible {
+    #[derive(Debug, PartialEq)]
+    struct Stopped;
+    impl From<PropsError> for Stopped {
+        fn from(_: PropsError) -> Self {
+            Self
+        }
+    }
+    let post = moved(&cylinder(2.0, 20.0)?, 0.0, 0.0, -10.0);
+    let bar = turned(&cylinder(3.0, 20.0)?, UnitVector3::Y, 70.0);
+    let shared = combine(&post, &bar, BooleanOp::Union)?;
+    let calls = std::cell::Cell::new(0_u32);
+    let stop_at = |last: u32| {
+        calls.set(0);
+        bounding_box_while(&shared, &|| {
+            calls.set(calls.get() + 1);
+            if calls.get() > last {
+                Err(Stopped)
+            } else {
+                Ok(())
+            }
+        })
+    };
+    assert_eq!(
+        stop_at(u32::MAX).map_err(|_| "stopped"),
+        Ok(bounding_box(&shared)?)
+    );
+    // It asks within each curve, not only between edges and faces.
+    let total = calls.get();
+    assert!(total > 1000, "{total}");
+    for last in [0, 1, 10, total / 2, total - 1] {
+        assert_eq!(stop_at(last), Err(Stopped));
+        assert_eq!(calls.get(), last + 1);
+    }
+    Ok(())
+}
+
 #[test]
 fn trimmed_spheres_and_tori_reach_as_far_as_what_is_left() -> Fallible {
     // Half of it, cut by the plane x = 0: the far side is gone.
@@ -219,13 +291,15 @@ proptest! {
         let body = turned(&body, UnitVector3::X, angles[0]);
         let body = turned(&body, UnitVector3::Y, angles[1]);
         let body = turned(&body, UnitVector3::Z, angles[2]);
-        checked(&body).unwrap();
+        prop_assert!(checked(&body).unwrap().2 <= 1e-12);
         let tool = moved(&cuboid(30.0, 30.0, 30.0).unwrap(), offset[0], offset[1], offset[2]);
         // The boolean may refuse; that is not under test here.
         if let Ok(cut) = combine(&body, &tool, BooleanOp::Difference)
             && cut.faces().next().is_some()
         {
-            checked(&cut).unwrap();
+            // Larger than rounding only where surfaces meet in a free curve.
+            let error = checked(&cut).unwrap().2;
+            prop_assert!(error <= LOOSEST, "{error}");
         }
     }
 }

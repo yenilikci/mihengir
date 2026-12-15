@@ -1,6 +1,5 @@
 //! The axis-aligned bounding box of a body.
 
-use std::cell::OnceCell;
 use std::collections::BinaryHeap;
 
 use glam::DVec3;
@@ -28,10 +27,10 @@ pub struct BoundingBox {
 
 /// The smallest axis-aligned box around `body`.
 ///
-/// The box is never smaller than the body. Where the extreme is not known
-/// exactly, the side lies outside it, by at most the error. The error is zero
-/// for bodies whose extremes lie on vertices, lines, circles, ellipses and
-/// whole spheres or tori.
+/// The box is never smaller than the body, with the limit below. Where the
+/// extreme is not known exactly, the side lies outside it, by at most the
+/// error. The error is zero for bodies whose extremes lie on vertices, lines,
+/// circles, ellipses and whole spheres or tori.
 ///
 /// # Method
 ///
@@ -40,9 +39,19 @@ pub struct BoundingBox {
 /// extrusions do that only along whole lines, which reach an edge, or at an
 /// apex. Spheres and tori have one such point in closed form, and the exact
 /// faces of the boolean engine tell whether the trimmed face holds it. If that
-/// is ambiguous, the box contains the point and the error counts it. An
+/// is ambiguous, the box contains the point and the error counts it; the same
+/// holds for a face that those cannot trace. An
 /// intersection curve is bounded by its chords and their deviation, with the
 /// pieces that reach farthest halved first, and by the two surfaces it lies on.
+///
+/// # Limits
+///
+/// The deviation of an intersection curve from its chords is an estimate,
+/// twice that at the middle of each chord, and no proven bound; see
+/// [`IntersectionCurve::chord_deviation`](crate::geom::IntersectionCurve::chord_deviation).
+/// A curve that swings between the points it is built through, and returns to
+/// the chord at its middle, can reach past the box. The box of a body whose
+/// extremes lie elsewhere does not depend on it.
 ///
 /// As for the other properties, the error covers neither rounding, about 1e-15
 /// of a coordinate, nor the modelling tolerance.
@@ -51,25 +60,32 @@ pub struct BoundingBox {
 ///
 /// [`PropsError::EmptyBody`] for a body without faces.
 pub fn bounding_box(body: &Body) -> Result<Bounded<BoundingBox, Length>, PropsError> {
+    bounding_box_while(body, &|| Ok(()))
+}
+
+/// [`bounding_box`], which asks `check` whether to go on before every edge,
+/// every face and every point of an intersection curve, and ends with its
+/// error if not.
+///
+/// # Errors
+///
+/// Those of [`bounding_box`] and of `check`.
+pub fn bounding_box_while<E: From<PropsError>>(
+    body: &Body,
+    check: &dyn Fn() -> Result<(), E>,
+) -> Result<Bounded<BoundingBox, Length>, E> {
     if body.faces().next().is_none() {
-        return Err(PropsError::EmptyBody);
+        return Err(PropsError::EmptyBody.into());
     }
-    let trims = OnceCell::new();
-    // Without its trims, every surface extreme of a body is ambiguous.
-    let holds = |face: usize, point: DVec3| {
-        trims
-            .get_or_init(|| ExactSolid::trims(body).ok())
-            .as_ref()?
-            .face_holds(face, point)
-    };
+    let mut trims = None;
     let mut error: f64 = 0.0;
     let mut side = |direction: DVec3| {
-        let reach = reach(body, &holds, direction);
+        let reach = reach(body, &mut trims, direction, check)?;
         error = error.max(reach.upper - reach.lower);
-        reach.upper
+        Ok::<_, E>(reach.upper)
     };
-    let max = DVec3::new(side(DVec3::X), side(DVec3::Y), side(DVec3::Z));
-    let min = -DVec3::new(side(-DVec3::X), side(-DVec3::Y), side(-DVec3::Z));
+    let max = DVec3::new(side(DVec3::X)?, side(DVec3::Y)?, side(DVec3::Z)?);
+    let min = -DVec3::new(side(-DVec3::X)?, side(-DVec3::Y)?, side(-DVec3::Z)?);
     Ok(Bounded {
         value: BoundingBox {
             min: Point3::from_mm_dvec3(min),
@@ -105,7 +121,14 @@ impl Reach {
     }
 }
 
-fn reach(body: &Body, holds: &dyn Fn(usize, DVec3) -> Option<bool>, direction: DVec3) -> Reach {
+/// How far `body` reaches. `trims` holds its exact faces once a surface needs
+/// them.
+fn reach<E>(
+    body: &Body,
+    trims: &mut Option<ExactSolid>,
+    direction: DVec3,
+    check: &dyn Fn() -> Result<(), E>,
+) -> Result<Reach, E> {
     let along = |point: Point3| point.to_mm_dvec3().dot(direction);
     let mut reach = Reach::NOWHERE;
     for (_, vertex) in body.vertices() {
@@ -113,11 +136,12 @@ fn reach(body: &Body, holds: &dyn Fn(usize, DVec3) -> Option<bool>, direction: D
     }
     for (_, edge) in body.edges() {
         let range = edge.range();
-        let curve = curve_reach(edge.curve(), range.start, range.end, direction);
+        let curve = curve_reach(edge.curve(), range.start, range.end, direction, check)?;
         reach.add(curve.lower);
         reach.allow(curve.upper);
     }
     for (index, (_, face)) in body.faces().enumerate() {
+        check()?;
         let Some(surface) = body.surfaces().get(face.surface()) else {
             continue;
         };
@@ -128,29 +152,43 @@ fn reach(body: &Body, holds: &dyn Fn(usize, DVec3) -> Option<bool>, direction: D
                 reach.add(along(surface.point(u, v)));
             }
         }
-        for (value, point) in surface_peaks(surface, direction) {
+        for (value, point) in surface_peaks(surface, direction, check)? {
             if value <= reach.lower {
                 continue;
             }
-            match point.and_then(|point| holds(index, point)) {
+            let held = match point {
+                Some(point) => {
+                    let trims = match trims {
+                        Some(trims) => trims,
+                        None => trims.insert(ExactSolid::trims(body, check)?),
+                    };
+                    trims.face_holds(index, point)
+                }
+                None => None,
+            };
+            match held {
                 Some(true) => reach.add(value),
                 Some(false) => {}
                 None => reach.allow(value),
             }
         }
     }
-    reach
+    Ok(reach)
 }
 
 /// Where the interior of a face on `surface` can reach farthest: the value,
 /// and the point if it is known.
-fn surface_peaks(surface: &Surface, direction: DVec3) -> Vec<(f64, Option<DVec3>)> {
+fn surface_peaks<E>(
+    surface: &Surface,
+    direction: DVec3,
+    check: &dyn Fn() -> Result<(), E>,
+) -> Result<Vec<(f64, Option<DVec3>)>, E> {
     let at = |point: DVec3| (point.dot(direction), Some(point));
     let apexes = || {
         let poles = surface.poles().into_iter();
         poles.map(|(_, pole)| at(pole.to_mm_dvec3())).collect()
     };
-    match surface {
+    Ok(match surface {
         // Constant along a line through every point that could be one.
         Surface::Plane(_) | Surface::Cylinder(_) | Surface::Extrusion(_) => Vec::new(),
         Surface::Cone(_) => apexes(),
@@ -160,11 +198,14 @@ fn surface_peaks(surface: &Surface, direction: DVec3) -> Vec<(f64, Option<DVec3>
         }
         Surface::Torus(torus) => {
             let frame = torus.frame();
-            let axis = frame.z_axis().to_dvec3();
-            // Across the axis, any way is as good as the others.
-            let outward = (direction - axis * axis.dot(direction))
-                .try_normalize()
-                .unwrap_or_else(|| frame.x_axis().to_dvec3());
+            let (x, y) = (frame.x_axis().to_dvec3(), frame.y_axis().to_dvec3());
+            // The part of the direction in the plane of the ring. Near the
+            // axis it is all rounding and points anywhere in that plane, where
+            // every way is as good as the others. Taking the axis out of the
+            // direction instead would leave a residual along the axis.
+            let (along_x, along_y) = (x.dot(direction), y.dot(direction));
+            let angle = libm::atan2(along_y, along_x);
+            let outward = x * libm::cos(angle) + y * libm::sin(angle);
             let ring = frame.origin().to_mm_dvec3() + outward * torus.major_radius().mm();
             vec![at(ring + direction * torus.minor_radius().mm())]
         }
@@ -178,27 +219,35 @@ fn surface_peaks(surface: &Surface, direction: DVec3) -> Vec<(f64, Option<DVec3>
                 let axis = axis.direction().to_dvec3();
                 let domain = generatrix.domain();
                 let extent = |direction: DVec3| {
-                    curve_reach(generatrix, domain.start(), domain.end(), direction).upper
-                        - origin.dot(direction)
+                    let reach =
+                        curve_reach(generatrix, domain.start(), domain.end(), direction, check)?;
+                    Ok::<_, E>(reach.upper - origin.dot(direction))
                 };
                 let across = axis.any_orthonormal_vector();
                 let other = axis.cross(across);
                 let radius = libm::hypot(
-                    extent(across).max(extent(-across)),
-                    extent(other).max(extent(-other)),
+                    extent(across)?.max(extent(-across)?),
+                    extent(other)?.max(extent(-other)?),
                 );
                 let rise = axis.dot(direction);
-                let height = (extent(axis) * rise).max(-extent(-axis) * rise);
+                let height = (extent(axis)? * rise).max(-extent(-axis)? * rise);
                 let value =
                     origin.dot(direction) + height + radius * (direction - axis * rise).length();
                 vec![(value, None)]
             }
         },
-    }
+    })
 }
 
 /// How far `curve` reaches between two parameters.
-fn curve_reach(curve: &Curve, start: f64, end: f64, direction: DVec3) -> Reach {
+fn curve_reach<E>(
+    curve: &Curve,
+    start: f64,
+    end: f64,
+    direction: DVec3,
+    check: &dyn Fn() -> Result<(), E>,
+) -> Result<Reach, E> {
+    check()?;
     let along = |t: f64| curve.point(t).to_mm_dvec3().dot(direction);
     let mut reach = Reach::NOWHERE;
     reach.add(along(start));
@@ -235,6 +284,7 @@ fn curve_reach(curve: &Curve, start: f64, end: f64, direction: DVec3) -> Reach {
             let mut pieces = BinaryHeap::new();
             let mut from = (start, along(start));
             for t in corners(start, end).chain([end]) {
+                check()?;
                 let to = (t, along(t));
                 reach.add(to.1);
                 pieces.push(Piece::new(from, to, intersection.chord_deviation()));
@@ -247,6 +297,7 @@ fn curve_reach(curve: &Curve, start: f64, end: f64, direction: DVec3) -> Reach {
                 if piece.upper <= reach.lower + tol::LINEAR_RESOLUTION.mm() {
                     break;
                 }
+                check()?;
                 pieces.pop();
                 let t = f64::midpoint(piece.from.0, piece.to.0);
                 let middle = (t, along(t));
@@ -259,14 +310,15 @@ fn curve_reach(curve: &Curve, start: f64, end: f64, direction: DVec3) -> Reach {
             }
             if let Some(piece) = pieces.peek() {
                 let surfaces = intersection.surfaces().iter();
-                let bound = surfaces
-                    .map(|surface| surface_bound(surface, direction))
-                    .fold(piece.upper, f64::min);
+                let mut bound = piece.upper;
+                for surface in surfaces {
+                    bound = bound.min(surface_bound(surface, direction, check)?);
+                }
                 reach.allow(bound);
             }
         }
     }
-    reach
+    Ok(reach)
 }
 
 /// The whole parameters between `start` and `end`, where the points of a
@@ -320,22 +372,26 @@ impl Ord for Piece {
 }
 
 /// How far the whole of `surface` reaches within the model, or infinity.
-fn surface_bound(surface: &Surface, direction: DVec3) -> f64 {
-    match surface {
+fn surface_bound<E>(
+    surface: &Surface,
+    direction: DVec3,
+    check: &dyn Fn() -> Result<(), E>,
+) -> Result<f64, E> {
+    Ok(match surface {
         Surface::Cylinder(cylinder) => {
             let frame = cylinder.frame();
             // A rotated axis is perpendicular only up to rounding.
             let slope = frame.z_axis().to_dvec3().dot(direction).abs();
             let slack = slope * 2.0 * tol::MAX_MODEL_EXTENT.mm();
             if slack > tol::LINEAR_RESOLUTION.mm() {
-                return f64::INFINITY;
+                return Ok(f64::INFINITY);
             }
             frame.origin().to_mm_dvec3().dot(direction) + cylinder.radius().mm() + slack
         }
-        Surface::Sphere(_) | Surface::Torus(_) => surface_peaks(surface, direction)
+        Surface::Sphere(_) | Surface::Torus(_) => surface_peaks(surface, direction, check)?
             .iter()
             .map(|peak| peak.0)
             .fold(f64::NEG_INFINITY, f64::max),
         _ => f64::INFINITY,
-    }
+    })
 }

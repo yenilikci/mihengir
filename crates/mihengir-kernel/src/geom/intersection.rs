@@ -39,7 +39,8 @@ pub struct IntersectionCurve {
     surfaces: Box<[Surface; 2]>,
     points: Vec<Point3>,
     closed: bool,
-    /// A bound on the distance between the curve and its chords.
+    /// How far the curve strays from its chords; see
+    /// [`Self::chord_deviation`].
     sagitta: f64,
 }
 
@@ -110,8 +111,9 @@ impl IntersectionCurve {
         self.closed
     }
 
-    /// A bound on the distance between the curve and the chords between
-    /// its points, from the midpoint of each segment.
+    /// How far the curve strays from the chords between its points: twice
+    /// the largest distance at the middle of a chord. An estimate and no
+    /// proven bound, good where the points follow the curve closely.
     #[must_use]
     pub const fn chord_deviation(&self) -> f64 {
         self.sagitta

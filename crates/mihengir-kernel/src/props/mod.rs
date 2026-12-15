@@ -38,7 +38,7 @@ mod integrate;
 
 use glam::DVec3;
 
-pub use self::bounds::{BoundingBox, bounding_box};
+pub use self::bounds::{BoundingBox, bounding_box, bounding_box_while};
 use self::integrate::{AREA, COMPONENTS, FIRST, Integral, SECOND, VOLUME, integrate};
 use crate::geom::GeomError;
 use crate::math::{Area, Interval, Length, MathError, Point3, Volume};
