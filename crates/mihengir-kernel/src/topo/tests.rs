@@ -5,7 +5,8 @@ use core::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::*;
 use crate::geom::{
-    Circle, Cone, Curve, Cylinder, Line, Plane, Sense, Sphere, Surface, SurfaceRegistry, Torus,
+    Circle, Cone, Curve, Cylinder, Line, ParametricSurface, Plane, Sense, Sphere, Surface,
+    SurfaceRegistry, Torus,
 };
 use crate::math::{
     Angle, Area, Frame, Length, Point3, RigidTransform, UnitVector3, Vector3, Volume,
@@ -993,6 +994,40 @@ fn a_loop_around_a_periodic_surface_is_rejected() {
         matches!(error, TopoError::LoopWindsAroundSurface { face, .. } if face == side),
         "{error:?}"
     );
+}
+
+#[test]
+fn a_whole_face_beyond_the_model_extent_is_rejected() {
+    let build = |surface| {
+        let mut b = BodyBuilder::new();
+        let solid = b.add_solid().unwrap();
+        let shell = b.add_shell(solid).unwrap();
+        b.add_face(shell, surface, Sense::Same, origin("whole"))
+            .unwrap();
+        b.build().map(|_| ())
+    };
+    let out = |result| matches!(result, Err(TopoError::FaceOutOfExtent { .. }));
+    let at = |x, y, z| RigidTransform::translation(Vector3::from_mm(x, y, z));
+    let ball = |motion| {
+        Surface::Sphere(
+            Sphere::new(Frame::WORLD, mm(10.0))
+                .unwrap()
+                .transformed(motion),
+        )
+    };
+    assert_eq!(build(ball(at(0.0, -99_990.0, 0.0))), Ok(()));
+    assert!(out(build(ball(at(0.0, -99_990.1, 0.0)))));
+    assert!(out(build(ball(at(200_000.0, 0.0, 0.0)))));
+    assert!(out(build(ball(at(0.0, f64::NAN, 0.0)))));
+    let ring = |major, motion| {
+        let torus = Torus::new(Frame::WORLD, mm(major), mm(1.0)).unwrap();
+        Surface::Torus(torus.transformed(motion))
+    };
+    assert_eq!(build(ring(99_999.0, RigidTransform::IDENTITY)), Ok(()));
+    assert!(out(build(ring(100_000.0, RigidTransform::IDENTITY))));
+    // Along its axis the ring reaches only as far as its tube.
+    assert_eq!(build(ring(50_000.0, at(0.0, 0.0, 99_999.0))), Ok(()));
+    assert!(out(build(ring(50_000.0, at(50_000.0, 0.0, 0.0)))));
 }
 
 #[test]

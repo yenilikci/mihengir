@@ -244,6 +244,13 @@ pub enum TopoError {
         /// The vertex.
         vertex: VertexId,
     },
+    /// A whole sphere or torus that reaches beyond
+    /// [`tol::MAX_MODEL_EXTENT`](crate::tol::MAX_MODEL_EXTENT).
+    #[error("face {face:?} reaches beyond the model extent")]
+    FaceOutOfExtent {
+        /// The face.
+        face: FaceId,
+    },
     /// An edge between two vertices closer than
     /// [`tol::LINEAR_RESOLUTION`](crate::tol::LINEAR_RESOLUTION), or a closed
     /// edge that does not cover exactly one period of a periodic curve.
@@ -427,7 +434,7 @@ impl TopoError {
             Self::NonManifoldVertex { .. } => "E_NON_MANIFOLD_VERTEX",
             Self::ShellsShareEdge { .. } => "E_SHELLS_SHARE_EDGE",
             Self::DisconnectedShell { .. } => "E_DISCONNECTED_SHELL",
-            Self::OutOfExtent { .. } => "E_OUT_OF_EXTENT",
+            Self::OutOfExtent { .. } | Self::FaceOutOfExtent { .. } => "E_OUT_OF_EXTENT",
             Self::DegenerateEdge { .. } => "E_DEGENERATE_EDGE",
             Self::VertexOffEdge { .. } => "E_VERTEX_OFF_EDGE",
             Self::EdgeOffFace { .. } => "E_EDGE_OFF_FACE",

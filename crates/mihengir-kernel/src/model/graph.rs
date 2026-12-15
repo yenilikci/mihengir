@@ -61,7 +61,9 @@ pub enum Operation {
         minor_radius: Length,
     },
     /// [`Body::transformed`](crate::topo::Body::transformed): a moved copy,
-    /// whose faces keep their origins.
+    /// whose faces keep their origins. The body is moved by the rotation
+    /// nearest to the matrix given, so that errors do not add up along a
+    /// chain.
     Transform {
         /// The node to move.
         input: NodeKey,

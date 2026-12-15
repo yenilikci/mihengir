@@ -4,7 +4,7 @@ use glam::DVec3;
 
 use super::intersection::{Proxy, check_face_loops};
 use super::outline::{Outline, Sample, outline, periods, signed_area};
-use super::{Body, CoedgeId, Edge, Face, Loop, TopoError, VertexId};
+use super::{Body, CoedgeId, Edge, Face, FaceId, Loop, TopoError, VertexId};
 use crate::geom::{ParametricCurve, ParametricSurface, Sense, Surface};
 use crate::math::{Length, Volume};
 use crate::props::{self, PropsError};
@@ -54,8 +54,9 @@ impl Body {
     /// 6. Each shell is connected through its edges and shares none with
     ///    another shell ([`TopoError::ShellsShareEdge`],
     ///    [`TopoError::DisconnectedShell`]).
-    /// 7. Every vertex lies within [`tol::MAX_MODEL_EXTENT`]
-    ///    ([`TopoError::OutOfExtent`]).
+    /// 7. Every vertex and every whole sphere or torus lies within
+    ///    [`tol::MAX_MODEL_EXTENT`] ([`TopoError::OutOfExtent`],
+    ///    [`TopoError::FaceOutOfExtent`]).
     /// 8. Each edge joins two distinct points, or is a whole closed curve,
     ///    and its curve passes through its vertices at the ends of its range
     ///    ([`TopoError::DegenerateEdge`], [`TopoError::VertexOffEdge`]).
@@ -92,8 +93,10 @@ impl Body {
     /// Steps 1 to 6 make each shell a closed, oriented 2-manifold; steps 7
     /// to 11 compare the topology with the geometry within
     /// [`tol::LINEAR_RESOLUTION`]; steps 12 to 14 place loops, faces and
-    /// shells relative to each other (ADR 0013, ADR 0017). Within a step, entities are
-    /// checked in id order.
+    /// shells relative to each other (ADR 0013, ADR 0017). A body that is
+    /// one whole sphere or torus has no two faces or shells to compare, so
+    /// steps 13 and 14 pass without a tessellation. Within a step, entities
+    /// are checked in id order.
     ///
     /// Not checked here: the orientation of a loop that passes through two
     /// or more singular points of its surface, such as both poles of a
@@ -128,7 +131,28 @@ impl Body {
         let polygons = self.check_loop_orientation()?;
         self.check_shell_orientation()?;
         self.check_loop_layout(&polygons)?;
+        if self.is_one_closed_face() {
+            return Ok(());
+        }
         Proxy::checked(self)?.check_containment(self)
+    }
+
+    /// Whether the body is a single face that covers a whole sphere or
+    /// torus. Such a surface does not meet itself: a [`Torus`] is always a
+    /// ring torus. Steps 13 and 14 compare different faces and different
+    /// shells, so they have nothing to do, and the tessellation they would
+    /// make grows with the body without bound.
+    ///
+    /// [`Torus`]: crate::geom::Torus
+    fn is_one_closed_face(&self) -> bool {
+        let [face] = self.faces.as_slice() else {
+            return false;
+        };
+        face.loops.is_empty()
+            && matches!(
+                self.surfaces.get(face.surface),
+                Some(Surface::Sphere(_) | Surface::Torus(_))
+            )
     }
 
     fn surface_of(&self, face: &Face) -> Result<&Surface, TopoError> {
@@ -272,15 +296,46 @@ impl Body {
         Ok(())
     }
 
+    /// The largest absolute coordinates, in millimetres, of each face that
+    /// covers a whole sphere or torus and so has no vertices. NaN if the
+    /// surface's placement is.
+    pub(crate) fn whole_face_reaches(&self) -> impl Iterator<Item = (FaceId, DVec3)> {
+        self.faces()
+            .filter(|(_, face)| face.loops.is_empty())
+            .filter_map(|(id, face)| {
+                let (frame, spread) = match self.surfaces.get(face.surface)? {
+                    Surface::Sphere(s) => (s.frame(), DVec3::splat(s.radius().mm())),
+                    Surface::Torus(t) => {
+                        // A circle about the axis n spans √(1 - nᵢ²) of its
+                        // radius along axis i.
+                        let n = t.frame().z_axis().to_dvec3();
+                        let across = DVec3::new(
+                            libm::hypot(n.y, n.z),
+                            libm::hypot(n.z, n.x),
+                            libm::hypot(n.x, n.y),
+                        );
+                        let tube = DVec3::splat(t.minor_radius().mm());
+                        (t.frame(), across * t.major_radius().mm() + tube)
+                    }
+                    _ => return None,
+                };
+                Some((id, frame.origin().to_mm_dvec3().abs() + spread))
+            })
+    }
+
     fn check_extent(&self) -> Result<(), TopoError> {
         let extent = DVec3::splat(tol::MAX_MODEL_EXTENT.mm());
-        match self
+        let out = |reach: DVec3| !reach.cmple(extent).all();
+        if let Some((vertex, _)) = self
             .vertices()
-            .find(|(_, v)| !v.point.to_mm_dvec3().abs().cmple(extent).all())
+            .find(|(_, v)| out(v.point.to_mm_dvec3().abs()))
         {
-            Some((vertex, _)) => Err(TopoError::OutOfExtent { vertex }),
-            None => Ok(()),
+            return Err(TopoError::OutOfExtent { vertex });
         }
+        if let Some((face, _)) = self.whole_face_reaches().find(|&(_, reach)| out(reach)) {
+            return Err(TopoError::FaceOutOfExtent { face });
+        }
+        Ok(())
     }
 
     /// Checks step 8.

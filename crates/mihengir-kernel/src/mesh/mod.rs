@@ -17,6 +17,7 @@ mod tessellate;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use tessellate::tessellate_while;
 pub use tessellate::{
     DEFAULT_TRIANGLE_BUDGET, PROXY_EDGES_PER_EXTENT, Tessellation, TessellationError,
     TessellationSettings, tessellate,

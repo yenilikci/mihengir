@@ -671,15 +671,16 @@ fn the_time_budget_stops_with_the_time_measured() {
     );
 }
 
-/// A clock that cancels the evaluation the third time it is read.
+/// A clock that cancels the evaluation when it has been read `after` times.
 struct CancellingClock {
+    after: u64,
     reads: AtomicU64,
     token: CancelToken,
 }
 
 impl Clock for CancellingClock {
     fn now(&self) -> Duration {
-        if self.reads.fetch_add(1, Ordering::Relaxed) == 2 {
+        if self.reads.fetch_add(1, Ordering::Relaxed) == self.after {
             self.token.cancel();
         }
         Duration::ZERO
@@ -700,6 +701,7 @@ fn an_evaluation_can_be_cancelled_before_and_while_it_runs() {
 
     let token = CancelToken::new();
     let clock = CancellingClock {
+        after: 2,
         reads: AtomicU64::new(0),
         token: token.clone(),
     };
@@ -966,6 +968,42 @@ fn proxies_past_the_budget_end_the_evaluation_before_they_are_made() {
 }
 
 #[test]
+fn counting_one_boolean_can_be_stopped() {
+    let mut graph = Graph::new();
+    let output = [large_union(&mut graph, 1)];
+    let inputs: Vec<NodeKey> = graph.nodes().map(|(key, _)| key).take(2).collect();
+    // Only the boolean is left, so nearly every reading is made while its
+    // proxies are counted.
+    let mut evaluator = Evaluator::default();
+    evaluate(&mut evaluator, &graph, &inputs);
+    let second = Duration::from_secs(1);
+    let clock = SteppingClock::new(second);
+    let options = EvalOptions::new(&clock).with_budgets(Budgets {
+        wall_time: 20 * second,
+        ..Budgets::default()
+    });
+    assert_eq!(
+        evaluator.evaluate(&graph, &output, &options).unwrap_err(),
+        EvalError::TimeBudgetExceeded {
+            measured: 21 * second,
+            limit: 20 * second,
+        }
+    );
+    let token = CancelToken::new();
+    let clock = CancellingClock {
+        after: 20,
+        reads: AtomicU64::new(0),
+        token: token.clone(),
+    };
+    let options = EvalOptions::new(&clock).with_cancellation(token);
+    assert_eq!(
+        evaluator.evaluate(&graph, &output, &options).unwrap_err(),
+        EvalError::Cancelled
+    );
+    assert_eq!(clock.reads.load(Ordering::Relaxed), 21);
+}
+
+#[test]
 fn a_level_is_counted_in_batches() {
     let mut graph = Graph::new();
     let part = graph.add(cuboid(1, 10.0, 10.0, 10.0)).unwrap();
@@ -1092,6 +1130,80 @@ fn a_motion_out_of_the_model_extent_is_a_failure() {
         );
         assert_eq!(evaluation.causes(twice), [once]);
     }
+}
+
+#[test]
+fn whole_spheres_and_tori_must_fit_the_model_extent() {
+    let code = |json: &str| {
+        let graph = Graph::from_json(json).unwrap();
+        let output = graph.nodes().map(|(key, _)| key).next_back().unwrap();
+        let evaluation = evaluate(&mut Evaluator::default(), &graph, &[output]);
+        evaluation.failures().first().map(|f| f.error.code())
+    };
+    let torus = |major: &str| {
+        code(&format!(
+            r#"{{"version": 1, "nodes": [{{"op": "torus", "feature": 1,
+                "major_radius": {major}, "minor_radius": 1}}]}}"#
+        ))
+    };
+    assert_eq!(torus("99999"), None);
+    assert!(torus("100000").is_some());
+    let ball = |x: &str| {
+        code(&format!(
+            r#"{{"version": 1, "nodes": [{{"op": "sphere", "feature": 1, "radius": 10}},
+                {{"op": "transform", "input": 0,
+                  "matrix": [[1, 0, 0, {x}], [0, 1, 0, 0], [0, 0, 1, 0]]}}]}}"#
+        ))
+    };
+    assert_eq!(ball("99990"), None);
+    assert_eq!(ball("99990.1"), Some("E_OUT_OF_EXTENT"));
+}
+
+/// The largest whole spheres and tori: checking them by tessellation took
+/// 28 s and 600 MB for a sphere of radius 4 m, outside every budget.
+#[test]
+fn the_largest_closed_primitives_are_built_at_once() {
+    let mut graph = Graph::new();
+    let outputs: Vec<NodeKey> = (0..16)
+        .map(|id| {
+            let operation = if id % 2 == 0 {
+                sphere(id, 9e4)
+            } else {
+                Operation::Torus {
+                    feature: feature(id),
+                    major_radius: mm(6e4),
+                    minor_radius: mm(3e4),
+                }
+            };
+            graph.add(operation).unwrap()
+        })
+        .collect();
+    let evaluation = evaluate(&mut Evaluator::default(), &graph, &outputs);
+    for output in outputs {
+        assert_eq!(evaluation.body(output).unwrap().check(), Ok(()));
+    }
+}
+
+#[test]
+fn a_long_chain_of_motions_keeps_a_body_valid() {
+    let mut graph = Graph::new();
+    let mut node = graph.add(cylinder(1, 1e4, 1e4)).unwrap();
+    // As far from rigid as a matrix may be, about a third of 1e-11 off in
+    // each of the three directions.
+    let d = 1.0 + 3.3e-12;
+    let transform =
+        RigidTransform::from_rows([[d, 0.0, 0.0, 0.0], [0.0, d, 0.0, 0.0], [0.0, 0.0, d, 0.0]])
+            .unwrap();
+    for _ in 0..100 {
+        node = graph
+            .add(Operation::Transform {
+                input: node,
+                transform,
+            })
+            .unwrap();
+    }
+    let evaluation = evaluate(&mut Evaluator::default(), &graph, &[node]);
+    assert_eq!(evaluation.body(node).unwrap().check(), Ok(()));
 }
 
 #[test]
