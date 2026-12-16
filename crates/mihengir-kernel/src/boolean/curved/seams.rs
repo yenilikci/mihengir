@@ -183,6 +183,12 @@ pub(super) fn lay_out<E>(
                 }
                 let c = choose(surface, &traced, &[l], 0)?;
                 let (vl, xl) = cross(draft, surface, &traced[l], r, l, c, 0)?;
+                // The crossing can lie whole periods away from the loop as traced.
+                let vp = match periods(surface)[1] {
+                    Some(p) if up => xl[1] + (vp - xl[1]).rem_euclid(p),
+                    Some(p) => xl[1] - (xl[1] - vp).rem_euclid(p),
+                    None => vp,
+                };
                 let vertex = pole(draft, &mut poles, point);
                 let iso = surface.iso_u(c).ok_or(Defect::NoSeam)?;
                 let span = if up {

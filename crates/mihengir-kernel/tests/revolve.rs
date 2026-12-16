@@ -1223,6 +1223,45 @@ fn booleans_of_parts_with_an_arc_to_the_axis() {
     }
 }
 
+/// A knob, whose arc runs past its widest point, cut where the parameter of
+/// the arc starts again: the pole and the cut can lie a period apart.
+#[test]
+fn booleans_of_a_knob() {
+    let [x, z] = arc_centre([5.0, 0.0], [4.0, 5.0], [0.0, 6.0]);
+    let outline = path(
+        [0.0, 0.0],
+        &[line(5.0, 0.0), arc([0.0, 6.0], [x, z], CCW), line(0.0, 0.0)],
+    );
+    let knob = turned(&profile(outline, &[]), 360.0);
+    let radius = libm::hypot(5.0 - x, z);
+    // The part at x > c: a segment of a disc at every height, by the
+    // trapezium rule over the angle of the arc.
+    let beyond = |c: f64| {
+        let steps = 200_000_u32;
+        let end = libm::atan2(6.0 - z, -x);
+        let start = libm::atan2(-z, 5.0 - x);
+        let step = (end - start) / f64::from(steps);
+        let area = |k: u32| {
+            let angle = start + step * f64::from(k);
+            let r = x + radius * libm::cos(angle);
+            let segment = if r > c {
+                r * r * libm::acos(c / r) - c * libm::sqrt(r * r - c * c)
+            } else {
+                0.0
+            };
+            segment * radius * libm::cos(angle)
+        };
+        (0..=steps)
+            .map(|k| area(k) * if k == 0 || k == steps { 0.5 } else { 1.0 })
+            .sum::<f64>()
+            * step
+    };
+    for c in [0.5, 1.0, 2.0, 3.0] {
+        println!("{c}");
+        check_booleans(&knob, &block([40.0; 3], [c + 20.0, 0.0, -20.0]), beyond(c));
+    }
+}
+
 /// An arc from the axis to the axis is two faces. A boolean joins them and
 /// splits them again on a ball (ADR 0034), and then every tool works.
 #[test]
