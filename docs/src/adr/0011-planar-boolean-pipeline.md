@@ -75,9 +75,14 @@ Re-anchoring can make edges overlap or collapse. Reconstruction splits edges at 
 
 ### Naming
 
-- A face keeps the `FaceOrigin` of its source face; a face merged from several source faces takes the smallest of their origins in `FaceOrigin`'s order (feature, role, ordinal). The rule is symmetric: it does not depend on which operand is first, so neither a swap retry nor the caller's operand order changes a name.
+- A face keeps the `FaceOrigin` of its source face; a face merged from several source faces takes the smallest of their origins in `FaceOrigin`'s order (feature, role, ordinal). The rule itself does not depend on which operand is first, but what counts as a source does; see the limits below.
 - A face whose origin no other result face claims keeps it unchanged, ordinal included.
 - The pieces of a split face keep feature and role. They are ordered by the centroid of their outer loop in the 2D frame of their source face's own plane, then by source tag, and take, in that order, the smallest ordinals not held by another face of the same feature and role. The frame moves with the operands, so the order does not change when both move rigidly together.
+
+Two limits are known, in the planar and in the curved pipeline. Naming that survives edits is the work of M4, which starts from them.
+
+- **The order of the operands can change a name.** Only faces that the result of the offset proxies shows are sources. Where a face of one operand lies completely inside a coplanar face of the other, the offset shows it if it belongs to the second operand and hides it if it belongs to the first. So the result takes the smaller origin of the hidden face in one order and not in the other. This also holds for a retry with swapped operands. The ignored test `a_hidden_face_names_the_result_in_either_order` shows it.
+- **A small change of the model can change the numbers.** The pieces of a face are numbered by position, and on a round face by the angle from the seam. A patch that a turn of 0.2° takes across the seam moves from the first number to the last.
 
 ### Verification
 

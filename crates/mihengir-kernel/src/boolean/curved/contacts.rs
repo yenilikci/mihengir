@@ -9,14 +9,17 @@
 //! loop that touches itself becomes two, as where a cylinder in the corner of
 //! a box cuts a sliver off its top.
 
+use std::rc::Rc;
+
 use glam::DVec3;
 
-use super::rebuild::{Draft, parameter_on};
+use super::rebuild::{Draft, Piece, parameter_on};
 use super::seams::{Traced, trace};
 use crate::boolean::rebuild::Defect;
 use crate::geom::{Curve, ParametricCurve, ParametricSurface, Surface};
 use crate::math::{Point3, UnitVector3};
 use crate::tol;
+use crate::topo::outline::periods;
 use crate::work::{Halt, Work};
 
 /// Parts an edge is divided into when looking for contacts. Not a tolerance:
@@ -83,6 +86,25 @@ impl Reach {
     }
 }
 
+/// Makes a face of each part of a region that the clean-up has left in
+/// several, while `work` goes on: a strip of the offset's width can join two
+/// patches in the proxy, and is gone once its edges are merged (ADR 0035).
+pub(super) fn separate<E>(
+    draft: &mut Draft,
+    surfaces: &[Surface],
+    work: &Work<'_, E>,
+) -> Result<(), Halt<Defect, E>> {
+    // The parts come after the regions there are now, and need no cut.
+    for r in 0..draft.regions.len() {
+        if draft.regions[r].alive && draft.regions[r].loops.len() > 1 {
+            let loops = draft.regions[r].loops.clone();
+            // What cannot be cut is left to the layout, which judges it.
+            cut(draft, r, &surfaces[draft.regions[r].surface], &loops, work)?;
+        }
+    }
+    Ok(())
+}
+
 /// Shares a vertex wherever two edges of a face touch with the face between
 /// them, and turns the face's loops there, while `work` goes on.
 pub(super) fn share<E>(
@@ -124,7 +146,7 @@ fn share_one<E>(
                 [uses[i].0, uses[j].0],
                 [&reach[i], &reach[j]],
             ) {
-                if let Some(next) = turned(draft, r, surface, &contact) {
+                if let Some(next) = turned(draft, r, surface, &contact, work)? {
                     *draft = next;
                     return Ok(true);
                 }
@@ -235,7 +257,13 @@ fn contacts(
     clippy::many_single_char_names,
     reason = "region r, vertex v, passes a and b, as in the documentation"
 )]
-fn turned(draft: &Draft, r: usize, surface: &Surface, contact: &Contact) -> Option<Draft> {
+fn turned<E>(
+    draft: &Draft,
+    r: usize,
+    surface: &Surface,
+    contact: &Contact,
+    work: &Work<'_, E>,
+) -> Result<Option<Draft>, Halt<Defect, E>> {
     let mut next = draft.clone();
     let v = next.vertex_at(contact.point);
     // The passes of the loops through the vertex, by the edges that meet it.
@@ -260,9 +288,11 @@ fn turned(draft: &Draft, r: usize, surface: &Surface, contact: &Contact) -> Opti
             })
         })
     };
-    let (a, b) = (pass(&ids[0])?, pass(&ids[1])?);
+    let (Some(a), Some(b)) = (pass(&ids[0]), pass(&ids[1])) else {
+        return Ok(None);
+    };
     if (a.0, a.1) == (b.0, b.1) || !between(&next, surface, positive, (a.2, a.3), (b.2, b.3)) {
-        return None;
+        return Ok(None);
     }
     let rotated = |(l, p): (usize, usize)| -> Vec<(usize, bool)> {
         let cycle = &loops[l];
@@ -277,14 +307,13 @@ fn turned(draft: &Draft, r: usize, surface: &Surface, contact: &Contact) -> Opti
         joined.extend(rotated((b.0, b.1)));
         rest.push(joined);
         next.regions[r].loops = rest;
-        return Some(next);
+        return Ok(Some(next));
     }
     let mut first = rotated((a.0, a.1));
     let n = first.len();
     let second = first.split_off((b.1 + n - a.1) % n);
     rest.extend([first, second]);
-    cut(&mut next, r, surface, &rest)?;
-    Some(next)
+    Ok(cut(&mut next, r, surface, &rest, work)?.then_some(next))
 }
 
 /// Whether the face lies between the passes `a` and `b` of its boundary, a
@@ -337,81 +366,140 @@ fn between(
     })
 }
 
-/// Cuts region `r`, whose interior a contact has separated, into one face
-/// for each outer loop of `loops`, with the holes inside it. `None` if a
-/// loop winds around the surface, or the surface is curved and there are
-/// holes to place.
-fn cut(draft: &mut Draft, r: usize, surface: &Surface, loops: &[Vec<(usize, bool)>]) -> Option<()> {
+/// Cuts region `r`, whose interior is in several parts, into one face for
+/// each outer loop of `loops`, with the holes inside it and the proxy
+/// triangles that cover it, while `work` goes on. Leaves the region as it is
+/// and says so if there are not several, a loop winds around the surface, or
+/// no triangle shows one of them.
+fn cut<E>(
+    draft: &mut Draft,
+    r: usize,
+    surface: &Surface,
+    loops: &[Vec<(usize, bool)>],
+    work: &Work<'_, E>,
+) -> Result<bool, Halt<Defect, E>> {
     let sigma = if draft.regions[r].positive { 1.0 } else { -1.0 };
-    let traced: Vec<Traced> = loops
-        .iter()
-        .map(|cycle| trace(surface, cycle, draft).ok())
-        .collect::<Option<_>>()?;
-    let areas: Vec<f64> = traced
-        .iter()
-        .map(|t| t.area.map(|a| a * sigma))
-        .collect::<Option<_>>()?;
-    let outer: Vec<usize> = (0..loops.len()).filter(|&l| areas[l] > 0.0).collect();
-    if outer.len() != 2 || (loops.len() > 2 && !matches!(surface, Surface::Plane(_))) {
-        return None;
+    let mut traced = Vec::with_capacity(loops.len());
+    for cycle in loops {
+        work.check()?;
+        let Some((trace, area)) = trace(surface, cycle, draft)
+            .ok()
+            .and_then(|t| t.area.map(|a| (t, a * sigma)))
+        else {
+            return Ok(false);
+        };
+        traced.push((Outline::new(&trace, surface), area));
     }
-    let mut parts = outer
-        .iter()
-        .map(|&l| vec![loops[l].clone()])
-        .collect::<Vec<_>>();
-    for l in (0..loops.len()).filter(|l| !outer.contains(l)) {
+    let (outer, holes): (Vec<usize>, Vec<usize>) =
+        (0..loops.len()).partition(|&l| traced[l].1 > 0.0);
+    if outer.len() < 2 {
+        return Ok(false);
+    }
+    // The loops of each part, the outer one first.
+    let mut parts: Vec<Vec<usize>> = outer.iter().map(|&l| vec![l]).collect();
+    for l in holes {
+        work.check()?;
         // A hole may touch the loop around it, so most of its points count.
-        let points = &traced[l].points;
-        let holder = outer
-            .iter()
-            .enumerate()
-            .filter(|&(_, &o)| {
-                2 * points.iter().filter(|p| encloses(&traced[o], p.at)).count() > points.len()
+        let points = &traced[l].0.points;
+        let Some(holder) = (0..outer.len())
+            .filter(|&k| {
+                let around = &traced[outer[k]].0;
+                2 * points.iter().filter(|&&p| around.encloses(p)).count() > points.len()
             })
-            .min_by(|x, y| areas[*x.1].total_cmp(&areas[*y.1]))?;
-        parts[holder.0].push(loops[l].clone());
+            .min_by(|&x, &y| traced[outer[x]].1.total_cmp(&traced[outer[y]].1))
+        else {
+            return Ok(false);
+        };
+        parts[holder].push(l);
     }
+    // The triangles of each part. Those of the strip that is gone lie in none.
     let whole = draft.regions[r].clone();
-    let total = areas[outer[0]] + areas[outer[1]];
-    for (k, part) in parts.into_iter().enumerate() {
+    let mut pieces: Vec<Vec<Piece>> = vec![Vec::new(); parts.len()];
+    for (n, piece) in whole.pieces.iter().enumerate() {
+        if n % EDGES_PER_CHECK == 0 {
+            work.check()?;
+        }
+        let Ok(foot) = surface.project(Point3::from_mm_dvec3(piece.centre)) else {
+            continue;
+        };
+        let inside = |l: usize| traced[l].0.encloses([foot.u, foot.v]);
+        let part = (0..parts.len())
+            .find(|&k| inside(parts[k][0]) && !parts[k][1..].iter().any(|&hole| inside(hole)));
+        if let Some(k) = part {
+            pieces[k].push(*piece);
+        }
+    }
+    // A part narrower than the proxies can show has no source to name it.
+    if pieces.iter().any(Vec::is_empty) {
+        return Ok(false);
+    }
+    for (k, (part, own)) in parts.into_iter().zip(pieces).enumerate() {
         let mut region = whole.clone();
-        let points = &traced[outer[k]].points;
-        // Only for numbering the faces, as the centre is.
-        let sum = points.iter().fold(DVec3::ZERO, |sum, p| {
-            sum + surface.point(p.at[0], p.at[1]).to_mm_dvec3()
-        });
-        #[expect(clippy::cast_precision_loss, reason = "a small count")]
-        let count = points.len() as f64;
-        region.centre = sum / count;
-        region.weight = whole.weight * areas[outer[k]] / total;
-        region.loops = part;
+        region.weight = own.iter().map(|piece| piece.area).sum();
+        let centre: DVec3 = own.iter().map(|piece| piece.centre * piece.area).sum();
+        region.centre = centre / region.weight;
+        region.pieces = Rc::new(own);
+        region.loops = part.iter().map(|&l| loops[l].clone()).collect();
         if k == 0 {
             draft.regions[r] = region;
         } else {
             draft.regions.push(region);
         }
     }
-    Some(())
+    Ok(true)
 }
 
-/// Whether the closed trace `outer` encloses `at` in the parameter plane, by
-/// the parity of a ray's crossings.
-fn encloses(outer: &Traced, at: [f64; 2]) -> bool {
-    let points = &outer.points;
-    (0..points.len())
-        .filter(|&i| {
-            let (a, b) = (points[i].at, points[(i + 1) % points.len()].at);
-            (a[1] > at[1]) != (b[1] > at[1])
-                && at[0] < a[0] + (b[0] - a[0]) * (at[1] - a[1]) / (b[1] - a[1])
-        })
-        .count()
-        % 2
-        == 1
+/// A loop traced in the parameter plane, and the box around it.
+struct Outline {
+    points: Vec<[f64; 2]>,
+    low: [f64; 2],
+    high: [f64; 2],
+    periods: [Option<f64>; 2],
+}
+
+impl Outline {
+    fn new(traced: &Traced, surface: &Surface) -> Self {
+        let points: Vec<[f64; 2]> = traced.points.iter().map(|p| p.at).collect();
+        let bound = |start: f64, of: fn(f64, f64) -> f64| {
+            [0, 1].map(|k| points.iter().map(|p| p[k]).fold(start, of))
+        };
+        Self {
+            low: bound(f64::INFINITY, f64::min),
+            high: bound(f64::NEG_INFINITY, f64::max),
+            points,
+            periods: periods(surface),
+        }
+    }
+
+    /// Whether the loop encloses `at`, by the parity of a ray's crossings.
+    /// Each trace starts in the domain and runs on for at most a period, so on
+    /// a periodic surface `at` may lie up to two periods off.
+    fn encloses(&self, at: [f64; 2]) -> bool {
+        let points = &self.points;
+        let inside = |at: [f64; 2]| {
+            (0..2).all(|k| (self.low[k]..=self.high[k]).contains(&at[k]))
+                && (0..points.len())
+                    .filter(|&i| {
+                        let (a, b) = (points[i], points[(i + 1) % points.len()]);
+                        (a[1] > at[1]) != (b[1] > at[1])
+                            && at[0] < a[0] + (b[0] - a[0]) * (at[1] - a[1]) / (b[1] - a[1])
+                    })
+                    .count()
+                    % 2
+                    == 1
+        };
+        let shifts = |period: Option<f64>| {
+            let turns = if period.is_some() { -2..=2 } else { 0..=0 };
+            turns.map(move |k| f64::from(k) * period.unwrap_or(0.0))
+        };
+        shifts(self.periods[0])
+            .any(|u| shifts(self.periods[1]).any(|v| inside([at[0] + u, at[1] + v])))
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::cell::Cell;
 
     use super::*;
     use crate::boolean::curved::rebuild::{Edge, Region};
@@ -435,7 +523,7 @@ mod tests {
                 surface: 0,
                 positive: true,
                 component: 0,
-                tags: BTreeSet::new(),
+                pieces: Rc::default(),
                 loops: vec![vec![(0, true)]; EDGES_PER_CHECK],
                 centre: DVec3::ZERO,
                 weight: 1.0,
@@ -450,6 +538,18 @@ mod tests {
         };
         assert!(share(&mut draft, &surfaces, &work(&|| Ok(()))).is_ok());
         let stopped = share(&mut draft, &surfaces, &work(&|| Err("stop")));
+        assert!(matches!(stopped, Err(Halt::Stopped("stop"))));
+        // Once for each loop at least.
+        let asked = Cell::new(0);
+        let count = || {
+            asked.set(asked.get() + 1);
+            if asked.get() < EDGES_PER_CHECK {
+                Ok(())
+            } else {
+                Err("stop")
+            }
+        };
+        let stopped = separate(&mut draft, &surfaces, &work(&count));
         assert!(matches!(stopped, Err(Halt::Stopped("stop"))));
     }
 }
