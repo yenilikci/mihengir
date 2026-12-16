@@ -47,7 +47,7 @@ impl Role {
     }
 
     /// The role `name[index]`, one of a family of faces such as the sides of
-    /// an extruded profile.
+    /// an extruded or revolved profile.
     #[must_use]
     pub const fn indexed(name: &'static str, index: u32) -> Self {
         Self {

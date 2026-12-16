@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::NodeKey;
 use super::json::JSON_VERSION;
 use crate::boolean::BooleanOp;
-use crate::math::{Length, MathError, RigidTransform};
+use crate::math::{Angle, Length, MathError, RigidTransform};
 use crate::profile::Sketch;
 use crate::topo::FeatureId;
 
@@ -73,6 +73,16 @@ pub enum Operation {
         /// The height along z.
         height: Length,
     },
+    /// [`ops::revolve`](crate::ops::revolve) of a sketch, which is stored as
+    /// for [`Extrude`](Self::Extrude).
+    Revolve {
+        /// The feature its faces name as their origin.
+        feature: FeatureId,
+        /// The region to turn about its y axis.
+        sketch: Arc<Sketch>,
+        /// The angle to turn by.
+        angle: Angle,
+    },
     /// [`Body::transformed`](crate::topo::Body::transformed): a moved copy,
     /// whose faces keep their origins. The body is moved by the rotation
     /// nearest to the matrix given, so that errors do not add up along a
@@ -106,7 +116,7 @@ impl Operation {
         .flatten()
     }
 
-    /// The feature id, for a primitive or an extrusion.
+    /// The feature id, for a primitive or a swept sketch.
     #[must_use]
     pub const fn feature(&self) -> Option<FeatureId> {
         match *self {
@@ -115,7 +125,8 @@ impl Operation {
             | Self::Cone { feature, .. }
             | Self::Sphere { feature, .. }
             | Self::Torus { feature, .. }
-            | Self::Extrude { feature, .. } => Some(feature),
+            | Self::Extrude { feature, .. }
+            | Self::Revolve { feature, .. } => Some(feature),
             Self::Transform { .. } | Self::Boolean { .. } => None,
         }
     }
@@ -159,6 +170,10 @@ impl Operation {
             Self::Extrude { sketch, height, .. } => {
                 Arc::make_mut(sketch).try_for_each_number(check)?;
                 check("height", height)?;
+            }
+            Self::Revolve { sketch, angle, .. } => {
+                Arc::make_mut(sketch).try_for_each_number(check)?;
+                *angle = Angle::from_radians(finite("angle", angle.radians())?);
             }
             Self::Transform { transform, .. } => {
                 let mut rows = transform.to_rows();

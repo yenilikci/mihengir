@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 
-use super::cache::{Cache, Record, body_bytes, extrusion_bytes};
+use super::cache::{Cache, Record, body_bytes, swept_bytes};
 use super::limits::{Budgets, ByteCount, DEFAULT_CACHE_CAPACITY, EvalOptions};
 use super::{Graph, NodeKey, Operation};
 use crate::boolean::{BooleanError, BooleanOp, BooleanReport, boolean_within, proxy_triangles};
-use crate::math::{Length, RigidTransform};
+use crate::math::{Angle, Length, RigidTransform};
 use crate::mesh::{DEFAULT_TRIANGLE_BUDGET, TessellationError};
 use crate::ops::{self, PrimitiveError};
 use crate::profile::{Profile, ProfileError, Sketch};
@@ -508,7 +508,7 @@ fn count_batch(
 /// Runs the jobs of a batch, whose proxies were `counted`. Returns the outcomes of
 /// those that finished, and the error that ends the evaluation if one does.
 ///
-/// Booleans and extrusions that run side by side share `limit` for the checks
+/// Booleans and swept sketches that run side by side share `limit` for the checks
 /// of their results. Those that need more than their share run again in groups a
 /// quarter as large, and in the end alone, in the order of the graph. Only
 /// there does passing the limit end the evaluation, so the error does not
@@ -524,7 +524,9 @@ fn compute_batch(
     let mut sharing = jobs
         .iter()
         .zip(counted)
-        .filter(|((_, job), count)| matches!(count, Ok(1..)) || matches!(job, Job::Extrude(..)))
+        .filter(|((_, job), count)| {
+            matches!(count, Ok(1..)) || matches!(job, Job::Extrude(..) | Job::Revolve(..))
+        })
         .count()
         .max(1);
     // Only those can have to run again.
@@ -619,7 +621,9 @@ fn copied_bytes(node: &Node, triangles: u64, nodes: &[Node]) -> u64 {
         .inputs
         .map(|input| input.map_or(0, |input| nodes[input].body_bytes()));
     match &node.operation {
-        Operation::Extrude { sketch, .. } => extrusion_bytes(sketch),
+        Operation::Extrude { sketch, .. } | Operation::Revolve { sketch, .. } => {
+            swept_bytes(sketch)
+        }
         Operation::Transform { .. } => first,
         // Without proxies an operand is empty, and the result is a copy.
         Operation::Boolean { op, .. } if triangles == 0 => match op {
@@ -762,6 +766,7 @@ enum Ended {
 enum Job<'a> {
     Primitive(Box<dyn Fn() -> Result<Body, PrimitiveError> + Sync>),
     Extrude(FeatureId, Arc<Sketch>, Length),
+    Revolve(FeatureId, Arc<Sketch>, Angle),
     Transform(&'a Body, RigidTransform),
     Boolean(BooleanOp, &'a Body, &'a Body),
 }
@@ -779,6 +784,11 @@ impl<'a> Job<'a> {
                 ref sketch,
                 height,
             } => Self::Extrude(feature, Arc::clone(sketch), height),
+            Operation::Revolve {
+                feature,
+                ref sketch,
+                angle,
+            } => Self::Revolve(feature, Arc::clone(sketch), angle),
             Operation::Transform { transform, .. } => Self::Transform(first?, transform),
             Operation::Boolean { op, .. } => Self::Boolean(op, first?, second?),
             Operation::Cuboid { feature, x, y, z } => {
@@ -821,7 +831,9 @@ impl<'a> Job<'a> {
             Self::Boolean(_, first, second) => {
                 proxy_triangles(first, second, limit, &|| stop.check())
             }
-            Self::Primitive(_) | Self::Extrude(..) | Self::Transform(..) => Ok(Ok(0)),
+            Self::Primitive(_) | Self::Extrude(..) | Self::Revolve(..) | Self::Transform(..) => {
+                Ok(Ok(0))
+            }
         }
     }
 
@@ -870,6 +882,13 @@ impl<'a> Job<'a> {
                 let profile = Profile::within(sketch, work)
                     .map_err(|halt| halt.map_failed(NodeError::from))?;
                 let body = ops::extrude_within(*feature, &profile, *height, work)
+                    .map_err(|halt| halt.map_failed(NodeError::from))?;
+                (body, None)
+            }
+            Self::Revolve(feature, sketch, angle) => {
+                let profile = Profile::within(sketch, work)
+                    .map_err(|halt| halt.map_failed(NodeError::from))?;
+                let body = ops::revolve_within(*feature, &profile, *angle, work)
                     .map_err(|halt| halt.map_failed(NodeError::from))?;
                 (body, None)
             }

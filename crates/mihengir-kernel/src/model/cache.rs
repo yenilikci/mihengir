@@ -30,8 +30,9 @@ const ENTRY_BYTES: u64 = 256;
 const ATTEMPT_BYTES: u64 = 512;
 
 /// The estimated memory of the extrusion of `sketch`, which is less where
-/// segments merge.
-pub(super) fn extrusion_bytes(sketch: &Sketch) -> u64 {
+/// segments merge. A revolved sketch takes at most as much: a segment on the
+/// axis has no face, and an arc that has two ends on one such segment.
+pub(super) fn swept_bytes(sketch: &Sketch) -> u64 {
     let sides = sketch.segment_count() as u64;
     let loops = sketch.loops().count() as u64;
     (SURFACE_BYTES + FACE_BYTES) * (sides + 2)

@@ -1,7 +1,7 @@
 //! Modelling operations that create or change bodies (plan section 4).
 //!
 //! The primitives are [`cuboid`], [`cylinder`], [`cone`], [`sphere`] and
-//! [`torus`]; [`extrude`] makes a solid of a
+//! [`torus`]; [`extrude`] and [`revolve`] make a solid of a
 //! [`Profile`](crate::profile::Profile). Each builds a valid [`Body`](crate::topo::Body)
 //! in a fixed placement through [`BodyBuilder`](crate::topo::BodyBuilder);
 //! [`Body::transformed`](crate::topo::Body::transformed) places it.
@@ -16,19 +16,21 @@
 //! | [`sphere`] | radius *r* about the origin |
 //! | [`torus`] | about the z axis, its core circle of radius *R* in the plane z = 0 |
 //! | [`extrude`] | the profile as drawn in x and y, from z = 0 to z = *h* |
+//! | [`revolve`] | about the z axis, with the x of the profile as the distance from it and its y as the height, from the direction of +x towards +y |
 //!
 //! # Face origins
 //!
 //! Every face's [`FaceOrigin`](crate::topo::FaceOrigin) carries the
-//! [`FeatureId`](crate::topo::FeatureId) passed in, ordinal 0, and one of
-//! these roles:
+//! [`FeatureId`](crate::topo::FeatureId) passed in, one of these roles,
+//! and ordinal 0 except where the table says otherwise:
 //!
 //! | Role | Face |
 //! |---|---|
 //! | [`ROLE_BOTTOM`] `bottom` | the planar face at z = 0 of a cuboid, cylinder, cone or extrusion, facing −z |
 //! | [`ROLE_TOP`] `top` | the planar face at the top of a cuboid, cylinder, cone or extrusion, facing +z |
 //! | `side[i]` | side *i* of a cuboid, counter-clockwise about +z from the face at y = 0 |
-//! | `side[i]` | the face that edge *i* of a profile sweeps, by its [index](crate::profile::ProfileEdge::index) |
+//! | `side[i]` | the face that edge *i* of a profile sweeps, by its [index](crate::profile::ProfileEdge::index); [`revolve`] may make two faces of one arc, with the ordinals 0 and 1 |
+//! | [`ROLE_START`] `start`, [`ROLE_END`] `end` | the profile at the two ends of a turn of less than 360° |
 //! | [`ROLE_SIDE`] `side` | the curved face of a cylinder or cone |
 //! | [`ROLE_SURFACE`] `surface` | the only face of a sphere or torus |
 //!
@@ -44,12 +46,15 @@
 
 mod extrude;
 mod primitives;
+mod revolve;
 #[cfg(test)]
 mod tests;
 
 pub use extrude::extrude;
 pub(crate) use extrude::extrude_within;
 pub use primitives::{
-    PrimitiveError, ROLE_BOTTOM, ROLE_SIDE, ROLE_SURFACE, ROLE_TOP, cone, cuboid, cylinder, sphere,
-    torus,
+    PrimitiveError, ROLE_BOTTOM, ROLE_END, ROLE_SIDE, ROLE_START, ROLE_SURFACE, ROLE_TOP, cone,
+    cuboid, cylinder, sphere, torus,
 };
+pub use revolve::revolve;
+pub(crate) use revolve::revolve_within;

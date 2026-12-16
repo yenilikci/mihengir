@@ -24,7 +24,13 @@ pub const ROLE_SIDE: Role = Role::new("side");
 /// The role of the only face of a sphere or torus.
 pub const ROLE_SURFACE: Role = Role::new("surface");
 
-/// Invalid parameters for a primitive or an extrusion.
+/// The role of the profile where a turn of less than 360° starts.
+pub const ROLE_START: Role = Role::new("start");
+
+/// The role of the profile where a turn of less than 360° ends.
+pub const ROLE_END: Role = Role::new("end");
+
+/// Invalid parameters for a primitive, an extrusion or a revolved profile.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum PrimitiveError {
@@ -42,6 +48,45 @@ pub enum PrimitiveError {
     /// [`tol::LINEAR_RESOLUTION`]: a line or a cylinder.
     #[error("a cone needs two different radii")]
     DegenerateCone,
+    /// An angle to turn by that is not finite, not more than zero or more than
+    /// 360°.
+    #[error("an angle of {}° is not a valid turn: it must be more than 0° and at most 360°", .angle.degrees())]
+    InvalidAngle {
+        /// The angle given.
+        angle: Angle,
+    },
+    /// A turn so close to 0° or to 360° that a corner of the profile is at
+    /// both of its ends within [`tol::LINEAR_RESOLUTION`].
+    #[error(
+        "the two ends of a turn by {}° meet: they are {gap} apart at {radius} from the axis",
+        .angle.degrees()
+    )]
+    EndsMeet {
+        /// The angle given.
+        angle: Angle,
+        /// The distance from the axis of the corner nearest to it.
+        radius: Length,
+        /// How far apart the ends are there.
+        gap: Length,
+    },
+    /// A profile with a part on the side x < 0 of the axis it turns about.
+    #[error(
+        "the profile reaches from x = {lowest} to x = {highest}; it must lie on the side x >= 0 of the axis"
+    )]
+    CrossesAxis {
+        /// The lowest x.
+        lowest: Length,
+        /// The highest x.
+        highest: Length,
+    },
+    /// A profile that touches the axis it turns about other than along a
+    /// line: at a corner, or with the side of an arc. The solid would be
+    /// pinched there.
+    #[error("the profile touches the axis x = 0 only at the point y = {height}")]
+    TouchesAxis {
+        /// The y of the point.
+        height: Length,
+    },
     /// The geometry rejected the parameters, as a torus that is not a ring
     /// torus or a cone too steep or too flat for [`Cone::new`].
     #[error(transparent)]
@@ -62,6 +107,10 @@ impl PrimitiveError {
         match self {
             Self::InvalidDimension { .. } => "E_INVALID_DIMENSION",
             Self::DegenerateCone => "E_DEGENERATE_CONE",
+            Self::InvalidAngle { .. } => "E_REVOLVE_ANGLE",
+            Self::EndsMeet { .. } => "E_REVOLVE_ENDS_MEET",
+            Self::CrossesAxis { .. } => "E_REVOLVE_CROSSES_AXIS",
+            Self::TouchesAxis { .. } => "E_REVOLVE_TOUCHES_AXIS",
             Self::Geometry(error) => error.code(),
             Self::Topology(error) => error.code(),
             Self::Math(error) => error.code(),

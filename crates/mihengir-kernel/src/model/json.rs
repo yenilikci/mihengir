@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use super::graph::{Graph, GraphError, Operation};
 use super::key::NodeKey;
 use crate::boolean::BooleanOp;
-use crate::math::{Length, RigidTransform};
+use crate::math::{Angle, Length, RigidTransform};
 use crate::profile::{Point2, Sketch, SketchLoop};
 use crate::topo::FeatureId;
 
@@ -119,13 +119,18 @@ impl<'de> Visitor<'de> for Fields {
             outer: node_outer,
             holes: node_holes,
             ..
+        }
+        | Node::Revolve {
+            outer: node_outer,
+            holes: node_holes,
+            ..
         } = &mut node
         {
             *node_outer = outer.ok_or_else(|| de::Error::missing_field("outer"))?;
             *node_holes = holes.ok_or_else(|| de::Error::missing_field("holes"))?;
         } else if outer.is_some() || holes.is_some() {
             return Err(de::Error::custom(
-                "`outer` and `holes` are fields of `extrude` only",
+                "`outer` and `holes` are fields of `extrude` and `revolve` only",
             ));
         }
         Ok(node)
@@ -184,6 +189,14 @@ enum Node {
         #[serde(skip_deserializing)]
         holes: Vec<SketchLoop>,
     },
+    Revolve {
+        feature: u64,
+        angle: f64,
+        #[serde(skip_deserializing, default = "no_loop")]
+        outer: SketchLoop,
+        #[serde(skip_deserializing)]
+        holes: Vec<SketchLoop>,
+    },
     Transform {
         input: usize,
         matrix: [[f64; 4]; 3],
@@ -226,13 +239,13 @@ impl Graph {
     /// ```
     ///
     /// The operations are `cuboid`, `cylinder`, `cone`, `sphere`, `torus`,
-    /// `extrude`, `transform`, `union`, `difference` and `intersection`, with
-    /// the fields of [`Operation`]; `matrix` is [`RigidTransform::to_rows`].
-    /// Lengths are in millimetres. `input`, `first` and `second` are
+    /// `extrude`, `revolve`, `transform`, `union`, `difference` and
+    /// `intersection`, with the fields of [`Operation`]; `matrix` is [`RigidTransform::to_rows`].
+    /// Lengths are in millimetres and angles in radians. `input`, `first` and `second` are
     /// positions in `nodes`, from zero, of earlier nodes. Node *i* of the
     /// document is node *i* of [`Graph::nodes`].
     ///
-    /// An `extrude` has the two fields of its
+    /// An `extrude` or a `revolve` has the two fields of its
     /// [`Sketch`](crate::profile::Sketch) in place of `sketch`. A point is
     /// `[x, y]`, and `turn` is `counter_clockwise` or `clockwise`:
     ///
@@ -335,6 +348,16 @@ impl Node {
                 outer: sketch.outer.clone(),
                 holes: sketch.holes.clone(),
             },
+            Operation::Revolve {
+                feature,
+                ref sketch,
+                angle,
+            } => Self::Revolve {
+                feature: feature.get(),
+                angle: angle.radians(),
+                outer: sketch.outer.clone(),
+                holes: sketch.holes.clone(),
+            },
             Operation::Cuboid { feature, x, y, z } => Self::Cuboid {
                 feature: feature.get(),
                 x: x.mm(),
@@ -411,6 +434,16 @@ impl Node {
                 feature: FeatureId::new(feature),
                 sketch: Arc::new(Sketch { outer, holes }),
                 height: mm(height),
+            },
+            Self::Revolve {
+                feature,
+                angle,
+                outer,
+                holes,
+            } => Operation::Revolve {
+                feature: FeatureId::new(feature),
+                sketch: Arc::new(Sketch { outer, holes }),
+                angle: Angle::from_radians(angle),
             },
             Self::Cuboid { feature, x, y, z } => Operation::Cuboid {
                 feature: FeatureId::new(feature),
