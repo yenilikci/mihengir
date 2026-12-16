@@ -57,7 +57,7 @@ This ADR records how the pipeline handles these, the limits it accepts, and the 
   - the volume contract, from the exact mass properties of the operands and the result;
   - the membership test.
 
-  The membership test samples up to 16 proxy triangles of each result face. It also samples pieces of each operand face, grouped by the other operand's classification. Each site is projected onto the exact surface and lifted along both normals. A face without a decided site rejects the attempt (`Undecided`).
+  The membership test samples up to 16 proxy triangles of each result face. It also samples pieces of each operand face, grouped by the other operand's classification. Each site is projected onto the exact surface and lifted along both normals. A face without a decided site rejects the attempt (`Undecided`). It also samples every edge of the operands and of the result ([ADR 0039](0039-closed-tangent-edges.md)).
 
 ### Retries
 
@@ -79,7 +79,7 @@ Four attempts, the proxy refined in the last two to `ChordDeviation::BOOLEAN_PRO
 
 ### Limits
 
-- **Tangent contact** has no pre-pass, except along an edge that an operand already has ([ADR 0032](0032-tangent-edges-of-an-operand.md)). Surfaces that touch tangentially give a typed error through `TangentSurfaces`, `TangentContact`, conditioning or verification.
+- **Tangent contact** has no pre-pass, except along an edge that an operand already has ([ADR 0032](0032-tangent-edges-of-an-operand.md), [ADR 0039](0039-closed-tangent-edges.md)). Surfaces that touch tangentially give a typed error through `TangentSurfaces`, `TangentContact`, conditioning or verification.
 - **Intersection-curve evaluation** between points falls back to the chord point if Newton refinement fails there. That point is within the recorded chord deviation of the curve.
 - **Small pieces.** Operand face pieces smaller than a proxy triangle are not sampled by the membership test.
 - **Tori.** A torus face that is the complement of a disk, with no winding loop, is not laid out (`E_BOOLEAN_UNVERIFIED` through `NoSeam`).

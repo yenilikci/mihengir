@@ -67,10 +67,10 @@ A side is `side` with the index of its edge, by the rules of ADR 0036. The ends 
 ## Consequences
 
 - Booleans have limits with revolved bodies that this step does not lift. They give an error and never a wrong body.
-  - A full turn of an outline that runs smoothly from a line into an arc has a closed tangent edge. A union or a difference in which that edge survives whole is refused with `E_BOOLEAN_UNVERIFIED`: a capsule with a hole, a bottle with a round shoulder that is hollowed by a cut, a flange with a fillet and bolt holes. This is a known limit of the booleans (ADR 0032) that ADR 0039 is to lift. The solid itself, its measures and its export are not affected. To avoid it, draw the whole section in one sketch, or leave a visible corner there.
   - A partial turn with the tip of a cone is refused in a union or a difference in which the tip survives, as is a primitive cone that is cut through its tip. The same holds for an arc that meets the axis other than at a right angle, and for a full turn that is cut through that point.
   - An arc from the axis to the axis is two faces, and a boolean joins them into one that reaches two poles. So a partial turn of a half disc, and a spindle such as a lemon, are refused in a union or a difference with any tool, also one far away. The search can take until the time budget ends, as for an apple, whose arc has its centre off the axis on the side of the material. A whole ball is one face and works.
   - These limits are pinned by tests in `tests/revolve.rs`, which fail when the limits are lifted.
+- A full turn of an outline that runs smoothly from a line into an arc has a closed tangent edge. Booleans keep it since [ADR 0039](0039-closed-tangent-edges.md).
 - An arc that ends on the axis with its centre elsewhere, as in a bullet, a light bulb, a bottle with a punt or a dish with a dimple, has a pole there. Booleans end a seam in it, as in the pole of a sphere. Its surface had no poles before this step.
 - `Body::check` accepts a whole spindle surface without an edge as a body, if it is as small as 0.01 mm. The surface crosses itself there. Only the `BodyBuilder` can make such a body; `revolve` cuts the arc in two.
 - Some shapes are refused although they are valid.

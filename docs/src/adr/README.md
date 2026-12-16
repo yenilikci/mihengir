@@ -68,3 +68,4 @@ What becomes easier or harder, and what follow-up work this creates.
 | [0036](0036-sketch-profiles-and-extrude.md) | Sketch profiles and extrude | accepted |
 | [0037](0037-check-bodies-with-small-arcs.md) | Check bodies with small arcs | accepted |
 | [0038](0038-revolve.md) | Revolve | accepted |
+| [0039](0039-closed-tangent-edges.md) | Closed tangent edges | accepted |

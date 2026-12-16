@@ -62,3 +62,4 @@
   - [0036 Sketch profiles and extrude](adr/0036-sketch-profiles-and-extrude.md)
   - [0037 Check bodies with small arcs](adr/0037-check-bodies-with-small-arcs.md)
   - [0038 Revolve](adr/0038-revolve.md)
+  - [0039 Closed tangent edges](adr/0039-closed-tangent-edges.md)
