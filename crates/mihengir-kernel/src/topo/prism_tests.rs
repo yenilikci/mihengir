@@ -7,7 +7,7 @@ use glam::DVec2;
 
 use super::*;
 use crate::boolean::{BooleanOp, boolean};
-use crate::geom::{Circle, Curve, Cylinder, Line, Plane, Sense, Surface};
+use crate::geom::{Circle, Curve, Cylinder, Ellipse, Line, Plane, Sense, Surface};
 use crate::math::{Angle, Frame, Length, Point3, RigidTransform, UnitVector3, Vector3};
 use crate::mesh::{TessellationSettings, tessellate};
 use crate::ops::{cuboid, cylinder, sphere};
@@ -16,7 +16,7 @@ use crate::work::{Halt, Work};
 
 /// A corner, and the centre and direction (counter-clockwise if true) of the
 /// arc from it to the next corner; a line without them.
-type Corner = (DVec2, Option<(DVec2, bool)>);
+pub(super) type Corner = (DVec2, Option<(DVec2, bool)>);
 
 fn line(x: f64, y: f64) -> Corner {
     (DVec2::new(x, y), None)
@@ -40,12 +40,18 @@ fn reversed(corners: &[Corner]) -> Vec<Corner> {
 
 /// The prism of height `height` over `loops`, the outer one counter-clockwise
 /// and the holes clockwise, whatever the loops do.
+fn prism(loops: &[Vec<Corner>], height: f64) -> BodyBuilder {
+    slanted_prism(loops, height, 0.0)
+}
+
+/// [`prism`] between the planes z = `slope` x and z = `slope` x + `height`,
+/// so that its arcs are ellipses.
 #[expect(
     clippy::many_single_char_names,
     clippy::too_many_lines,
     reason = "one body put together from its parts, in order"
 )]
-fn prism(loops: &[Vec<Corner>], height: f64) -> BodyBuilder {
+pub(super) fn slanted_prism(loops: &[Vec<Corner>], height: f64, slope: f64) -> BodyBuilder {
     let mut b = BodyBuilder::new();
     let solid = b.add_solid().unwrap();
     let shell = b.add_shell(solid).unwrap();
@@ -56,10 +62,13 @@ fn prism(loops: &[Vec<Corner>], height: f64) -> BodyBuilder {
     };
     let frame =
         |q: DVec2, z: f64, n| Frame::new(Point3::from_mm(q.x, q.y, z), n, UnitVector3::X).unwrap();
+    let up = UnitVector3::new(Vector3::from_mm(-slope, 0.0, 1.0)).unwrap();
+    let uphill = UnitVector3::new(Vector3::from_mm(1.0, 0.0, slope)).unwrap();
     let mut caps: [Vec<Vec<(EdgeId, Sense)>>; 2] = [Vec::new(), Vec::new()];
     for corners in loops {
         let n = corners.len();
-        let point = |k: usize, z: f64| Point3::from_mm(corners[k].0.x, corners[k].0.y, z);
+        let lift = |q: DVec2, z: f64| Point3::from_mm(q.x, q.y, z + slope * q.x);
+        let point = |k: usize, z: f64| lift(corners[k].0, z);
         let ends = [0.0, height];
         let vertices: Vec<[VertexId; 2]> = (0..n)
             .map(|k| ends.map(|z| b.add_vertex(point(k, z)).unwrap()))
@@ -102,17 +111,25 @@ fn prism(loops: &[Vec<Corner>], height: f64) -> BodyBuilder {
                     None => {
                         let direction = UnitVector3::new(point(next, z) - point(k, z)).unwrap();
                         let curve = Curve::Line(Line::new(point(k, z), direction));
-                        (curve, 0.0, from.distance(to), v, w)
+                        let length = (point(next, z) - point(k, z)).length().mm();
+                        (curve, 0.0, length, v, w)
                     }
                     Some((centre, ccw)) => {
                         let radius = Length::from_mm(from.distance(centre));
-                        let circle = Circle::new(frame(centre, z, UnitVector3::Z), radius);
+                        let curve = if slope == 0.0 {
+                            let circle = Circle::new(frame(centre, z, UnitVector3::Z), radius);
+                            Curve::Circle(circle.unwrap())
+                        } else {
+                            let frame = Frame::new(lift(centre, z), up, uphill).unwrap();
+                            let long = radius * libm::hypot(1.0, slope);
+                            Curve::Ellipse(Ellipse::new(frame, long, radius).unwrap())
+                        };
                         let angle = |q: DVec2| libm::atan2(q.y - centre.y, q.x - centre.x);
                         let (a, z) = if ccw { (from, to) } else { (to, from) };
                         let start = angle(a).rem_euclid(core::f64::consts::TAU);
                         let span = (angle(z) - start).rem_euclid(core::f64::consts::TAU);
                         let (v, w) = if ccw { (v, w) } else { (w, v) };
-                        (Curve::Circle(circle.unwrap()), start, span, v, w)
+                        (curve, start, span, v, w)
                     }
                 };
                 let range = ParamRange {
@@ -139,12 +156,11 @@ fn prism(loops: &[Vec<Corner>], height: f64) -> BodyBuilder {
         caps[0].push(low.iter().rev().map(opposite).collect());
         caps[1].push(high);
     }
-    for (end, normal) in [-UnitVector3::Z, UnitVector3::Z].into_iter().enumerate() {
-        let plane = Surface::Plane(Plane::new(frame(
-            DVec2::ZERO,
-            height * [0.0, 1.0][end],
-            normal,
-        )));
+    for (end, normal) in [-up, up].into_iter().enumerate() {
+        let origin_there = Point3::from_mm(0.0, 0.0, height * [0.0, 1.0][end]);
+        let plane = Surface::Plane(Plane::new(
+            Frame::new(origin_there, normal, uphill).unwrap(),
+        ));
         let role = Role::new(["bottom", "top"][end]);
         let face = b.add_face(shell, plane, Sense::Same, origin(role)).unwrap();
         for rim in &caps[end] {
@@ -398,4 +414,29 @@ fn a_loop_that_covers_a_region_twice_is_refused() {
         arc(3.0, 5.0, [1.0, 1.5], true),
     ]];
     assert_verdicts(&loops, "E_CROSSING_LOOPS");
+}
+
+#[test]
+fn a_fold_between_a_line_and_an_ellipse_is_refused() {
+    // The line leaves the end of the arc along its chord to a point 0.2
+    // degrees on, so it passes 1.5e-3 mm inside the arc.
+    let radius = 1000.0;
+    let at = |degrees: f64| {
+        let angle = degrees.to_radians();
+        DVec2::new(libm::cos(angle), libm::sin(angle)) * radius
+    };
+    let (start, end) = (at(70.0), at(348.0));
+    let far = start + (at(70.2) - start).normalize() * 3.0 * radius;
+    let loops = [vec![
+        (start, None),
+        (far, None),
+        line(-4.0 * radius, -4.0 * radius),
+        line(4.0 * radius, -4.0 * radius),
+        (end, Some((DVec2::ZERO, false))),
+    ]];
+    for slope in [0.0, 1.0, 2.0, 5.0] {
+        let body = slanted_prism(&loops, 50.0, slope).build();
+        let code = body.map_or_else(|e| e.code(), |_| "ok");
+        assert_eq!(code, "E_CROSSING_LOOPS", "slope {slope}");
+    }
 }

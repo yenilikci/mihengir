@@ -214,7 +214,7 @@ fn crossing<E>(
             if known {
                 continue;
             }
-            match contact(loops, scaled, one, other) {
+            match contact(loops, scaled, one, other, check)? {
                 Some(runs) => contacts.push(runs),
                 None => return Ok(Some((one.0.min(other.0), one.0.max(other.0)))),
             }
@@ -255,21 +255,22 @@ impl Run {
     clippy::many_single_char_names,
     reason = "loops a and b, segments s and t, as in the documentation"
 )]
-fn contact(
+fn contact<E>(
     loops: &[Vec<DVec2>],
     scaled: &[Vec<DVec2>],
     (a, s): (usize, usize),
     (b, t): (usize, usize),
-) -> Option<[Run; 2]> {
+    check: &dyn Fn() -> Result<(), E>,
+) -> Result<Option<[Run; 2]>, E> {
     let (na, nb) = (scaled[a].len(), scaled[b].len());
     // A run is its first and last vertex, walking forwards along the loop.
     let segments = |l: usize, (first, last): (usize, usize)| {
         let n = scaled[l].len();
         (0..(last + n - first) % n).map(move |k| (first + k) % n)
     };
-    let (runs, ends) = grow(scaled, [(a, s), (b, t)]);
+    let (runs, ends) = grow(scaled, [(a, s), (b, t)], check)?;
     let Some([run_a, run_b]) = ends else {
-        return Some(runs);
+        return Ok(Some(runs));
     };
     // The end segments of run `b` leave the contact. A point farther
     // from it than they reach could look past one of them at the
@@ -330,7 +331,7 @@ fn contact(
         sides,
         (Some(x), Some(y)) if x != Sign::Zero && y != Sign::Zero && x != y
     );
-    (!passes).then_some(runs)
+    Ok((!passes).then_some(runs))
 }
 
 /// The runs of segments around two that meet, given as (loop, segment)
@@ -341,10 +342,15 @@ fn contact(
 ///
 /// The contact may be a long stretch, so no vertex is compared with the same
 /// segment twice.
-fn grow(
+#[expect(
+    clippy::type_complexity,
+    reason = "the runs and their ends, used in one place"
+)]
+fn grow<E>(
     scaled: &[Vec<DVec2>],
     seeds: [(usize, usize); 2],
-) -> ([Run; 2], Option<[(usize, usize); 2]>) {
+    check: &dyn Fn() -> Result<(), E>,
+) -> Result<([Run; 2], Option<[(usize, usize); 2]>), E> {
     let depth = tol::CONTACT_DEPTH.mm();
     let polygons = seeds.map(|(of, _)| &scaled[of]);
     let len = polygons.map(Vec::len);
@@ -356,7 +362,12 @@ fn grow(
     // run is known not to reach it.
     let mut tried = [[[0_usize, 1]; 2]; 2];
     let mut joined = [[false; 2]; 2];
+    let mut round = 0_usize;
     loop {
+        if round.is_multiple_of(SEGMENTS_PER_CHECK) {
+            check()?;
+        }
+        round += 1;
         let mut grew = false;
         for (run, end) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
             if joined[run][end] {
@@ -395,7 +406,7 @@ fn grow(
             len: len[run],
         });
         if (0..2).any(|run| segments[run] + 1 >= len[run]) {
-            return (runs, None);
+            return Ok((runs, None));
         }
         let ends = [0, 1].map(|run| (runs[run].first, ahead(run, grown[run][1] + 1)));
         if seeds[0].0 == seeds[1].0 {
@@ -410,7 +421,7 @@ fn grow(
             }
         }
         if !grew {
-            return (runs, (joined == [[false; 2]; 2]).then_some(ends));
+            return Ok((runs, (joined == [[false; 2]; 2]).then_some(ends)));
         }
     }
 }

@@ -14,6 +14,7 @@ use super::intersection::{
 use super::outline::{Outline, Sample, outline, periods, unwrap};
 use super::{Body, Face, LoopId};
 use crate::geom::{Curve, ParametricCurve, ParametricSurface, Sense, Surface};
+use crate::math::Vector3;
 use crate::mesh::TessellationError;
 use crate::tol;
 
@@ -28,8 +29,11 @@ struct Piece {
     to: DVec2,
     /// The point of the edge at its middle parameter.
     middle: DVec2,
-    /// How far the middle lies from the middle of the chord.
+    /// How far the piece leaves its chord.
     bow: f64,
+    /// The angles from the chord to the direction of the edge at `from` and
+    /// at `to`.
+    turns: [f64; 2],
     /// The edge and the parameters at `from` and `to`; none for the closing
     /// segment along a singular line.
     edge: Option<(usize, f64, f64)>,
@@ -45,17 +49,21 @@ impl Piece {
         (low - margin, high + margin)
     }
 
-    /// The ends as seen from an end that the pieces have in common: the
-    /// other end, and the angle from the chord to the edge there.
-    fn seen_from(&self, at: DVec2) -> Option<(DVec2, f64)> {
-        let other = match (self.from == at, self.to == at) {
-            (true, false) => self.to,
-            (false, true) => self.from,
+    /// The piece as seen from an end that it has in common with another: the
+    /// other end, and the least and largest angle from the chord to a point
+    /// of the piece.
+    fn seen_from(&self, at: DVec2) -> Option<(DVec2, [f64; 2])> {
+        let (other, near, far) = match (self.from == at, self.to == at) {
+            (true, false) => (self.to, self.turns[0], self.turns[1]),
+            (false, true) => (self.from, self.turns[1], self.turns[0]),
             _ => return None,
         };
-        // The angle between a chord and its arc is twice the one between the
-        // chords of the arc and of its half.
-        Some((other - at, 2.0 * angle(other - at, self.middle - at)))
+        // A piece that bends one way starts along the edge and ends along
+        // the chord. One like an S crosses its chord, and then lies on the
+        // side that it comes back to the other end from.
+        let turns = [0.0, near, -far];
+        let [low, high] = [f64::min, f64::max].map(|most| turns.into_iter().fold(0.0, most));
+        Some((other - at, [low, high]))
     }
 
     /// Whether the chords of the two pieces may run otherwise than the
@@ -85,21 +93,17 @@ impl Piece {
             }
             _ => {}
         }
-        shared
-            .into_iter()
-            .flatten()
-            .any(|((chord, turn), (other_chord, other_turn))| {
-                // Directions from the common end: those of the one piece lie
-                // between 0 and `turn`, those of the other from `start` on.
+        shared.into_iter().flatten().any(
+            |((chord, [low, high]), (other_chord, [other_low, other_high]))| {
                 let start = angle(chord, other_chord);
-                let (low, high) = (turn.min(0.0), turn.max(0.0));
                 [-core::f64::consts::TAU, 0.0, core::f64::consts::TAU]
                     .into_iter()
                     .any(|around| {
-                        let (a, b) = (start + around, start + around + other_turn);
-                        a.min(b) <= high && low <= a.max(b)
+                        let start = start + around;
+                        start + other_low <= high && low <= start + other_high
                     })
-            })
+            },
+        )
     }
 
     /// Whether the chords meet other than in a common end.
@@ -318,14 +322,44 @@ impl Loops<'_> {
         let raw = [projection.u, projection.v];
         let near = (chord / scale).to_array();
         let middle = DVec2::from(unwrap(near, raw, periods(self.surface))) * scale;
+        let along = to - from;
+        let direction = along.normalize_or_zero();
+        let ends = [(from, edge.1), (to, edge.2)]
+            .map(|(at, t)| self.rates(at / scale, curve.derivative(t)) * scale);
+        // How fast the edge leaves the line of the chord at the ends. The
+        // piece is close to the cubic with these ends and directions, and
+        // each end moves that by at most 4/27 of its speed, the largest
+        // value of s (1 - s)^2. The middle alone misses a piece like an S,
+        // which crosses its chord there.
+        let aside = ends
+            .map(|end| (end - direction * end.dot(direction)).length() * (edge.2 - edge.1).abs())
+            .into_iter()
+            .fold(0.0, f64::max);
+        let forward = if edge.2 < edge.1 { -1.0 } else { 1.0 };
         Ok(Piece {
             from,
             to,
             middle,
-            bow: middle.distance(chord),
+            bow: middle.distance(chord).max(aside * 4.0 / 27.0),
+            turns: ends.map(|end| angle(along, end * forward)),
             edge: Some(edge),
             new: true,
         })
+    }
+
+    /// How fast a point of the surface at the parameters `at` moves in the
+    /// parameter plane if it moves by `velocity` in space. At a singular
+    /// point, where u is arbitrary, it stays as it is.
+    fn rates(&self, at: DVec2, velocity: Vector3) -> DVec2 {
+        let (du, dv) = self.surface.derivatives(at.x, at.y);
+        let singular = du.length() <= tol::LINEAR_RESOLUTION;
+        let [du, dv, velocity] = [du, dv, velocity].map(Vector3::to_mm_dvec3);
+        let (by_u, by_v) = (velocity.dot(du), velocity.dot(dv));
+        let (uu, uv, vv) = (du.dot(du), du.dot(dv), dv.dot(dv));
+        if singular {
+            return DVec2::new(0.0, by_v / vv);
+        }
+        DVec2::new(by_u * vv - by_v * uv, by_v * uu - by_u * uv) / (uu * vv - uv * uv)
     }
 }
 
@@ -335,6 +369,7 @@ fn straight(from: DVec2, to: DVec2, edge: Option<(usize, f64, f64)>) -> Piece {
         to,
         middle: from.midpoint(to),
         bow: 0.0,
+        turns: [0.0; 2],
         edge,
         new: true,
     }
@@ -402,4 +437,76 @@ fn marked<E>(
         active.push(i);
     }
     Ok((0..pieces.len()).filter(|&k| split[k]).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use core::f64::consts::{FRAC_PI_2, PI};
+
+    use super::super::prism_tests::{Corner, slanted_prism};
+    use super::*;
+
+    #[test]
+    fn the_bow_of_a_piece_like_an_s_is_not_zero() {
+        // On the wall over a half circle, the slanted rim runs like a sine.
+        // The middle of the chord of the piece around its inflection lies on
+        // the rim.
+        let half: Vec<Corner> = vec![
+            (DVec2::new(10.0, 0.0), Some((DVec2::ZERO, true))),
+            (DVec2::new(-10.0, 0.0), None),
+        ];
+        let body = slanted_prism(&[half], 50.0, 1.0).build().unwrap();
+        let (_, face) = (body.faces())
+            .find(|(_, f)| matches!(body.surfaces().get(f.surface()), Some(Surface::Cylinder(_))))
+            .unwrap();
+        let loops = Loops {
+            body: &body,
+            face,
+            surface: body.surfaces().get(face.surface()).unwrap(),
+        };
+        let (start, end) = (FRAC_PI_2 - 0.5, FRAC_PI_2 + 0.5);
+        let cuts: Cuts = (body.edges())
+            .map(|(_, edge)| match edge.curve() {
+                Curve::Ellipse(_) => vec![0.0, start, end, PI],
+                _ => vec![edge.range().start, edge.range().end],
+            })
+            .collect();
+        let traces = loops.traces(&cuts).unwrap();
+        let (pieces, _) = loops.pieces(&traces).unwrap().unwrap();
+        let mut seen = 0;
+        for piece in pieces {
+            let Some((edge, ..)) = piece.edge else {
+                continue;
+            };
+            if !matches!(body.edges[edge].curve(), Curve::Ellipse(_)) {
+                continue;
+            }
+            let chord = (piece.to - piece.from).normalize();
+            let middle = piece.middle.distance(piece.from.midpoint(piece.to));
+            if middle > 1e-9 {
+                continue;
+            }
+            seen += 1;
+            let bow = (0..=100_u32)
+                .map(|k| {
+                    let u = start + (end - start) * f64::from(k) / 100.0;
+                    let z = 10.0 * libm::cos(u);
+                    // The chord passes through (10 π/2, 0) in millimetres,
+                    // moved up by the height of the rim.
+                    (DVec2::new(10.0 * (u - FRAC_PI_2), z))
+                        .perp_dot(chord)
+                        .abs()
+                })
+                .fold(0.0, f64::max);
+            assert!(
+                bow > 0.05 && piece.bow >= bow && piece.bow < 2.0 * bow,
+                "{bow} {}",
+                piece.bow
+            );
+            // It may lie on both sides of its chord.
+            let (_, [low, high]) = piece.seen_from(piece.from).unwrap();
+            assert!(low < 0.0 && high > 0.0);
+        }
+        assert_eq!(seen, 2);
+    }
 }

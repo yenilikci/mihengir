@@ -102,7 +102,8 @@ impl Body {
     ///
     /// Steps 10 and 12 look at the loops as polygons. They cut each edge
     /// until no two chords of a face can meet where the loops do not, nor
-    /// miss a place where they do, down to [`tol::LOOP_DEVIATION`], so the
+    /// miss a place where they do, down to [`tol::LOOP_DEVIATION`] (an
+    /// estimate for curves other than lines, circles and ellipses), so the
     /// size of an arc or of a wall beside it does not matter (ADR 0037).
     ///
     /// Not checked here: the orientation of a loop that passes through two

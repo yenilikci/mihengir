@@ -362,7 +362,14 @@ pub(crate) fn tessellate_while<E: From<TessellationError>>(
             if cuts.iter().map(Vec::len).sum::<usize>() == before {
                 return Err(error.into());
             }
-            tessellate_at(body, settings, &mut cuts, &check).map_err(ended)
+            match tessellate_at(body, settings, &mut cuts, &check) {
+                // The cuts did not help, and the error without them is about
+                // the body as the caller knows it.
+                Err(Halt::Failed(
+                    TessellationError::TriangulationFailed { .. } | TessellationError::Mesh(_),
+                )) => Err(error.into()),
+                result => result.map_err(ended),
+            }
         }
         result => result.map_err(ended),
     }
