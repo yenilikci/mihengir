@@ -915,11 +915,33 @@ fn half_a_turn_has_two_caps_in_one_plane() {
 
 /// Booleans refuse a full turn whose outline runs smoothly from a line into
 /// an arc, if the circle between the two faces is an edge of the result: no
-/// corner fixes it, and the surfaces are tangent there (ADR 0032). A refusal
-/// is an error with a code, never a wrong body; whoever lifts the limit turns
-/// these into bodies.
+/// corner fixes it, and the surfaces are tangent there. A refusal is an error
+/// with a code, never a wrong body. ADR 0038 lists the limit and ADR 0039 is
+/// to lift it. Then this test fails, and [`check_booleans`] takes the place of
+/// `refused`: the volumes are right already, as the intersections show.
 #[test]
 fn closed_tangent_edges_that_booleans_refuse() {
+    #[track_caller]
+    fn refused(body: &Body, tool: &Body, both: f64) {
+        let (volume, area) = measure(body);
+        let (added, more) = measure(tool);
+        let slack = tol::volume_resolution(Area::from_mm2(area + more)).mm3();
+        let common = boolean(body, tool, BooleanOp::Intersection).unwrap();
+        assert!((measure(common.body()).0 - both).abs() <= slack);
+        for (op, expected) in [
+            (BooleanOp::Union, volume + added - both),
+            (BooleanOp::Difference, volume - both),
+        ] {
+            match boolean(body, tool, op) {
+                Err(error) => assert_eq!(error.code(), "E_BOOLEAN_UNVERIFIED"),
+                Ok(found) => panic!(
+                    "{op:?} works now: volume {}, expected {expected}",
+                    measure(found.body()).0
+                ),
+            }
+        }
+    }
+
     let capsule = path(
         [0.0, -9.0],
         &[
@@ -929,19 +951,56 @@ fn closed_tangent_edges_that_booleans_refuse() {
             line(0.0, -9.0),
         ],
     );
-    let shape = profile(capsule, &[]);
+    let capsule = profile(capsule, &[]);
+    let body = turned(&capsule, 360.0);
     let drill = rod(1.0, 40.0, [1.0, 0.0, -20.0]);
-    let body = turned(&shape, 360.0);
-    for op in [BooleanOp::Union, BooleanOp::Difference] {
-        let error = boolean(&body, &drill, op).unwrap_err();
-        assert_eq!(error.code(), "E_BOOLEAN_UNVERIFIED");
-    }
+    // Two balls' caps over the disc r <= 2 cos(t), integrated over r by hand
+    // and over t by the trapezium rule, which is exact here: the function is
+    // smooth and periodic.
+    let caps: f64 = (0..64)
+        .map(|k| {
+            let cos = libm::cos(PI * f64::from(k) / 64.0);
+            let left = 16.0 - 4.0 * cos * cos;
+            (64.0 - left * libm::sqrt(left)) / 3.0
+        })
+        .sum();
+    let both = 10.0 * PI + 2.0 * caps * PI / 64.0;
+    refused(&body, &drill, both);
     // In a partial turn the circles have corners.
-    let half = turned(&shape, 180.0);
-    let cut = boolean(&half, &drill, BooleanOp::Difference).unwrap();
-    let both = boolean(&half, &drill, BooleanOp::Intersection).unwrap();
-    let sum = measure(cut.body()).0 + measure(both.body()).0;
-    assert!((sum - measure(&half).0).abs() < 1e-3);
+    check_booleans(&turned(&capsule, 180.0), &drill, both / 2.0);
+
+    let bottle = path(
+        [0.0, 0.0],
+        &[
+            line(15.0, 0.0),
+            line(15.0, 30.0),
+            arc([10.0, 35.0], [10.0, 30.0], CCW),
+            line(5.0, 35.0),
+            line(5.0, 45.0),
+            line(0.0, 45.0),
+            line(0.0, 0.0),
+        ],
+    );
+    let body = turned(&profile(bottle, &[]), 360.0);
+    // Hollowed from the neck, and a recess for a label far below the shoulder.
+    refused(&body, &rod(3.0, 50.0, [0.0, 0.0, 2.0]), 9.0 * PI * 43.0);
+    let segment = 5.0 * libm::sqrt(200.0) + 225.0 * libm::asin(1.0 / 3.0) - 100.0;
+    refused(&body, &block([10.0; 3], [15.0, 0.0, 10.0]), segment * 10.0);
+
+    let flange = path(
+        [5.0, 0.0],
+        &[
+            line(25.0, 0.0),
+            line(25.0, 4.0),
+            line(12.0, 4.0),
+            arc([10.0, 6.0], [12.0, 6.0], CW),
+            line(10.0, 15.0),
+            line(5.0, 15.0),
+            line(5.0, 0.0),
+        ],
+    );
+    let body = turned(&profile(flange, &[]), 360.0);
+    refused(&body, &rod(2.0, 40.0, [18.0, 0.0, -5.0]), 16.0 * PI);
 }
 
 /// Booleans refuse a partial turn with the tip of a cone on the axis, as they

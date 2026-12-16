@@ -65,7 +65,7 @@ A side is `side` with the index of its edge, by the rules of ADR 0036. The ends 
 ## Consequences
 
 - Booleans have limits with revolved bodies that this step does not lift. They give an error and never a wrong body.
-  - A full turn of an outline that runs smoothly from a line into an arc has a closed tangent edge. A union or a difference in which that edge survives whole is refused (ADR 0032). The solid itself, its measures and its export are not affected. To avoid it, draw the whole section in one sketch, or leave a visible corner there.
+  - A full turn of an outline that runs smoothly from a line into an arc has a closed tangent edge. A union or a difference in which that edge survives whole is refused with `E_BOOLEAN_UNVERIFIED`: a capsule with a hole, a bottle with a round shoulder that is hollowed by a cut, a flange with a fillet and bolt holes. This is a known limit of the booleans (ADR 0032) that ADR 0039 is to lift. The solid itself, its measures and its export are not affected. To avoid it, draw the whole section in one sketch, or leave a visible corner there.
   - A partial turn with the tip of a cone is refused in a union or a difference in which the tip survives, as is a primitive cone that is cut through its tip.
   - Both are pinned by tests in `tests/revolve.rs`, which fail when the limits are lifted.
 - A very thin wedge that stands on the axis, below about 1e-4° for a radius of 5 mm, is refused by the check of the body, because its volume is below what the check can tell from zero.
