@@ -12,14 +12,19 @@
 //! - **completeness**: on every operand face, at one triangle of each
 //!   piece the other operand's boundary cuts it into, as the proxy sees
 //!   the pieces: triangles whose centres the other operand classifies
-//!   alike, connected across shared edges.
+//!   alike, connected across shared edges;
+//! - **edges**: along every edge of the operands and of the result. No point
+//!   of an operand's edge may lie outside a union, for example, and none of
+//!   an intersection's edges outside an operand. A step lower than the offset
+//!   of the second operand's proxy has a face too low for a site, but its
+//!   edge tells (ADR 0039).
 //!
 //! A pair with an ambiguous point goes deeper off the face, as in the
 //! planar test. A face without a decided site fails the attempt
 //! ([`Rejection::Undecided`]); the narrow-face rule of the planar test is
 //! not applied to curved faces.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::DVec3;
 
@@ -28,15 +33,22 @@ use crate::boolean::engine::BooleanOp;
 use crate::boolean::pipeline::Rejection;
 use crate::boolean::rebuild::Sets;
 use crate::boolean::verify::{Membership, MembershipFailure};
+use crate::geom::ParametricCurve as _;
 use crate::geom::meet::signed_distance;
 use crate::math::Point3;
 use crate::mesh::TriMesh;
 use crate::tol;
+use crate::work::{Halt, Work};
 
 /// The most sites on one result face. Not a tolerance: a face that holds
 /// where the operation keeps it at sixteen points spread over it, and
 /// whose neighbours do too, is the face the proxy found.
 const SITES_PER_FACE: usize = 16;
+
+/// The parts of equal length in parameter into which the sites divide an
+/// edge. Not a tolerance: an edge that is wrong along a shorter part only is
+/// found by luck.
+const SITES_PER_EDGE: u32 = 64;
 
 /// The most triangles tried in one piece of an operand face before it is
 /// left undecided. Not a tolerance: a piece whose first four triangles are
@@ -47,6 +59,9 @@ const TRIES_PER_PIECE: usize = 4;
 /// planar test.
 const MAX_LIFT: f64 = 8.0;
 
+/// The number of the result among the solids, after the two operands.
+const RESULT: usize = 2;
+
 /// The operands and the result, each as an exact solid with the triangles
 /// of its faces, tagged by face index.
 pub(super) struct Solids<'a> {
@@ -56,7 +71,11 @@ pub(super) struct Solids<'a> {
 }
 
 /// Runs the membership test of `result = first op second`.
-pub(super) fn verify(op: BooleanOp, solids: &Solids<'_>) -> Result<Membership, Rejection> {
+pub(super) fn verify<E>(
+    op: BooleanOp,
+    solids: &Solids<'_>,
+    work: &Work<'_, E>,
+) -> Result<Membership, Halt<Rejection, E>> {
     let mut test = Test {
         op,
         first: solids.first.0,
@@ -73,7 +92,7 @@ pub(super) fn verify(op: BooleanOp, solids: &Solids<'_>) -> Result<Membership, R
             decided |= test.site(result, face, mesh, t)?;
         }
         if !decided {
-            return Err(undecided(mesh, list));
+            return Err(undecided(mesh, list).into());
         }
     }
     for (own, other) in [
@@ -93,10 +112,11 @@ pub(super) fn verify(op: BooleanOp, solids: &Solids<'_>) -> Result<Membership, R
                 }
             }
             if !decided && !list.is_empty() {
-                return Err(undecided(mesh, list));
+                return Err(undecided(mesh, list).into());
             }
         }
     }
+    test.edges(work)?;
     Ok(test.tally)
 }
 
@@ -208,6 +228,78 @@ impl Test<'_> {
         Ok(decided)
     }
 
+    /// Samples the edges of the operands and of the result. A seam is left
+    /// out: it lies inside its face, where the face's own sites are.
+    fn edges<E>(&mut self, work: &Work<'_, E>) -> Result<(), Halt<Rejection, E>> {
+        for (own, solid) in [self.first, self.second, self.result].iter().enumerate() {
+            let seams: BTreeSet<usize> = solid
+                .faces
+                .iter()
+                .flat_map(|face| face.seams.iter().copied())
+                .collect();
+            for (i, edge) in solid.edges.iter().enumerate() {
+                work.check()?;
+                if seams.contains(&i) {
+                    continue;
+                }
+                for k in 0..=SITES_PER_EDGE {
+                    let share = f64::from(k) / f64::from(SITES_PER_EDGE);
+                    let t = edge.start + (edge.end - edge.start) * share;
+                    self.on_edge(own, edge.curve.point(t).to_mm_dvec3())?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks the point `p` of an edge of one of the solids, the first
+    /// operand, the second or the result by `own`. That solid holds points
+    /// next to `p` and lacks others, and so may every other solid that is
+    /// ambiguous there.
+    fn on_edge(&mut self, own: usize, p: DVec3) -> Result<(), Rejection> {
+        let sides = |i: usize, solid: &ExactSolid| {
+            let holds = if i == own { None } else { solid.classify(p) };
+            holds.map_or_else(|| vec![false, true], |holds| vec![holds])
+        };
+        let found = if own == RESULT {
+            None
+        } else if let Some(found) = self.result.classify(p) {
+            Some(found)
+        } else {
+            return Ok(());
+        };
+        let (a, b) = (sides(0, self.first), sides(1, self.second));
+        let keeps = |a: bool, b: bool| self.op.keeps(a, b);
+        let wrong = match found {
+            // Whatever each side of an operand's edge needs, the result must
+            // be able to do the same there.
+            Some(found) if own == 0 => {
+                let fits = |a: &bool| b.iter().any(|&b| keeps(*a, b) == found);
+                (!a.iter().all(fits)).then_some(found)
+            }
+            Some(found) => {
+                let fits = |b: &bool| a.iter().any(|&a| keeps(a, *b) == found);
+                (!b.iter().all(fits)).then_some(found)
+            }
+            // The result has an edge only where the operation can both keep
+            // points and drop them.
+            None => {
+                let kept = keeps(a[0], b[0]);
+                let same = a.iter().all(|&a| b.iter().all(|&b| keeps(a, b) == kept));
+                same.then_some(!kept)
+            }
+        };
+        self.tally.samples += 1;
+        match wrong {
+            None => Ok(()),
+            Some(found) => Err(Rejection::Membership(MembershipFailure {
+                point: Point3::from_mm_dvec3(p),
+                expected: !found,
+                found,
+            })),
+        }
+    }
+
     /// Classifies `p`: whether it was unambiguous, or the failure if the
     /// result disagrees with the operation.
     fn point(&mut self, p: DVec3) -> Result<bool, Rejection> {
@@ -219,11 +311,7 @@ impl Test<'_> {
             return Ok(false);
         };
         self.tally.samples += 1;
-        let expected = match self.op {
-            BooleanOp::Union => a || b,
-            BooleanOp::Intersection => a && b,
-            BooleanOp::Difference => a && !b,
-        };
+        let expected = self.op.keeps(a, b);
         if expected == found {
             Ok(true)
         } else {

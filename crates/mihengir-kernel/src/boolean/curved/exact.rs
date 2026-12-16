@@ -523,8 +523,18 @@ impl ExactFace {
     /// Whether `p`, a point of the face's surface, lies inside the face:
     /// `None` if it lies within the membership tolerance of an edge.
     pub fn contains(&self, solid: &ExactSolid, p: DVec3) -> Option<bool> {
-        if self.near_edge(solid, p, tol::MEMBERSHIP_TOLERANCE.mm()) {
+        let tolerance = tol::MEMBERSHIP_TOLERANCE.mm();
+        if self.near_edge(solid, p, tolerance) {
             return None;
+        }
+        // A seam lies inside the face, and so does a pole or tip at its end.
+        // In the parameter plane it is a border, where rounding would decide.
+        if self
+            .seams
+            .iter()
+            .any(|&e| solid.edges[e].distance(p) < tolerance)
+        {
+            return Some(true);
         }
         let foot = self.surface.project(Point3::from_mm_dvec3(p)).ok()?;
         let q = [foot.u, foot.v];

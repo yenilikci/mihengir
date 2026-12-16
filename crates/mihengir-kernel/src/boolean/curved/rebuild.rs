@@ -839,10 +839,11 @@ fn chain_edge<E>(
         sines.push(na.cross(nb).length());
     }
     if sines.iter().any(|&s| s < tol::MIN_SPANNING_ANGLE.sin()) {
-        if let Some(corners) = corners
-            && let Some((edge, along)) =
-                operand_edge(prepared, draft, pair, &points, corners, work)?
-        {
+        let found = match corners {
+            Some(corners) => operand_edge(prepared, draft, pair, &points, corners, work)?,
+            None => closed_operand_edge(prepared, pair, &points, work)?,
+        };
+        if let Some((edge, along)) = found {
             draft.edges.push(edge);
             return Ok(Some((draft.edges.len() - 1, along)));
         }
@@ -910,12 +911,7 @@ fn chain_edge<E>(
     let edge = match corners {
         None => {
             // A closed curve: its direction against the chain's.
-            let along = made || {
-                let i = n / 2;
-                let direction = points[(i + 1) % n] - points[(i + n - 1) % n];
-                let t = curve.project(Point3::from_mm_dvec3(points[i])).t;
-                curve.tangent(t).to_dvec3().dot(direction) > 0.0
-            };
+            let along = made || runs_along(&curve, &points);
             draft.edges.push(Edge { curve, span: None });
             (draft.edges.len() - 1, along)
         }
@@ -974,9 +970,6 @@ fn operand_edge<E>(
         let foot = curve.project(Point3::from_mm_dvec3(p)).point;
         foot.to_mm_dvec3().distance(p)
     };
-    let on = |surface: &Surface, p: DVec3| {
-        signed_distance(surface, p).is_ok_and(|(d, _)| d.abs() <= resolution)
-    };
     let candidates = prepared
         .inherited
         .iter()
@@ -999,23 +992,85 @@ fn operand_edge<E>(
         let Ok((span, along)) = span(curve, points, corners, draft) else {
             continue;
         };
-        // All of it, not only where the proxies have points: a chord of a
-        // cylinder has both ends on it.
-        let lies = (0..=TANGENCY_SAMPLES).all(|k| {
-            let t =
-                span.start + (span.end - span.start) * f64::from(k) / f64::from(TANGENCY_SAMPLES);
-            let p = curve.point(t).to_mm_dvec3();
-            on(surfaces.0, p) && on(surfaces.1, p)
-        });
-        if lies {
-            let edge = Edge {
-                curve: curve.clone(),
-                span: Some(span),
-            };
+        let edge = Edge {
+            curve: curve.clone(),
+            span: Some(span),
+        };
+        if leaves(surfaces, &edge, resolution).is_some() {
             best = Some((rank, (edge, along)));
         }
     }
     Ok(best.map(|(_, found)| found))
+}
+
+/// The same for a closed chain without corners: the closed edge of an operand
+/// between faces on these two surfaces that the chain through `points` goes
+/// around (ADR 0039). Of several, the one that lies on both best counts.
+fn closed_operand_edge<E>(
+    prepared: &Prepared,
+    pair: (usize, usize),
+    points: &[DVec3],
+    work: &Work<'_, E>,
+) -> Result<Option<(Edge, bool)>, Halt<Defect, E>> {
+    let resolution = tol::LINEAR_RESOLUTION.mm();
+    let allowance = 2.0 * prepared.reach() + resolution;
+    let surfaces = (&prepared.surfaces[pair.0], &prepared.surfaces[pair.1]);
+    let own = (pair.0.min(pair.1), pair.0.max(pair.1));
+    let mut best: Option<(f64, Edge)> = None;
+    for (i, curve) in prepared
+        .inherited
+        .get(&own)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        if i % contacts::EDGES_PER_CHECK == 0 {
+            work.check()?;
+        }
+        if curve.domain().period().is_none() {
+            continue;
+        }
+        let edge = Edge {
+            curve: curve.clone(),
+            span: None,
+        };
+        let Some(left) = leaves(surfaces, &edge, resolution) else {
+            continue;
+        };
+        if best.as_ref().is_none_or(|(least, _)| left < *least)
+            && points.iter().all(|&p| {
+                let foot = curve.project(Point3::from_mm_dvec3(p)).point;
+                foot.to_mm_dvec3().distance(p) <= allowance
+            })
+            && goes_around(curve, points)
+        {
+            best = Some((left, edge));
+        }
+    }
+    Ok(best.map(|(_, edge)| {
+        let along = runs_along(&edge.curve, points);
+        (edge, along)
+    }))
+}
+
+/// How far `edge` leaves `surfaces`, or `None` if by more than `most`. All of
+/// it, not only where the proxies have points: a chord of a cylinder has both
+/// ends on it.
+fn leaves(surfaces: (&Surface, &Surface), edge: &Edge, most: f64) -> Option<f64> {
+    let (start, end) = edge.range();
+    let mut far = 0.0_f64;
+    for k in 0..=TANGENCY_SAMPLES {
+        let t = start + (end - start) * f64::from(k) / f64::from(TANGENCY_SAMPLES);
+        let p = edge.curve.point(t).to_mm_dvec3();
+        for surface in [surfaces.0, surfaces.1] {
+            let distance = signed_distance(surface, p).ok()?.0.abs();
+            if distance.is_nan() || distance > most {
+                return None;
+            }
+            far = far.max(distance);
+        }
+    }
+    Some(far)
 }
 
 /// Samples per edge in the search for its least normal angle, at least,
@@ -1071,8 +1126,17 @@ fn transversal(sa: &Surface, sb: &Surface, edge: &Edge, least: f64) -> Result<()
     Ok(())
 }
 
+/// Whether the closed chain through `points` runs along the closed `curve`.
+fn runs_along(curve: &Curve, points: &[DVec3]) -> bool {
+    let n = points.len();
+    let i = n / 2;
+    let direction = points[(i + 1) % n] - points[(i + n - 1) % n];
+    let t = curve.project(Point3::from_mm_dvec3(points[i])).t;
+    curve.tangent(t).to_dvec3().dot(direction) > 0.0
+}
+
 /// Whether the closed chain through `points` goes around the closed
-/// `curve` once, by the parameters of its points' feet.
+/// `curve` once, either way, by the parameters of its points' feet.
 fn goes_around(curve: &Curve, points: &[DVec3]) -> bool {
     let Some(period) = curve.domain().period() else {
         return false;
@@ -1088,7 +1152,7 @@ fn goes_around(curve: &Curve, points: &[DVec3]) -> bool {
             step - period * (step / period).round()
         })
         .sum();
-    (total / period).round() != 0.0
+    ((total / period).abs() - 1.0).abs() < 0.5
 }
 
 /// The span on `curve` of a chain through `points` from vertex `from` to

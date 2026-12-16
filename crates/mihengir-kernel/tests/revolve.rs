@@ -1028,35 +1028,11 @@ fn half_a_turn_has_two_caps_in_one_plane() {
     check_booleans(&half, &other, 0.0);
 }
 
-/// Booleans refuse a full turn whose outline runs smoothly from a line into
-/// an arc, if the circle between the two faces is an edge of the result: no
-/// corner fixes it, and the surfaces are tangent there. A refusal is an error
-/// with a code, never a wrong body. ADR 0038 lists the limit and ADR 0039 is
-/// to lift it. Then this test fails, and [`check_booleans`] takes the place of
-/// `refused`: the volumes are right already, as the intersections show.
+/// A full turn whose outline runs smoothly from a line into an arc: the circle
+/// between the two faces is an edge without a corner, where the surfaces are
+/// tangent (ADR 0039).
 #[test]
-fn closed_tangent_edges_that_booleans_refuse() {
-    #[track_caller]
-    fn refused(body: &Body, tool: &Body, both: f64) {
-        let (volume, area) = measure(body);
-        let (added, more) = measure(tool);
-        let slack = tol::volume_resolution(Area::from_mm2(area + more)).mm3();
-        let common = boolean(body, tool, BooleanOp::Intersection).unwrap();
-        assert!((measure(common.body()).0 - both).abs() <= slack);
-        for (op, expected) in [
-            (BooleanOp::Union, volume + added - both),
-            (BooleanOp::Difference, volume - both),
-        ] {
-            match boolean(body, tool, op) {
-                Err(error) => assert_eq!(error.code(), "E_BOOLEAN_UNVERIFIED"),
-                Ok(found) => panic!(
-                    "{op:?} works now: volume {}, expected {expected}",
-                    measure(found.body()).0
-                ),
-            }
-        }
-    }
-
+fn booleans_keep_closed_tangent_edges() {
     let capsule = path(
         [0.0, -9.0],
         &[
@@ -1080,7 +1056,7 @@ fn closed_tangent_edges_that_booleans_refuse() {
         })
         .sum();
     let both = 10.0 * PI + 2.0 * caps * PI / 64.0;
-    refused(&body, &drill, both);
+    check_booleans(&body, &drill, both);
     // In a partial turn the circles have corners.
     check_booleans(&turned(&capsule, 180.0), &drill, both / 2.0);
 
@@ -1098,9 +1074,9 @@ fn closed_tangent_edges_that_booleans_refuse() {
     );
     let body = turned(&profile(bottle, &[]), 360.0);
     // Hollowed from the neck, and a recess for a label far below the shoulder.
-    refused(&body, &rod(3.0, 50.0, [0.0, 0.0, 2.0]), 9.0 * PI * 43.0);
+    check_booleans(&body, &rod(3.0, 50.0, [0.0, 0.0, 2.0]), 9.0 * PI * 43.0);
     let segment = 5.0 * libm::sqrt(200.0) + 225.0 * libm::asin(1.0 / 3.0) - 100.0;
-    refused(&body, &block([10.0; 3], [15.0, 0.0, 10.0]), segment * 10.0);
+    check_booleans(&body, &block([10.0; 3], [15.0, 0.0, 10.0]), segment * 10.0);
 
     let flange = path(
         [5.0, 0.0],
@@ -1115,7 +1091,7 @@ fn closed_tangent_edges_that_booleans_refuse() {
         ],
     );
     let body = turned(&profile(flange, &[]), 360.0);
-    refused(&body, &rod(2.0, 40.0, [18.0, 0.0, -5.0]), 16.0 * PI);
+    check_booleans(&body, &rod(2.0, 40.0, [18.0, 0.0, -5.0]), 16.0 * PI);
 }
 
 /// Parts whose arc ends on the axis with its centre elsewhere: a bullet, a

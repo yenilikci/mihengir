@@ -269,11 +269,7 @@ impl Test<'_> {
             return Ok(false);
         };
         self.tally.samples += 1;
-        let expected = match self.op {
-            BooleanOp::Union => a || b,
-            BooleanOp::Intersection => a && b,
-            BooleanOp::Difference => a && !b,
-        };
+        let expected = self.op.keeps(a, b);
         if expected == found {
             return Ok(true);
         }

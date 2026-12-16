@@ -47,5 +47,5 @@ Release builds, all results compared with exact volumes.
 
 - Slots, lugs, plates with round corners and bearing blocks can be built from boxes and cylinders, in any order of the operands.
 - The rule needs the tangent line to be an edge of an operand. Two cylinders of equal radius that cross, a ball on the end of a cylinder of its radius, and a side that is tangent to a cylinder in the middle of both faces stay refused.
-- The rule needs two corners. A closed tangent edge without one, such as the circle between a cylinder and a ball of its radius, or between the faces of a revolved outline with a smooth transition, stays refused even where an operand has it as an edge.
+- The rule needs two corners. [ADR 0039](0039-closed-tangent-edges.md) adds closed tangent edges, such as the circle between the faces of a revolved outline with a smooth transition.
 - The 20 plates that fail do so because a corner's cylinder reaches the next corner and its side falls into two patches. No tangency is involved. [ADR 0035](0035-faces-that-fall-into-parts.md) removes this limit.

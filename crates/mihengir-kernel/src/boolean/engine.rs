@@ -45,6 +45,18 @@ pub enum BooleanOp {
     Difference,
 }
 
+impl BooleanOp {
+    /// Whether the operation keeps a point that the first operand holds, if
+    /// `a`, and the second holds, if `b`.
+    pub(super) const fn keeps(self, a: bool, b: bool) -> bool {
+        match self {
+            Self::Union => a || b,
+            Self::Intersection => a && b,
+            Self::Difference => a && !b,
+        }
+    }
+}
+
 /// Which operand of a boolean.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Operand {

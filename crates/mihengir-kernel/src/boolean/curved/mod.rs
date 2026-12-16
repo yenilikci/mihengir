@@ -200,29 +200,32 @@ fn accept<E>(
             .map_err(|halt| halt.map_failed(|e| unmeasurable(e.code())))?
             .into_mesh()
     };
-    let result =
-        exact_solid(&body, &mesh, prepared).map_err(|_| unmeasurable("E_BOOLEAN_UNTRACEABLE"))?;
+    let result = exact_solid(&body, &mesh, settings.chord(), prepared)
+        .map_err(|_| unmeasurable("E_BOOLEAN_UNTRACEABLE"))?;
     let solids = Solids {
         first: (&prepared.solids[0], &prepared.tessellations[0]),
         second: (&prepared.solids[1], &prepared.tessellations[1]),
         result: (&result, &mesh),
     };
-    let membership = verify::verify(op, &solids)?;
+    let membership = verify::verify(op, &solids, work)?;
     attempt.samples = membership.samples;
     attempt.undecided_sites = membership.undecided;
     Ok(body)
 }
 
 /// `body` as an exact solid, each face boxed by its triangles in `mesh`
-/// widened by the chord deviation, or by both operands' box if it has no
+/// widened by the `chord` deviation of that mesh, or by both operands' box if it has no
 /// triangles.
 fn exact_solid(
     body: &Body,
     mesh: &TriMesh,
+    chord: crate::tol::ChordDeviation,
     prepared: &Prepared,
 ) -> Result<ExactSolid, crate::topo::FaceId> {
     let widen = DVec3::splat(
-        prepared.chord + crate::tol::MEMBERSHIP_TOLERANCE.mm() + crate::tol::LINEAR_RESOLUTION.mm(),
+        chord.length().mm()
+            + crate::tol::MEMBERSHIP_TOLERANCE.mm()
+            + crate::tol::LINEAR_RESOLUTION.mm(),
     );
     let mut boxes =
         vec![(DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)); body.faces().count()];
