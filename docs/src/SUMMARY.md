@@ -58,6 +58,7 @@
   - [0031 MCP server](adr/0031-mcp-server.md)
   - [0032 Tangent edges of an operand](adr/0032-tangent-edges-of-an-operand.md)
   - [0033 Acceptance of M2](adr/0033-acceptance-of-m2.md)
+  - [0034 Balls cut through both poles](adr/0034-balls-cut-through-both-poles.md)
   - [0035 Faces that fall into parts](adr/0035-faces-that-fall-into-parts.md)
   - [0036 Sketch profiles and extrude](adr/0036-sketch-profiles-and-extrude.md)
   - [0037 Check bodies with small arcs](adr/0037-check-bodies-with-small-arcs.md)

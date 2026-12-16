@@ -1223,36 +1223,87 @@ fn booleans_of_parts_with_an_arc_to_the_axis() {
     }
 }
 
-/// Booleans refuse a body with an arc from the axis to the axis, whatever the
-/// tool. They join its two halves, and no face may reach two poles. A refusal
-/// is an error with a code, never a wrong body; whoever lifts the limit puts
-/// [`check_booleans`] here, with no common volume.
+/// A knob, whose arc runs past its widest point, cut where the parameter of
+/// the arc starts again: the pole and the cut can lie a period apart.
 #[test]
-fn arcs_from_axis_to_axis_that_booleans_refuse() {
+fn booleans_of_a_knob() {
+    let [x, z] = arc_centre([5.0, 0.0], [4.0, 5.0], [0.0, 6.0]);
+    let outline = path(
+        [0.0, 0.0],
+        &[line(5.0, 0.0), arc([0.0, 6.0], [x, z], CCW), line(0.0, 0.0)],
+    );
+    let knob = turned(&profile(outline, &[]), 360.0);
+    let radius = libm::hypot(5.0 - x, z);
+    // The part at x > c: a segment of a disc at every height, by the
+    // trapezium rule over the angle of the arc.
+    let beyond = |c: f64| {
+        let steps = 200_000_u32;
+        let end = libm::atan2(6.0 - z, -x);
+        let start = libm::atan2(-z, 5.0 - x);
+        let step = (end - start) / f64::from(steps);
+        let area = |k: u32| {
+            let angle = start + step * f64::from(k);
+            let r = x + radius * libm::cos(angle);
+            let segment = if r > c {
+                r * r * libm::acos(c / r) - c * libm::sqrt(r * r - c * c)
+            } else {
+                0.0
+            };
+            segment * radius * libm::cos(angle)
+        };
+        (0..=steps)
+            .map(|k| area(k) * if k == 0 || k == steps { 0.5 } else { 1.0 })
+            .sum::<f64>()
+            * step
+    };
+    for c in [0.5, 1.0, 2.0, 3.0] {
+        println!("{c}");
+        check_booleans(&knob, &block([40.0; 3], [c + 20.0, 0.0, -20.0]), beyond(c));
+    }
+}
+
+/// An arc from the axis to the axis is two faces. A boolean joins them and
+/// splits them again on a ball (ADR 0034), and then every tool works.
+#[test]
+fn parts_of_a_ball_in_booleans() {
     let far = block([2.0; 3], [50.0, 0.0, 0.0]);
     let half_disc = path(
         [0.0, -5.0],
         &[arc([0.0, 5.0], [0.0, 0.0], CCW), line(0.0, -5.0)],
     );
+    let half_disc = profile(half_disc, &[]);
+    for angle in [360.0, 180.0, 60.0] {
+        check_booleans(&turned(&half_disc, angle), &far, 0.0);
+    }
+    // A drill along z near the axis: the same share of a ball and of a half.
+    let drill = |x: f64, y: f64| rod(1.0, 40.0, [x, y, -20.0]);
+    let ball = turned(&half_disc, 360.0);
+    let half = turned(&half_disc, 180.0);
+    let whole = boolean(&ball, &drill(0.0, 2.0), BooleanOp::Intersection).unwrap();
+    let whole = measure(whole.body()).0;
+    check_booleans(&ball, &drill(0.0, 2.0), whole);
+    check_booleans(&half, &drill(0.0, 2.0), whole);
+    let middle = 4.0 / 3.0 * PI * (125.0 - libm::pow(24.0, 1.5));
+    check_booleans(&half, &drill(0.0, 0.0), middle / 2.0);
+}
+
+/// Booleans refuse the same on any other surface, whatever the tool: no face
+/// may reach two poles. A refusal is an error with a code, never a wrong body;
+/// whoever lifts the limit puts [`check_booleans`] here, with no common volume.
+#[test]
+fn arcs_from_axis_to_axis_that_booleans_refuse() {
+    let far = block([2.0; 3], [50.0, 0.0, 0.0]);
     let lemon = path(
         [0.0, -8.0],
         &[arc([0.0, 8.0], [-6.0, 0.0], CCW), line(0.0, -8.0)],
     );
-    for (outer, angle) in [
-        (&half_disc, 180.0),
-        (&half_disc, 60.0),
-        (&lemon, 360.0),
-        (&lemon, 60.0),
-    ] {
-        let body = turned(&profile(outer.clone(), &[]), angle);
+    for angle in [360.0, 60.0] {
+        let body = turned(&profile(lemon.clone(), &[]), angle);
         for op in [BooleanOp::Union, BooleanOp::Difference] {
             let error = boolean(&body, &far, op).unwrap_err();
             assert_eq!(error.code(), "E_BOOLEAN_UNVERIFIED");
         }
     }
-    // A whole ball has one face and works.
-    let ball = turned(&profile(half_disc, &[]), 360.0);
-    check_booleans(&ball, &far, 0.0);
 }
 
 /// Booleans refuse a partial turn with the tip of a cone on the axis, as they

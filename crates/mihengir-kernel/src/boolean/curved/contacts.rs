@@ -9,8 +9,6 @@
 //! loop that touches itself becomes two, as where a cylinder in the corner of
 //! a box cuts a sliver off its top.
 
-use std::rc::Rc;
-
 use glam::DVec3;
 
 use super::rebuild::{Draft, Piece, parameter_on};
@@ -435,10 +433,7 @@ fn cut<E>(
     }
     for (k, (part, own)) in parts.into_iter().zip(pieces).enumerate() {
         let mut region = whole.clone();
-        region.weight = own.iter().map(|piece| piece.area).sum();
-        let centre: DVec3 = own.iter().map(|piece| piece.centre * piece.area).sum();
-        region.centre = centre / region.weight;
-        region.pieces = Rc::new(own);
+        region.cover(own);
         region.loops = part.iter().map(|&l| loops[l].clone()).collect();
         if k == 0 {
             draft.regions[r] = region;
@@ -505,6 +500,7 @@ mod tests {
     use crate::boolean::curved::rebuild::{Edge, Region};
     use crate::geom::{Circle, Plane};
     use crate::math::{Frame, Length, Vector3};
+    use std::rc::Rc;
 
     /// The search asks `work` whether to go on, and ends where it says no.
     #[test]

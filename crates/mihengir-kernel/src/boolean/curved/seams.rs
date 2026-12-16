@@ -11,7 +11,8 @@
 //! - no loop winds: one loop is the outer loop and the rest are holes; on
 //!   a sphere, all loops may be holes, and the face is split along a
 //!   circle of latitude between them into two faces, each reaching one
-//!   pole;
+//!   pole; or the outer loop passes through both poles, and the face is
+//!   split along an arc of latitude across it (ADR 0034);
 //! - two loops wind once in opposite directions around the same period, a
 //!   band: the seam runs from one to the other;
 //! - one loop winds once around u, and the face reaches a singular point
@@ -26,12 +27,15 @@
 
 use std::collections::BTreeMap;
 
+use glam::DVec3;
+
 use super::prepass::Prepared;
-use super::rebuild::{Draft, Edge, Span};
+use super::rebuild::{Draft, Edge, Span, parameter_on};
 use crate::boolean::rebuild::Defect;
 use crate::geom::{ParametricCurve, ParametricSurface, Surface};
 use crate::math::Point3;
 use crate::topo::outline::{Outline, Sample, outline, periods, signed_area, unwrap};
+use crate::work::{Halt, Work};
 
 /// Points per edge in a loop's trace. Not a tolerance: as in the validity
 /// check, consecutive samples of an edge of at most one turn lie less than
@@ -69,11 +73,16 @@ pub(super) struct Traced {
     clippy::too_many_lines,
     reason = "one arm per supported layout, each commented"
 )]
-pub(super) fn lay_out(draft: &mut Draft, prepared: &Prepared) -> Result<(), Defect> {
+pub(super) fn lay_out<E>(
+    draft: &mut Draft,
+    prepared: &Prepared,
+    work: &Work<'_, E>,
+) -> Result<(), Halt<Defect, E>> {
     let mut poles: BTreeMap<[u64; 3], usize> = BTreeMap::new();
     // A split region is laid out again, and its other half after it.
     let mut r = 0;
     while r < draft.regions.len() {
+        work.check()?;
         if !draft.regions[r].alive || draft.regions[r].loops.is_empty() {
             r += 1;
             continue;
@@ -95,6 +104,12 @@ pub(super) fn lay_out(draft: &mut Draft, prepared: &Prepared) -> Result<(), Defe
         };
         match winding[..] {
             [] => {
+                if let Some(l) = traced.iter().position(through_both_poles)
+                    && matches!(surface, Surface::Sphere(_))
+                {
+                    split_between_poles(draft, surface, &traced, (r, l), work)?;
+                    continue;
+                }
                 let outer: Vec<usize> = (0..traced.len())
                     .filter(|&l| traced[l].area.is_none_or(|a| a * sigma > 0.0))
                     .collect();
@@ -107,12 +122,12 @@ pub(super) fn lay_out(draft: &mut Draft, prepared: &Prepared) -> Result<(), Defe
                         split_at_latitude(draft, surface, &traced, r)?;
                         continue;
                     }
-                    _ => return Err(Defect::LoopLayout),
+                    _ => return Err(Defect::LoopLayout.into()),
                 }
             }
             [f, g] => {
                 if !holes_only(&[f, g]) {
-                    return Err(Defect::NoSeam);
+                    return Err(Defect::NoSeam.into());
                 }
                 let (wf, wg) = (traced[f].winds, traced[g].winds);
                 let k = if wf[1] == 0 && wg[1] == 0 {
@@ -120,10 +135,10 @@ pub(super) fn lay_out(draft: &mut Draft, prepared: &Prepared) -> Result<(), Defe
                 } else if wf[0] == 0 && wg[0] == 0 {
                     1
                 } else {
-                    return Err(Defect::NoSeam);
+                    return Err(Defect::NoSeam.into());
                 };
                 if wf[k].abs() != 1 || wf[k] != -wg[k] {
-                    return Err(Defect::NoSeam);
+                    return Err(Defect::NoSeam.into());
                 }
                 // F winds with the face's orientation, G against it.
                 let (f, g) = if (wf[k] > 0) == (sigma > 0.0) {
@@ -135,7 +150,7 @@ pub(super) fn lay_out(draft: &mut Draft, prepared: &Prepared) -> Result<(), Defe
             }
             [l] => {
                 if !holes_only(&[l]) || traced[l].winds[1] != 0 || traced[l].winds[0].abs() != 1 {
-                    return Err(Defect::NoSeam);
+                    return Err(Defect::NoSeam.into());
                 }
                 // Winding with the face's orientation, the face lies above
                 // the loop in v and reaches the pole there.
@@ -168,6 +183,12 @@ pub(super) fn lay_out(draft: &mut Draft, prepared: &Prepared) -> Result<(), Defe
                 }
                 let c = choose(surface, &traced, &[l], 0)?;
                 let (vl, xl) = cross(draft, surface, &traced[l], r, l, c, 0)?;
+                // The crossing can lie whole periods away from the loop as traced.
+                let vp = match periods(surface)[1] {
+                    Some(p) if up => xl[1] + (vp - xl[1]).rem_euclid(p),
+                    Some(p) => xl[1] - (xl[1] - vp).rem_euclid(p),
+                    None => vp,
+                };
                 let vertex = pole(draft, &mut poles, point);
                 let iso = surface.iso_u(c).ok_or(Defect::NoSeam)?;
                 let span = if up {
@@ -196,7 +217,7 @@ pub(super) fn lay_out(draft: &mut Draft, prepared: &Prepared) -> Result<(), Defe
                 loops.remove(l);
                 loops.insert(0, joined);
             }
-            _ => return Err(Defect::NoSeam),
+            _ => return Err(Defect::NoSeam.into()),
         }
         r += 1;
     }
@@ -314,6 +335,214 @@ fn split_at_latitude(
     draft.regions[r].loops = above;
     draft.regions.push(lower);
     Ok(())
+}
+
+/// Whether the loop passes through both poles of a sphere, where its trace
+/// does not bound a region of the parameter plane.
+fn through_both_poles(traced: &Traced) -> bool {
+    let pole = |north: bool| {
+        let at = move |p: &Point| p.singular && (p.at[1] > 0.0) == north;
+        traced.points.iter().any(at)
+    };
+    pole(true) && pole(false)
+}
+
+/// Splits region `r` of a sphere, whose loop `l` passes through both poles,
+/// along an arc of latitude that crosses each side of the loop once and
+/// meets no hole: region `r` keeps the part above the arc, a new region
+/// takes the part below, and each loop then passes through one pole.
+fn split_between_poles<E>(
+    draft: &mut Draft,
+    surface: &Surface,
+    traced: &[Traced],
+    (r, l): (usize, usize),
+    work: &Work<'_, E>,
+) -> Result<(), Halt<Defect, E>> {
+    let c = parting(surface, traced, l, work)?.ok_or(Defect::NoSeam)?;
+    // Where the loop goes below `c`, and where it comes back.
+    let mut ends = [None; 2];
+    for (a, b) in steps(&traced[l]) {
+        let above = a.at[1] >= c;
+        if above == (b.at[1] >= c) {
+            continue;
+        }
+        let edge = &draft.edges[draft.regions[r].loops[l][a.position].0];
+        let foot = |t: f64| {
+            surface
+                .project(edge.curve.point(t))
+                .map_err(|e| Defect::NoCurve { reason: e.code() })
+        };
+        let t = bisect((a.t, a.next), |t| Ok((foot(t)?.v >= c) == above))?;
+        ends[usize::from(!above)] = Some((edge.curve.point(t).to_mm_dvec3(), foot(t)?.u));
+    }
+    let [Some((down, u_down)), Some((up, u_up))] = ends else {
+        return Err(Defect::NoSeam.into());
+    };
+    let (down, up) = (
+        vertex_on(draft, r, l, down).ok_or(Defect::NoSeam)?,
+        vertex_on(draft, r, l, up).ok_or(Defect::NoSeam)?,
+    );
+    // The face lies to the left of its boundary in the parameter plane, or
+    // to the right on the sphere's inside. So the arc, which runs along +u,
+    // closes the part above from `down` to `up`, or from `up` to `down`.
+    let positive = draft.regions[r].positive;
+    let (from, to, start, end) = if positive {
+        (down, up, u_down, u_up)
+    } else {
+        (up, down, u_up, u_down)
+    };
+    let period = surface.domain_u().period().ok_or(Defect::NoSeam)?;
+    let iso = surface.iso_v(c).ok_or(Defect::NoSeam)?;
+    draft.edges.push(Edge {
+        curve: iso.curve,
+        span: Some(Span {
+            start: iso.scale * start,
+            end: iso.scale * (start + (end - start).rem_euclid(period)),
+            from,
+            to,
+        }),
+    });
+    let arc = draft.edges.len() - 1;
+    let cycle = draft.regions[r].loops.remove(l);
+    let mut lower = rotated(&cycle, down, &draft_firsts(&draft.edges, &cycle))?;
+    let turn = draft_firsts(&draft.edges, &lower)
+        .iter()
+        .position(|&v| v == Some(up))
+        .ok_or(Defect::NoSeam)?;
+    let mut upper = lower.split_off(turn);
+    upper.push((arc, positive));
+    lower.push((arc, !positive));
+    let (mut above, mut below) = (vec![upper], vec![lower]);
+    let holes = (0..traced.len()).filter(|&h| h != l);
+    for (cycle, h) in draft.regions[r].loops.drain(..).zip(holes) {
+        if traced[h].points[0].at[1] >= c {
+            above.push(cycle);
+        } else {
+            below.push(cycle);
+        }
+    }
+    // Each part is named after the faces that cover it (ADR 0035).
+    let (upper, lower) = draft.regions[r].pieces.iter().partition(|piece| {
+        let foot = surface.project(Point3::from_mm_dvec3(piece.centre));
+        foot.is_ok_and(|foot| foot.v >= c)
+    });
+    let mut other = draft.regions[r].clone();
+    other.loops = below;
+    other.cover(lower);
+    draft.regions[r].loops = above;
+    draft.regions[r].cover(upper);
+    draft.regions.push(other);
+    Ok(())
+}
+
+/// The latitude at which [`split_between_poles`] cuts: one that crosses loop
+/// `l` twice, meets no other loop and runs along no edge. That is the
+/// equator if it keeps clear of the loops, else the middle of the widest gap
+/// between the loops' samples. Of gaps equally wide to within the resolution,
+/// the one nearest to the equator counts, and of two, the northern one, so
+/// that rounding does not choose.
+fn parting<E>(
+    surface: &Surface,
+    traced: &[Traced],
+    l: usize,
+    work: &Work<'_, E>,
+) -> Result<Option<f64>, Halt<Defect, E>> {
+    let Surface::Sphere(sphere) = surface else {
+        return Ok(None);
+    };
+    let even = crate::tol::LINEAR_RESOLUTION.mm() / sphere.radius().mm();
+    let domain = surface.domain_v();
+    let middle = f64::midpoint(domain.start(), domain.end());
+    let fits = |c: f64| {
+        traced.iter().enumerate().all(|(k, t)| {
+            let crossed = steps(t)
+                .filter(|(a, b)| (a.at[1] >= c) != (b.at[1] >= c))
+                .count();
+            crossed == if k == l { 2 } else { 0 } && !runs_along(surface, t, c, 1)
+        })
+    };
+    // Between two samples a loop may pass them, but by less than a step.
+    let clear = |k: usize| {
+        let v: Vec<f64> = traced[k].points.iter().map(|p| p.at[1]).collect();
+        let n = v.len();
+        let step = |i: usize| v[(i + 1) % n] - v[i % n];
+        let all = (0..n).map(|i| step(i).abs()).fold(0.0, f64::max);
+        (0..n).all(|i| {
+            // Loop `l` crosses the equator, so only where it turns counts.
+            let turns = step(i + n - 1) * step(i) <= 0.0;
+            let near = [n - 2, n - 1, 0, 1].map(|d| step(i + d).abs());
+            let room = if k == l {
+                near.into_iter().fold(0.0, f64::max)
+            } else {
+                all
+            };
+            (k == l && !turns) || (v[i] - middle).abs() > room
+        })
+    };
+    if (0..traced.len()).all(clear) && fits(middle) {
+        return Ok(Some(middle));
+    }
+    let mut values: Vec<f64> = traced
+        .iter()
+        .flat_map(|t| t.points.iter().map(|p| p.at[1]))
+        .collect();
+    values.sort_by(f64::total_cmp);
+    let mut gaps: Vec<(f64, f64)> = values
+        .windows(2)
+        .map(|w| (w[1] - w[0], f64::midpoint(w[0], w[1])))
+        .filter(|&(width, _)| width > even)
+        .collect();
+    let off = |c: f64| (c - middle).abs();
+    while !gaps.is_empty() {
+        work.check()?;
+        let widest = gaps.iter().map(|g| g.0).fold(0.0, f64::max);
+        let wide = |g: &(f64, f64)| g.0 >= widest - even;
+        let least = gaps.iter().filter(|g| wide(g)).map(|g| off(g.1));
+        let least = least.fold(f64::INFINITY, f64::min);
+        let best = (0..gaps.len())
+            .filter(|&i| wide(&gaps[i]) && off(gaps[i].1) <= least + even)
+            .max_by(|&i, &j| gaps[i].1.total_cmp(&gaps[j].1));
+        let Some(best) = best else { break };
+        let (_, c) = gaps.swap_remove(best);
+        if fits(c) {
+            return Ok(Some(c));
+        }
+    }
+    Ok(None)
+}
+
+/// Each sample of a closed trace with the one after it.
+fn steps(traced: &Traced) -> impl Iterator<Item = (&Point, &Point)> {
+    let points = &traced.points;
+    points.iter().zip(points.iter().cycle().skip(1))
+}
+
+/// The vertex of loop `l` of region `r` at `point`, which lies on it, made by
+/// splitting the edge there if needed.
+fn vertex_on(draft: &mut Draft, r: usize, l: usize, point: DVec3) -> Option<usize> {
+    let cycle = &draft.regions[r].loops[l];
+    let there = |v: usize| draft.points[v].distance(point) <= crate::tol::LINEAR_RESOLUTION.mm();
+    let first = |&(e, along): &(usize, bool)| draft.edges[e].first(along).filter(|&v| there(v));
+    if let Some(v) = cycle.iter().find_map(first) {
+        return Some(v);
+    }
+    let on = |&(e, _): &(usize, bool)| parameter_on(&draft.edges[e], point).map(|t| (e, t));
+    let (e, t) = cycle.iter().find_map(on)?;
+    Some(draft.split(e, t))
+}
+
+/// The parameter between those of `ends` up to which `before` holds.
+fn bisect(ends: (f64, f64), before: impl Fn(f64) -> Result<bool, Defect>) -> Result<f64, Defect> {
+    let (mut t0, mut t1) = ends;
+    for _ in 0..BISECTIONS {
+        let t = f64::midpoint(t0, t1);
+        if before(t)? {
+            t0 = t;
+        } else {
+            t1 = t;
+        }
+    }
+    Ok(f64::midpoint(t0, t1))
 }
 
 /// The middle of the widest gap, in `start..end`, that none of `spans`
@@ -579,22 +808,14 @@ fn cross(
                 .map_err(|e| Defect::NoCurve { reason: e.code() })?;
             Ok(unwrap(a.at, [foot.u, foot.v], periods)[k] - target)
         };
-        let (mut t0, mut t1) = (a.t, a.next);
+        let (t0, t1) = (a.t, a.next);
         let (s0, s1) = (side(t0)?, side(t1)?);
         let t = if s0 == 0.0 {
             t0
         } else if s1 == 0.0 {
             t1
         } else {
-            for _ in 0..BISECTIONS {
-                let tm = f64::midpoint(t0, t1);
-                if (side(tm)? > 0.0) == (s0 > 0.0) {
-                    t0 = tm;
-                } else {
-                    t1 = tm;
-                }
-            }
-            f64::midpoint(t0, t1)
+            bisect((t0, t1), |t| Ok((side(t)? > 0.0) == (s0 > 0.0)))?
         };
         let point = edge.curve.point(t).to_mm_dvec3();
         let near = |v: usize| draft.points[v].distance(point) <= crate::tol::LINEAR_RESOLUTION.mm();
@@ -639,5 +860,54 @@ mod tests {
         // Through the middle sample, with a period of 3 the loop closes at 2.
         assert_eq!(crossings(&traced, 0.0, 0, 3.0), 1);
         assert_eq!(crossings(&traced, 0.5, 0, 3.0), 1);
+    }
+
+    /// Where a ball of radius 5 is cut that has a loop through both poles,
+    /// with eleven samples from pole to pole, and the hole of the latitudes.
+    fn cut(shift: f64, hole: &[f64]) -> Option<f64> {
+        let trace = |at: Vec<[f64; 2]>| Traced {
+            points: at
+                .into_iter()
+                .map(|at| Point {
+                    at,
+                    singular: false,
+                    position: 0,
+                    t: 0.0,
+                    next: 0.0,
+                })
+                .collect(),
+            winds: [0, 0],
+            area: None,
+        };
+        let pole = core::f64::consts::FRAC_PI_2;
+        let level = |k: i32| pole * f64::from(5 - k) / 5.0 + shift * f64::from(k % 3);
+        let down = (0..=10).map(|k| [0.0, level(k)]);
+        let up = (0..=10).rev().map(|k| [2.0 * pole, level(k)]);
+        let mut traced = vec![trace(down.chain(up).collect())];
+        if !hole.is_empty() {
+            traced.push(trace(hole.iter().map(|&v| [1.0, v]).collect()));
+        }
+        let ball =
+            crate::geom::Sphere::new(crate::math::Frame::WORLD, crate::math::Length::from_mm(5.0));
+        let ball = Surface::Sphere(ball.unwrap());
+        parting(&ball, &traced, 0, &Work::UNBOUNDED).ok().flatten()
+    }
+
+    #[test]
+    fn rounding_does_not_choose_the_latitude() {
+        // The hole covers the middle and ends at samples of the loop.
+        let step = core::f64::consts::PI / 10.0;
+        let hole = [step, 0.0, -step, 0.0];
+        for shift in [0.0, 1e-15, -1e-15, 3e-15] {
+            let c = cut(shift, &hole).unwrap();
+            assert!((c - 1.5 * step).abs() < 1e-9, "{shift:e}: {c}");
+        }
+    }
+
+    #[test]
+    fn a_hole_at_every_latitude_leaves_no_cut() {
+        let most = core::f64::consts::FRAC_PI_2 - 1e-9;
+        assert!(cut(0.0, &[0.5, 0.1]).is_some());
+        assert_eq!(cut(0.0, &[most, 0.3, -most, -0.3]), None);
     }
 }

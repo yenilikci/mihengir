@@ -71,4 +71,4 @@ The remaining 75 operations fail with `E_BOOLEAN_UNVERIFIED` for other reasons, 
 - **Cone apex on the boundary of the other body** (6, `cuboid(10, 10, 10)` and `cone(4, 0, 8)`, whose apex lies on an edge of the cuboid). The cone has no normal at its apex (`E_SINGULAR_POINT`). The apex fails the same way inside a face, as with that cuboid moved by (−5, 0, 0).
 - **Tangent contact** (12), refused by design: the torus of outer radius 10 or inner radius 6 against a box or sphere that it touches.
 
-A sphere face whose loop passes through both poles, as where a plane through the axis halves a sphere, is not supported by the tessellation either (`UnsupportedLoop`). It does not occur at default placement, but it does where a sphere's centre lies on a vertical face or edge of a cuboid.
+A sphere face whose loop passes through both poles, as where a plane through the axis halves a sphere, was not supported by the tessellation either (`UnsupportedLoop`). It does not occur at default placement, but it does where a sphere's centre lies on a vertical face or edge of a cuboid. [ADR 0034](0034-balls-cut-through-both-poles.md) splits such a face.
