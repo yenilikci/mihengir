@@ -89,6 +89,17 @@ The machine was busy, so only the two columns compare, not these times with the 
 
 The checks still grow faster than the number of faces, and `extrude` more than the check. Nearly half of the time of an extrusion of 16,000 segments goes into the surface registry, which compares every new surface with all earlier ones. That is not part of the check and stays for a change of its own.
 
+### Open: bodies of revolution with a thin rim
+
+Two curved faces that meet at a small angle are still slow to check. Near their common edge the facets at `ChordDeviation::PREVIEW` cross, so step 13 of `Body::check` tessellates the whole body again at `ChordDeviation::FINEST`. This change does not touch that step. A prism cannot show the problem, since its curved faces are walls that meet its planes at right angles.
+
+The example is a dish of 40 mm: the line from (0, 0.5) to (0, 0), an arc through (10.2, 1.45) to (20, 6) and an arc back through (10.1, 1.85), turned around the axis of the sketch. Its rim has an angle of about 3 degrees. The revolve of M3.2, not merged yet, takes 65 s for it without this change and 69 s with it, which is the same on a busy machine. The time budget of a script is 30 s. The mesh at `PREVIEW` has 1,300 triangles and takes 13 ms. The one at `FINEST` has 1,163,722 triangles and takes nearly all of the time.
+
+Two things can help, in a change of their own:
+
+- `tessellate` refines a face in rounds, and each round tests every triangle again, also those that passed. For the larger face of the dish, the last 26 of 30 rounds add 4 % of the triangles and take 60 % of the time. Keeping the results gives the same mesh in less than half of the time. That alone does not bring the dish far enough below the budget.
+- Step 13 can refine only the facets near those that cross. It must then refuse every body that it refuses today, which needs its own comparison of verdicts.
+
 ## Corpora
 
 All corpora with all seeds give no wrong body and no new error. Three operations of the curved corpus that ended in `E_BOOLEAN_UNVERIFIED` now succeed, with the right volume: case 836 (union) of the first seed, and cases 100 (intersection) and 485 (difference) of seed 2. They leave the list of known errors.
