@@ -564,6 +564,7 @@ part('back', revolve(outline([(0, 0), (5, 0), (5, 3)]), -90*deg))
 part('twice', revolve(outline([(0, 0), (5, 0), (5, 3)]), 720))
 part('almost', revolve(circle(1).move(x=5), 359.9999999))
 part('draft', revolve(outline([(0, 0), (5, 0), (5.0001, 3), (0, 3)])))
+part('beside', revolve(outline([(0.00001, 0), (5, 0), (5, 3), (0, 3)])))
 "), @r"
     error[E_REVOLVE_CROSSES_AXIS]: the profile reaches from x = -5 mm to x = 5 mm; it must lie on the side x >= 0 of the axis
      --> part.star:2:17
@@ -586,10 +587,13 @@ part('draft', revolve(outline([(0, 0), (5, 0), (5.0001, 3), (0, 3)])))
      --> part.star:8:14
     error[E_REVOLVE_ANGLE]: an angle of 720° is not a valid turn: it must be more than 0° and at most 360°
      --> part.star:9:15
-    error[E_REVOLVE_ENDS_MEET]: the two ends of a turn by 359.9999999° meet: they are 0.000000010471976756494836 mm apart at 6 mm from the axis
+    error[E_REVOLVE_ENDS_MEET]: the two ends of a turn by 359.9999999° meet: they are 0.000000006981317837663224 mm apart at 4 mm from the axis
      --> part.star:10:16
-    error[E_INVALID_HALF_ANGLE]: cone half angle 0.000033333333320909964 rad is out of range
+    error[E_INVALID_HALF_ANGLE]: side[1] of the profile, from (5 mm, 0 mm) to (5.0001 mm, 3 mm), is almost upright, but not quite: give both ends the same x
      --> part.star:11:15
+    error[E_REVOLVE_TOUCHES_AXIS]: the profile touches the axis x = 0 only at the point y = 3 mm; the corner (0.00001 mm, 0 mm) beside it is almost on the axis, but not quite
+     --> part.star:12:16
+      hint: draw a line along the axis x = 0 where the solid is full, or keep the sketch away from it
     ");
 }
 

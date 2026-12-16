@@ -5,10 +5,11 @@ use core::ops::Range;
 
 use super::primitives::{PrimitiveError, ROLE_END, ROLE_START, origin, range};
 use crate::geom::{
-    Circle, Cone, Curve, Cylinder, Domain, Line, Plane, Revolution, Sense, Sphere, Surface, Torus,
+    Circle, Cone, Curve, Cylinder, Domain, GeomError, Line, ParametricSurface, Plane, Revolution,
+    Sense, Sphere, Surface, Torus,
 };
 use crate::math::{Angle, Frame, Length, Point3, UnitVector3, Vector3};
-use crate::profile::{Profile, ProfileCurve, ProfileEdge, Turn};
+use crate::profile::{Profile, ProfileCurve, ProfileEdge, ProfileLoop, Turn};
 use crate::tol;
 use crate::topo::{Body, BodyBuilder, EdgeId, FaceOrigin, FeatureId, Role, ShellId, VertexId};
 use crate::work::{Halt, Work};
@@ -19,8 +20,10 @@ use crate::work::{Halt, Work};
 ///
 /// The faces are `start` and `end`, the profile itself at both ends of a turn
 /// of less than 360°, and one face with the role `side[i]` for each edge of
-/// the profile off the axis, *i* being its [index](ProfileEdge::index). An
-/// edge on the axis makes no face. An arc from the axis to the axis, if it
+/// the profile off the axis, *i* being its [index](ProfileEdge::index).
+/// Neighbouring lines that lie at one height, or at one distance from the axis,
+/// within the resolution make one face with the lower index. An edge on the
+/// axis makes no face. An arc from the axis to the axis, if it
 /// does not make a whole sphere, makes two faces that share the role and have
 /// the ordinals 0 and 1 in the direction of the profile, because a face may
 /// reach only one pole of its surface (ADR 0038).
@@ -41,12 +44,11 @@ use crate::work::{Halt, Work};
 /// - [`PrimitiveError::CrossesAxis`] if the profile reaches x < 0.
 /// - [`PrimitiveError::TouchesAxis`] if it touches the axis other than along
 ///   a line. The solid would be pinched there.
-/// - [`PrimitiveError::EndsMeet`] if the two ends of the turn are, at a corner
-///   of the profile, one point to the kernel.
-/// - [`PrimitiveError::Geometry`] with
-///   [`GeomError::InvalidHalfAngle`](crate::geom::GeomError::InvalidHalfAngle)
-///   for a line that is almost, but not quite, parallel or at right angles to
-///   the axis, as for [`cone`](super::cone).
+/// - [`PrimitiveError::EndsMeet`] if the two ends of the turn are, at a point
+///   of the profile off the axis, one point to the kernel.
+/// - [`PrimitiveError::SlantedSide`] for a line that is almost, but not quite,
+///   parallel or at right angles to the axis, as [`cone`](super::cone) refuses
+///   it.
 /// - [`PrimitiveError::Topology`] if the body does not pass [`Body::check`],
 ///   which refuses some valid profiles; see [`extrude`](super::extrude).
 pub fn revolve(
@@ -71,7 +73,7 @@ pub(crate) fn revolve_within<E>(
         work.check()?;
         loops.push(strips(boundary.edges(), &sweep)?);
     }
-    sweep.check_ends(&loops)?;
+    sweep.check_ends(profile)?;
 
     let mut build = Build {
         b: BodyBuilder::new(),
@@ -157,16 +159,20 @@ impl Sweep {
         Ok(Frame::new(self.at(end, [r, z]), against, outwards)?)
     }
 
-    /// Checks that every corner of the profile off the axis has moved between
-    /// the ends of the turn, the short way round. At a corner that has not,
-    /// the two ends are one point and the body is closed or flat there.
-    fn check_ends(&self, loops: &[Vec<Strip>]) -> Result<(), PrimitiveError> {
+    /// Checks that every corner of the profile off the axis, and the point of
+    /// every arc that is nearest to the axis, has moved between the ends of the
+    /// turn, the short way round. At a point that has not, the two ends are one
+    /// point and the body is closed or flat there.
+    fn check_ends(&self, profile: &Profile) -> Result<(), PrimitiveError> {
         if self.full {
             return Ok(());
         }
         let chord = 2.0 * libm::sin(self.angle / 2.0);
-        let corners = loops.iter().flatten().map(|strip| strip.start[0]);
-        let nearest = corners.filter(|&r| r > 0.0).fold(f64::INFINITY, f64::min);
+        let edges = profile.loops().iter().flat_map(ProfileLoop::edges);
+        let nearest = edges
+            .flat_map(|edge| [edge.start().x.mm(), reach(edge).0[0]])
+            .filter(|&r| r > tol::LINEAR_RESOLUTION.mm())
+            .fold(f64::INFINITY, f64::min);
         let gap = Length::from_mm(nearest * chord);
         if gap <= tol::LINEAR_RESOLUTION {
             return Err(PrimitiveError::EndsMeet {
@@ -198,6 +204,32 @@ impl Strip {
     fn is_planar(&self) -> bool {
         matches!(self.surface, Some((Surface::Plane(_), _)))
     }
+
+    /// Whether `next`, which follows this strip, sweeps more of the same
+    /// plane or cylinder, or goes on along the axis.
+    fn continues_in(&self, next: &Self) -> bool {
+        match (&self.surface, &next.surface) {
+            (None, None) => (self.end[1] > self.start[1]) == (next.end[1] > next.start[1]),
+            (
+                Some((first @ (Surface::Plane(_) | Surface::Cylinder(_)), sense)),
+                Some((second, other)),
+            ) => {
+                let on = |surface: &Surface, strip: &Self| {
+                    [strip.start, strip.end].into_iter().all(|[r, z]| {
+                        let point = Point3::from_mm(r, 0.0, z);
+                        surface
+                            .project(point)
+                            .is_ok_and(|foot| foot.point.distance(point) <= tol::LINEAR_RESOLUTION)
+                    })
+                };
+                sense == other
+                    && first.coincidence(second) == Some(Sense::Same)
+                    && on(first, next)
+                    && on(second, self)
+            }
+            _ => false,
+        }
+    }
 }
 
 /// The strips of one loop of the profile. Checks that the loop lies on the
@@ -223,15 +255,21 @@ fn strips(edges: &[ProfileEdge], sweep: &Sweep) -> Result<Vec<Strip>, PrimitiveE
     };
     let mut strips = Vec::with_capacity(count);
     for (k, edge) in edges.iter().enumerate() {
-        let touches = |at: f64| PrimitiveError::TouchesAxis {
+        let touches = |at: f64, almost| PrimitiveError::TouchesAxis {
             height: Length::from_mm(at),
+            almost,
         };
         let ends = [edge.start(), edge.end()].map(|point| {
             let r = point.x.mm();
             [if on_axis(r) { 0.0 } else { r }, point.y.mm()]
         });
         if ends[0][0] == 0.0 && !along_axis(k) && !along_axis(k + count - 1) {
-            return Err(touches(ends[0][1]));
+            let before = &edges[(k + count - 1) % count];
+            let almost = [(before, before.start()), (edge, edge.end())]
+                .into_iter()
+                .find(|(line, _)| almost_upright(line))
+                .map(|(_, corner)| corner);
+            return Err(touches(ends[0][1], almost));
         }
         // The nearest point of an arc, if that is not one of its ends.
         let (nearest, _) = reach(edge);
@@ -239,7 +277,7 @@ fn strips(edges: &[ProfileEdge], sweep: &Sweep) -> Result<Vec<Strip>, PrimitiveE
             end[0] == 0.0 && libm::hypot(nearest[0] - end[0], nearest[1] - end[1]) <= resolution
         };
         if on_axis(nearest[0]) && !along_axis(k) && !ends.into_iter().any(is_end) {
-            return Err(touches(nearest[1]));
+            return Err(touches(nearest[1], None));
         }
         let strip = |start, end, curve, ordinal| -> Result<Strip, PrimitiveError> {
             Ok(Strip {
@@ -251,7 +289,7 @@ fn strips(edges: &[ProfileEdge], sweep: &Sweep) -> Result<Vec<Strip>, PrimitiveE
                 surface: if along_axis(k) {
                     None
                 } else {
-                    Some(surface(start, end, &curve)?)
+                    Some(surface(start, end, &curve).map_err(|error| slanted(edge, error))?)
                 },
             })
         };
@@ -289,7 +327,58 @@ fn strips(edges: &[ProfileEdge], sweep: &Sweep) -> Result<Vec<Strip>, PrimitiveE
             _ => strips.push(whole),
         }
     }
-    Ok(strips)
+    Ok(merged(strips))
+}
+
+/// Whether `edge` is a line so steep that the kernel has no cone for it.
+fn almost_upright(edge: &ProfileEdge) -> bool {
+    let (outwards, up) = (edge.end().x - edge.start().x, edge.end().y - edge.start().y);
+    matches!(edge.curve(), ProfileCurve::Line)
+        && libm::atan2(outwards.mm().abs(), up.mm().abs()) <= tol::MIN_SPANNING_ANGLE.radians()
+}
+
+/// `error` from the surface of `edge`, with the line that it is about.
+fn slanted(edge: &ProfileEdge, error: PrimitiveError) -> PrimitiveError {
+    match error {
+        PrimitiveError::Geometry(GeomError::InvalidHalfAngle { .. }) => {
+            PrimitiveError::SlantedSide {
+                index: edge.index(),
+                start: edge.start(),
+                end: edge.end(),
+                upright: almost_upright(edge),
+            }
+        }
+        other => other,
+    }
+}
+
+/// `strips` with one strip for each run of neighbouring lines on one surface.
+///
+/// The profile has merged the lines that run in one direction. Two lines that
+/// differ in theirs can still both be level, or both be upright, within the
+/// resolution. As in the profile, a strip belongs to a run if it is on the
+/// surface of the first one.
+///
+/// Two arcs stay apart whose centres are both on the axis within the
+/// resolution, but farther from each other: no one circle is both meridians.
+fn merged(mut strips: Vec<Strip>) -> Vec<Strip> {
+    // Begin where a run begins, so that none goes on over the start.
+    let count = strips.len();
+    let begins = |k: &usize| !strips[(k + count - 1) % count].continues_in(&strips[*k]);
+    if let Some(first) = (0..count).find(begins) {
+        strips.rotate_left(first);
+    }
+    let mut runs: Vec<Strip> = Vec::with_capacity(count);
+    for strip in strips {
+        match runs.last_mut() {
+            Some(run) if run.continues_in(&strip) => {
+                run.end = strip.end;
+                run.index = run.index.min(strip.index);
+            }
+            _ => runs.push(strip),
+        }
+    }
+    runs
 }
 
 /// The point of an edge with the lowest x, and its highest x.
@@ -435,7 +524,8 @@ fn shells(loops: &[Vec<Strip>]) -> Vec<Run> {
             (Some(first), Some(last)) => last.end[1] > first.start[1],
             _ => false,
         };
-        // Only the outer loop can reach the axis, so its runs are the first.
+        // The runs of a hole all go down. It has some if it is on the axis
+        // within the resolution, beside an outer loop that is there too.
         runs[first..].sort_by_key(|run| !goes_up(run));
     }
     runs

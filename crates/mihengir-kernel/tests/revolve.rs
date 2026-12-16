@@ -677,7 +677,7 @@ fn a_profile_must_lie_on_one_side_of_the_axis() {
             let error = error(outer, angle);
             assert_eq!(error.code(), "E_REVOLVE_TOUCHES_AXIS");
             assert!(
-                matches!(error, PrimitiveError::TouchesAxis { height } if (height.mm() - at).abs() < 1e-12),
+                matches!(error, PrimitiveError::TouchesAxis { height, almost: None } if (height.mm() - at).abs() < 1e-12),
                 "{error}"
             );
         }
@@ -754,6 +754,10 @@ fn the_angle_must_be_a_turn() {
             assert!((found - expected).abs() < 1e-12 * expected.max(1.0));
         }
     }
+    // So are they at the side of an arc that is nearer than its ends.
+    let ring = profile(circle(5.000_001_5, 0.0, 5.0), &[]);
+    let error = revolve(FEATURE, &ring, degrees(0.01)).unwrap_err();
+    assert_eq!(error.code(), "E_REVOLVE_ENDS_MEET");
     // 360° as a sum of parts may miss 2π by rounding.
     let third = Angle::from_radians(degrees(120.0).radians() * 3.0 + 1e-15);
     assert_eq!(revolve(FEATURE, &shape, third).unwrap().faces().count(), 4);
@@ -772,10 +776,121 @@ fn a_line_almost_along_or_across_the_axis_is_an_error() {
     for (top, rise) in [(5.0004, 0.0), (4.9996, 0.0), (5.0, 4e-4), (5.0, -4e-4)] {
         let error = shape(top, rise).unwrap_err();
         assert_eq!(error.code(), "E_INVALID_HALF_ANGLE", "{top}, {rise}");
+        let PrimitiveError::SlantedSide {
+            index,
+            start,
+            end,
+            upright,
+        } = error
+        else {
+            panic!("{error}");
+        };
+        let corner = Point2::from_mm(top, 5.0);
+        if rise == 0.0 {
+            assert_eq!((index, start, end), (1, Point2::from_mm(5.0, 0.0), corner));
+        } else {
+            let end_at = Point2::from_mm(0.0, 5.0 + rise);
+            assert_eq!((index, start, end), (2, corner, end_at));
+        }
+        assert_eq!(upright, rise == 0.0);
     }
     for (top, rise) in [(5.0 + 9e-7, 0.0), (5.0006, 0.0), (5.0, 9e-7), (5.0, 6e-4)] {
         assert_eq!(shape(top, rise).unwrap().faces().count(), 3);
     }
+}
+
+/// A corner almost on the axis leaves the other end of its line alone there.
+/// The error names the corner that is wrong, not only the one that is right.
+#[test]
+fn a_corner_almost_on_the_axis_is_named() {
+    for (outer, at, off) in [
+        (
+            polygon(&[[1e-5, 0.0], [5.0, 0.0], [5.0, 5.0], [0.0, 5.0]]),
+            5.0,
+            0.0,
+        ),
+        (
+            polygon(&[[0.0, 0.0], [5.0, 0.0], [5.0, 5.0], [1e-5, 5.0]]),
+            0.0,
+            5.0,
+        ),
+    ] {
+        let error = revolve(FEATURE, &profile(outer, &[]), degrees(360.0)).unwrap_err();
+        let PrimitiveError::TouchesAxis { height, almost } = error else {
+            panic!("{error}");
+        };
+        assert_eq!((height, almost), (MM(at), Some(Point2::from_mm(1e-5, off))));
+        let text = format!("the corner (0.00001 mm, {off} mm) beside it is almost on the axis");
+        assert!(error.to_string().contains(&text), "{error}");
+    }
+}
+
+/// Lines that differ in direction, but are both level or both upright within
+/// the resolution, sweep one face: two would lie on one surface, and a boolean
+/// would drop the name of one.
+#[test]
+fn neighbours_on_one_surface_are_one_face() {
+    let disc = [
+        [0.0, 0.0],
+        [5.0, 0.0],
+        [10.0, 9e-7],
+        [10.0, 5.0],
+        [0.0, 5.0],
+    ];
+    let wall = [
+        [0.0, 0.0],
+        [8.0, 0.0],
+        [8.0 + 9e-7, 5.0],
+        [8.0, 10.0],
+        [0.0, 10.0],
+    ];
+    let axis = [
+        [0.0, 0.0],
+        [8.0, 0.0],
+        [8.0, 10.0],
+        [0.0, 10.0],
+        [9e-7, 5.0],
+    ];
+    let names = |shape: &Profile, angle: f64| {
+        let body = revolve(FEATURE, shape, degrees(angle)).unwrap();
+        body.check().unwrap();
+        faces(&body).join(", ")
+    };
+    for (outline, full) in [
+        (disc, "side[0] plane, side[2] cylinder, side[3] plane"),
+        (wall, "side[0] plane, side[1] cylinder, side[3] plane"),
+        (axis, "side[0] plane, side[1] cylinder, side[2] plane"),
+    ] {
+        // Also where the loop starts in the middle of the run.
+        for first in 0..outline.len() {
+            let mut points = outline;
+            points.rotate_left(first);
+            let shape = profile(polygon(&points), &[]);
+            turned_roughly(&shape);
+            let names = names(&shape, 360.0);
+            assert_eq!(names.split(", ").count(), 3, "{names}");
+            if first == 0 {
+                assert_eq!(names, full);
+            }
+            let part = revolve(FEATURE, &shape, degrees(90.0)).unwrap();
+            assert_eq!(part.faces().count(), 5);
+        }
+    }
+}
+
+/// A hole that is on the axis within the resolution, beside an outer loop that
+/// is there too: the wall between them is nothing to the kernel. A full turn
+/// makes the void; the caps of a partial one would touch themselves.
+#[test]
+fn a_hole_on_the_axis_is_a_void_or_an_error() {
+    let shape = profile(
+        rectangle([-9e-7, 0.0], [5.0, 5.0]),
+        &[rectangle([9e-7, 1.0], [2.0, 2.0])],
+    );
+    let body = turned_roughly(&shape);
+    assert_eq!(body.shells().count(), 2);
+    let error = revolve(FEATURE, &shape, degrees(90.0)).unwrap_err();
+    assert_eq!(error.code(), "E_TRIANGULATION_FAILED");
 }
 
 /// The volume and area of `body`, zero if it is empty.
@@ -1001,6 +1116,167 @@ fn closed_tangent_edges_that_booleans_refuse() {
     );
     let body = turned(&profile(flange, &[]), 360.0);
     refused(&body, &rod(2.0, 40.0, [18.0, 0.0, -5.0]), 16.0 * PI);
+}
+
+/// Parts whose arc ends on the axis with its centre elsewhere: a bullet, a
+/// light bulb, a bottle with a punt and a dish with a dimple.
+fn parts_with_an_arc_to_the_axis() -> [(&'static str, Profile); 4] {
+    let bullet = path(
+        [0.0, 0.0],
+        &[
+            line(5.0, 0.0),
+            arc(
+                [0.0, 11.0],
+                arc_centre([5.0, 0.0], [4.0, 5.0], [0.0, 11.0]),
+                CCW,
+            ),
+            line(0.0, 0.0),
+        ],
+    );
+    let bulb = path(
+        [0.0, 0.0],
+        &[
+            line(6.0, 0.0),
+            line(6.0, 12.0),
+            arc(
+                [0.0, 45.0],
+                arc_centre([6.0, 12.0], [15.0, 30.0], [0.0, 45.0]),
+                CCW,
+            ),
+            line(0.0, 0.0),
+        ],
+    );
+    let bottle = path(
+        [0.0, 6.0],
+        &[
+            arc(
+                [14.0, 0.0],
+                arc_centre([0.0, 6.0], [8.0, 4.0], [14.0, 0.0]),
+                CW,
+            ),
+            line(15.0, 0.0),
+            line(15.0, 40.0),
+            line(5.0, 50.0),
+            line(5.0, 60.0),
+            line(0.0, 60.0),
+            line(0.0, 6.0),
+        ],
+    );
+    let dish = path(
+        [0.0, 0.0],
+        &[
+            line(20.0, 0.0),
+            line(20.0, 8.0),
+            arc(
+                [0.0, 5.0],
+                arc_centre([20.0, 8.0], [9.0, 3.0], [0.0, 5.0]),
+                CW,
+            ),
+            line(0.0, 0.0),
+        ],
+    );
+    [
+        ("bullet", bullet),
+        ("bulb", bulb),
+        ("bottle", bottle),
+        ("dish", dish),
+    ]
+    .map(|(name, outer)| (name, profile(outer, &[])))
+}
+
+/// The centre of the circle through three points.
+fn arc_centre([ax, ay]: [f64; 2], [bx, by]: [f64; 2], [cx, cy]: [f64; 2]) -> [f64; 2] {
+    let ([bx, by], [cx, cy]) = ([bx - ax, by - ay], [cx - ax, cy - ay]);
+    let (b, c) = (bx * bx + by * by, cx * cx + cy * cy);
+    let twice = 2.0 * (bx * cy - by * cx);
+    [
+        ax + (cy * b - by * c) / twice,
+        ay + (bx * c - cx * b) / twice,
+    ]
+}
+
+/// The face on such an arc reaches a pole of its surface, where the boolean
+/// must end its seam.
+#[test]
+fn booleans_of_parts_with_an_arc_to_the_axis() {
+    // The arc of each part as a height over the distance from the axis: three
+    // points on it, the side of its centre on which it lies there, and the
+    // height of the level face opposite.
+    let arcs = [
+        ([5.0, 0.0], [4.0, 5.0], [0.0, 11.0], 1.0, 0.0),
+        ([6.0, 12.0], [15.0, 30.0], [0.0, 45.0], 1.0, 0.0),
+        ([0.0, 6.0], [8.0, 4.0], [14.0, 0.0], 1.0, 60.0),
+        ([20.0, 8.0], [9.0, 3.0], [0.0, 5.0], -1.0, 0.0),
+    ];
+    for ((name, shape), (a, b, c, side, level)) in
+        parts_with_an_arc_to_the_axis().into_iter().zip(arcs)
+    {
+        println!("{name}");
+        let body = turned(&shape, 360.0);
+        check_booleans(&body, &block([2.0; 3], [50.0, 0.0, 0.0]), 0.0);
+        // A drill beside the axis, through the arc: the height of the part
+        // over the disc of the drill, by the rules of Simpson and, around the
+        // disc, of the trapezium.
+        let [x, z] = arc_centre(a, b, c);
+        let squared = (a[0] - x) * (a[0] - x) + (a[1] - z) * (a[1] - z);
+        let tall = |r: f64| (z + side * libm::sqrt(squared - (r - x) * (r - x)) - level).abs();
+        let (away, radius) = (2.0, 0.8);
+        let (rings, turns) = (200_u32, 64_u32);
+        let mut both = 0.0;
+        for k in 0..=rings {
+            let weight = match k {
+                0 => 1.0,
+                k if k == rings => 1.0,
+                k if k % 2 == 1 => 4.0,
+                _ => 2.0,
+            };
+            let rho = radius * f64::from(k) / f64::from(rings);
+            let around: f64 = (0..turns)
+                .map(|t| {
+                    let angle = TAU * f64::from(t) / f64::from(turns);
+                    tall(libm::hypot(
+                        away + rho * libm::cos(angle),
+                        rho * libm::sin(angle),
+                    ))
+                })
+                .sum();
+            both += weight * rho * around;
+        }
+        both *= radius / f64::from(rings) / 3.0 * TAU / f64::from(turns);
+        check_booleans(&body, &rod(radius, 100.0, [away, 0.0, -20.0]), both);
+    }
+}
+
+/// Booleans refuse a body with an arc from the axis to the axis, whatever the
+/// tool. They join its two halves, and no face may reach two poles. A refusal
+/// is an error with a code, never a wrong body; whoever lifts the limit puts
+/// [`check_booleans`] here, with no common volume.
+#[test]
+fn arcs_from_axis_to_axis_that_booleans_refuse() {
+    let far = block([2.0; 3], [50.0, 0.0, 0.0]);
+    let half_disc = path(
+        [0.0, -5.0],
+        &[arc([0.0, 5.0], [0.0, 0.0], CCW), line(0.0, -5.0)],
+    );
+    let lemon = path(
+        [0.0, -8.0],
+        &[arc([0.0, 8.0], [-6.0, 0.0], CCW), line(0.0, -8.0)],
+    );
+    for (outer, angle) in [
+        (&half_disc, 180.0),
+        (&half_disc, 60.0),
+        (&lemon, 360.0),
+        (&lemon, 60.0),
+    ] {
+        let body = turned(&profile(outer.clone(), &[]), angle);
+        for op in [BooleanOp::Union, BooleanOp::Difference] {
+            let error = boolean(&body, &far, op).unwrap_err();
+            assert_eq!(error.code(), "E_BOOLEAN_UNVERIFIED");
+        }
+    }
+    // A whole ball has one face and works.
+    let ball = turned(&profile(half_disc, &[]), 360.0);
+    check_booleans(&ball, &far, 0.0);
 }
 
 /// Booleans refuse a partial turn with the tip of a cone on the axis, as they

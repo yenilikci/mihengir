@@ -604,8 +604,8 @@ pub static CODES: &[CodeInfo] = &[
     entry(
         "E_MISORIENTED_SHELL",
         "shell faces the wrong way",
-        "The faces of a shell point into the material, or the shell encloses no volume.",
-        CHECK_BODY,
+        "The faces of a shell point into the material, or the shell encloses no volume. A solid that is much too thin to tell its inside from its outside gives this error too, such as a sketch on the axis that is revolved by less than about 0.0001°.",
+        "Give the solid more thickness, or revolve by a larger angle. If neither is the reason and you built the body through the Rust topology API, turn the faces round. Otherwise report it with the input that caused it.",
     ),
     entry(
         "E_NESTED_HOLES",
@@ -844,7 +844,7 @@ pub static CODES: &[CodeInfo] = &[
     entry(
         "E_REVOLVE_ENDS_MEET",
         "start and end of the turn meet",
-        "The angle is so close to 0° or to 360° that the start and the end of the turn are the same within the linear resolution of 1e-6 mm, at the corner of the sketch that is nearest to the axis.",
+        "The angle is so close to 0° or to 360° that the start and the end of the turn are the same within the linear resolution of 1e-6 mm, at the point of the sketch off the axis that is nearest to the axis.",
         "Leave out the angle for a full turn, or leave a wider gap.",
     ),
     entry(

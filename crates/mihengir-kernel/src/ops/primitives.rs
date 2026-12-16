@@ -6,6 +6,7 @@ use crate::geom::{
     Circle, Cone, Curve, Cylinder, GeomError, Line, Plane, Sense, Sphere, Surface, Torus,
 };
 use crate::math::{Angle, Frame, Length, MathError, Point3, UnitVector3, Vector3};
+use crate::profile::Point2;
 use crate::tol;
 use crate::topo::{
     Body, BodyBuilder, EdgeId, FaceOrigin, FeatureId, ParamRange, Role, TopoError, VertexId,
@@ -55,7 +56,7 @@ pub enum PrimitiveError {
         /// The angle given.
         angle: Angle,
     },
-    /// A turn so close to 0° or to 360° that a corner of the profile is at
+    /// A turn so close to 0° or to 360° that a point of the profile is at
     /// both of its ends within [`tol::LINEAR_RESOLUTION`].
     #[error(
         "the two ends of a turn by {}° meet: they are {gap} apart at {radius} from the axis",
@@ -64,7 +65,7 @@ pub enum PrimitiveError {
     EndsMeet {
         /// The angle given.
         angle: Angle,
-        /// The distance from the axis of the corner nearest to it.
+        /// The distance from the axis of the point nearest to it.
         radius: Length,
         /// How far apart the ends are there.
         gap: Length,
@@ -82,10 +83,31 @@ pub enum PrimitiveError {
     /// A profile that touches the axis it turns about other than along a
     /// line: at a corner, or with the side of an arc. The solid would be
     /// pinched there.
-    #[error("the profile touches the axis x = 0 only at the point y = {height}")]
+    #[error("the profile touches the axis x = 0 only at the point y = {height}{}", beside(.almost.as_ref()))]
     TouchesAxis {
         /// The y of the point.
         height: Length,
+        /// The other end of a line from that point that is almost on the axis:
+        /// nearly always a wrong digit.
+        almost: Option<Point2>,
+    },
+    /// A line of a profile that is almost, but not quite, parallel or at right
+    /// angles to the axis it turns about, so that [`Cone::new`] refuses what it
+    /// sweeps.
+    #[error(
+        "side[{index}] of the profile, from {start} to {end}, is almost {}, but not quite: {}",
+        if *.upright { "upright" } else { "level" },
+        if *.upright { "give both ends the same x" } else { "give both ends the same y" }
+    )]
+    SlantedSide {
+        /// The [index](crate::profile::ProfileEdge::index) of the line.
+        index: u32,
+        /// Where it starts.
+        start: Point2,
+        /// Where it ends.
+        end: Point2,
+        /// Whether it is almost parallel to the axis.
+        upright: bool,
     },
     /// The geometry rejected the parameters, as a torus that is not a ring
     /// torus or a cone too steep or too flat for [`Cone::new`].
@@ -97,6 +119,13 @@ pub enum PrimitiveError {
     /// A frame or direction could not be formed.
     #[error(transparent)]
     Math(#[from] MathError),
+}
+
+/// What [`PrimitiveError::TouchesAxis`] says about a corner beside the axis.
+fn beside(corner: Option<&Point2>) -> String {
+    corner.map_or_else(String::new, |corner| {
+        format!("; the corner {corner} beside it is almost on the axis, but not quite")
+    })
 }
 
 impl PrimitiveError {
@@ -111,6 +140,7 @@ impl PrimitiveError {
             Self::EndsMeet { .. } => "E_REVOLVE_ENDS_MEET",
             Self::CrossesAxis { .. } => "E_REVOLVE_CROSSES_AXIS",
             Self::TouchesAxis { .. } => "E_REVOLVE_TOUCHES_AXIS",
+            Self::SlantedSide { .. } => "E_INVALID_HALF_ANGLE",
             Self::Geometry(error) => error.code(),
             Self::Topology(error) => error.code(),
             Self::Math(error) => error.code(),
