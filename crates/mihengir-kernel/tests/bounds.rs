@@ -7,6 +7,7 @@ use mihengir_kernel::boolean::{BooleanOp, boolean};
 use mihengir_kernel::math::{Angle, Length, Point3, RigidTransform, UnitVector3, Vector3};
 use mihengir_kernel::mesh::{TessellationSettings, tessellate};
 use mihengir_kernel::ops;
+use mihengir_kernel::profile::{Profile, Segment, Sketch, SketchLoop, Turn};
 use mihengir_kernel::props::{PropsError, bounding_box, bounding_box_while};
 use mihengir_kernel::tol::{self, ChordDeviation};
 use mihengir_kernel::topo::{Body, BodyBuilder, FeatureId};
@@ -42,6 +43,42 @@ fn sphere(radius: f64) -> Fallible<Body> {
 
 fn torus(major: f64, minor: f64) -> Fallible<Body> {
     Ok(ops::torus(FeatureId::new(5), mm(major), mm(minor))?)
+}
+
+/// A bulge of the radius `bulge` between two discs of the radius `end`, with
+/// its middle 10 mm above the bottom. The circle of the bulge has its centre
+/// beyond the axis.
+fn barrel(end: f64, bulge: f64, degrees: f64) -> Fallible<Body> {
+    let half = if end == 0.0 { bulge / 2.0 } else { 10.0 };
+    let centre = end - libm::sqrt(bulge * bulge - half * half);
+    let [low, high] = [10.0 - half, 10.0 + half];
+    let line = |x: f64, y: f64| Segment::Line { end: [x, y].into() };
+    let mut segments = vec![Segment::Arc {
+        end: [end, high].into(),
+        centre: [centre, 10.0].into(),
+        turn: Turn::CounterClockwise,
+    }];
+    if end > 0.0 {
+        segments.push(line(0.0, high));
+    }
+    segments.push(line(0.0, low));
+    if end > 0.0 {
+        segments.push(line(end, low));
+    }
+    let outer = SketchLoop::Path {
+        start: [end, low].into(),
+        segments,
+    };
+    let sketch = Sketch {
+        outer,
+        holes: Vec::new(),
+    };
+    let profile = Profile::new(&sketch)?;
+    Ok(ops::revolve(
+        FeatureId::new(1),
+        &profile,
+        Angle::from_degrees(degrees),
+    )?)
 }
 
 fn moved(body: &Body, x: f64, y: f64, z: f64) -> Body {
@@ -175,6 +212,77 @@ fn a_torus_turned_about_its_own_axis_keeps_its_height() -> Fallible {
     exact(&ring.transformed(RigidTransform::from_rows(rows)?), 2)
 }
 
+/// A disc of the radius 8 mm under an arc that has its highest point 5 mm up
+/// at 3 mm from the axis, where its centre is, and ends on the axis 4 mm up.
+fn bowl(degrees: f64) -> Fallible<Body> {
+    let line = |x: f64, y: f64| Segment::Line { end: [x, y].into() };
+    let arc = Segment::Arc {
+        end: [0.0, 4.0].into(),
+        centre: [3.0, 0.0].into(),
+        turn: Turn::CounterClockwise,
+    };
+    let outer = SketchLoop::Path {
+        start: [0.0, 0.0].into(),
+        segments: vec![line(8.0, 0.0), arc, line(0.0, 0.0)],
+    };
+    let profile = Profile::new(&Sketch {
+        outer,
+        holes: Vec::new(),
+    })?;
+    let angle = Angle::from_degrees(degrees);
+    Ok(ops::revolve(FeatureId::new(1), &profile, angle)?)
+}
+
+/// As for a torus, also where the circle that turns meets the axis: a pose
+/// whose axis is a coordinate axis only up to rounding has the box of the pose
+/// where it is one. The centre of the circle is on either side of the axis.
+#[test]
+fn a_turned_arc_keeps_its_box_when_the_axis_is_rounded() -> Fallible {
+    for degrees in [360.0, 90.0, 200.0] {
+        for (body, height) in [(bowl(degrees)?, 5.0), (barrel(5.0, 20.0, degrees)?, 20.0)] {
+            let upright = bounding_box(&body)?.value;
+            let (min, max) = (upright.min.to_mm_dvec3(), upright.max.to_mm_dvec3());
+            assert!(
+                (max.z - height).abs() <= 1e-12 && min.z.abs() <= 1e-12,
+                "{max}"
+            );
+            let same = |body: &Body, min: DVec3, max: DVec3| -> Fallible {
+                let found = bounding_box(body)?;
+                let (low, high) = (found.value.min, found.value.max);
+                assert!(
+                    low.to_mm_dvec3().distance(min) <= 1e-12,
+                    "{low:?}, not {min}"
+                );
+                assert!(
+                    high.to_mm_dvec3().distance(max) <= 1e-12,
+                    "{high:?}, not {max}"
+                );
+                assert!(found.error.mm() <= 1e-12, "{:?}", found.error);
+                Ok(())
+            };
+            for step in 0..=72 {
+                let there = f64::from(step) * 5.0;
+                for axis in [UnitVector3::X, UnitVector3::Y] {
+                    let back = turned(&turned(&body, axis, there), axis, -there);
+                    same(&back, min, max)?;
+                }
+                // Lying down: y becomes z, and z becomes -y.
+                let lying = turned(
+                    &turned(&body, UnitVector3::X, there),
+                    UnitVector3::X,
+                    90.0 - there,
+                );
+                same(
+                    &lying,
+                    DVec3::new(min.x, -max.z, min.y),
+                    DVec3::new(max.x, -min.z, max.y),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn an_interrupted_box_is_the_error_of_the_check() -> Fallible {
     #[derive(Debug, PartialEq)]
@@ -274,10 +382,10 @@ fn an_empty_body_has_no_box() -> Fallible {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(8))]
 
-    /// Any primitive, anywhere, also after a cut.
+    /// Any primitive and turned arc, anywhere, also after a cut.
     #[test]
     fn no_part_of_a_body_lies_outside_its_box(
-        kind in 0..4,
+        kind in 0..8,
         size in 1.0..8.0_f64,
         angles in prop::array::uniform3(-180.0..180.0_f64),
         offset in prop::array::uniform3(-3.0..3.0_f64),
@@ -286,7 +394,11 @@ proptest! {
             0 => cylinder(size, 5.0),
             1 => cone(size, 0.5, 5.0),
             2 => sphere(size),
-            _ => torus(size + 2.0, 1.5),
+            3 => torus(size + 2.0, 1.5),
+            4 => barrel(size, 20.0, 360.0),
+            5 => barrel(size, 20.0, 130.0),
+            6 => bowl(360.0),
+            _ => barrel(0.0, size, 360.0),
         }.unwrap();
         let body = turned(&body, UnitVector3::X, angles[0]);
         let body = turned(&body, UnitVector3::Y, angles[1]);

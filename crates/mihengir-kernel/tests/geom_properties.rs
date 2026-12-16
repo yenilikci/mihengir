@@ -369,6 +369,47 @@ proptest! {
         prop_assert!((from_revolution - from_torus).abs() <= tol::LINEAR_RESOLUTION);
     }
 
+    /// The surface crosses itself on the axis if the circle does.
+    #[test]
+    fn projection_finds_the_nearest_point_of_a_turned_meridian_circle(
+        frame in frame(),
+        away in -20.0..20.0_f64,
+        radius in 1.0..15.0_f64,
+        // How far the plane of the circle is beside the axis.
+        beside in prop_oneof![Just(0.0), 1e-10..2e-6_f64],
+        probe in prop::array::uniform3(-30.0..30.0_f64),
+    ) {
+        let to_world = frame.to_world();
+        let meridian = Frame::new(
+            to_world.transform_point(Point3::from_mm(away, beside, 0.0)),
+            -frame.y_axis(),
+            frame.x_axis(),
+        ).map_err(fail)?;
+        let circle = Circle::new(meridian, mm(radius)).map_err(fail)?;
+        let axis = Line::new(frame.origin(), frame.z_axis());
+        let revolution = Revolution::new(Curve::Circle(circle), axis).map_err(fail)?;
+        let p = to_world.transform_point(Point3::from_mm(probe[0], probe[1], probe[2]));
+        let found = revolution.project(p).map_err(fail)?;
+        let on = revolution.point(found.u, found.v);
+        prop_assert!(on.distance(found.point) <= tol::CLOSED_FORM_ACCURACY);
+        // The distance from the two circles in the half plane through the
+        // point, worked out apart from the kernel.
+        let r = libm::hypot(probe[0], probe[1]);
+        let gap = |side: f64| (libm::hypot(side * r - away, probe[2]) - radius).abs();
+        let nearest = gap(1.0).min(gap(-1.0));
+        // Beside the axis the circle turns about it at that distance, so the
+        // surface is off by no more.
+        let slack = tol::CLOSED_FORM_ACCURACY.mm() + beside;
+        prop_assert!((found.point.distance(p).mm() - nearest).abs() <= slack);
+        // No point of the surface is nearer than the one found.
+        for k in 0..2000 {
+            let v = TAU * f64::from(k) / 2000.0;
+            let away = libm::hypot(away + radius * libm::cos(v), beside);
+            let there = libm::hypot(away - r, radius * libm::sin(v) - probe[2]);
+            prop_assert!(found.point.distance(p).mm() <= there + tol::CLOSED_FORM_ACCURACY.mm());
+        }
+    }
+
     #[test]
     fn revolution_of_a_line_is_a_cone_or_a_cylinder(
         frame in frame(),

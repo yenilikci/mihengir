@@ -1,8 +1,10 @@
-//! The builtins that draw sketches and make solids of them (ADR 0036).
+//! The builtins that draw sketches and make solids of them (ADR 0036,
+//! ADR 0038).
 
 use core::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
+use mihengir_kernel::math::Angle;
 use mihengir_kernel::model::Operation;
 use mihengir_kernel::profile::{Point2, Segment, Sketch, SketchLoop, Turn};
 use mihengir_kernel::tol;
@@ -347,6 +349,23 @@ pub(crate) fn extrude<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
             height,
         },
         Some([0.0, 0.0, -height.mm() / 2.0]),
+    )
+}
+
+/// The solid stays at the heights of the sketch. To centre it, the kernel
+/// would have to measure the sketch, and a part that is drawn from its foot
+/// up would no longer stand where it is drawn.
+pub(crate) fn revolve<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
+    let sketch = call.sketch("sketch")?;
+    let angle = Angle::from_degrees(call.angle("angle")?);
+    primitive(
+        call,
+        |feature| Operation::Revolve {
+            feature,
+            sketch,
+            angle,
+        },
+        None,
     )
 }
 

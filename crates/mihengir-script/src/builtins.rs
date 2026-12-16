@@ -21,8 +21,8 @@ type Result<T> = std::result::Result<T, Diagnostic>;
 
 // Primitives.
 
-/// Adds a primitive or an extrusion, moved down by half its height `down` if the kernel's own
-/// does not lie centred on the origin.
+/// Adds a primitive or a solid from a sketch, moved by `offset` if the script
+/// has it at another place than the kernel.
 pub(crate) fn primitive<'v>(
     call: &Call<'_, 'v>,
     operation: impl FnOnce(FeatureId) -> Operation,

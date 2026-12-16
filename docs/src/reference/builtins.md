@@ -164,6 +164,19 @@ The solid with the sketch as its section and height `h` along z, centred on z = 
 extrude(rectangle(40*mm, 20*mm) - circle(d=8*mm), 4*mm)
 ```
 
+## `revolve(sketch, angle=360)`
+
+The solid that the sketch sweeps around the z axis. Its x is the distance from the axis, never negative, and its y is the height z. A smaller `angle` starts at +x and goes counterclockwise. Returns: solid.
+
+| Parameter | Takes | Default |
+|---|---|---|
+| `sketch` | sketch | required |
+| `angle` | angle | 360 |
+
+```python
+revolve(outline([(0, 0), (9*mm, 0), (4*mm, 20*mm), (0, 20*mm)]))
+```
+
 ## `sketch.move(x=0, y=0)`
 
 A copy moved by these distances. Returns: sketch.

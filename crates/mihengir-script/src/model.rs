@@ -7,8 +7,10 @@ use std::time::Duration;
 use mihengir_kernel::boolean::BooleanOp;
 use mihengir_kernel::math::Length;
 use mihengir_kernel::model::{
-    self, Budgets, CancelToken, Clock, EvalError, EvalOptions, Evaluator, Graph, NodeKey, Operation,
+    self, Budgets, CancelToken, Clock, EvalError, EvalOptions, Evaluator, Graph, NodeError,
+    NodeKey, Operation,
 };
+use mihengir_kernel::ops::PrimitiveError;
 use mihengir_kernel::props::{
     Bounded, BoundingBox, MassProperties, PropsError, bounding_box_while, mass_properties,
 };
@@ -482,6 +484,15 @@ pub(crate) fn failures(
         .filter(|failure| reported.insert(failure.node))
         .map(|failure| {
             let diagnostic = Diagnostic::error(failure.error.code(), &failure.error);
+            let diagnostic = match failure.error {
+                NodeError::Primitive(PrimitiveError::CrossesAxis { .. }) => diagnostic.with_hint(
+                    "draw only the half of the section with x >= 0; for a ring, move the sketch out with `sketch.move(x=…)`",
+                ),
+                NodeError::Primitive(PrimitiveError::TouchesAxis { .. }) => diagnostic.with_hint(
+                    "draw a line along the axis x = 0 where the solid is full, or keep the sketch away from it",
+                ),
+                _ => diagnostic,
+            };
             match spans.get(&failure.node) {
                 Some(span) => diagnostic.with_span(span.clone()),
                 None => diagnostic,

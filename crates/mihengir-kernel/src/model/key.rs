@@ -35,13 +35,14 @@ const DOMAIN: &[u8; 13] = b"mihengir node";
 /// | 4 | sphere | feature, radius |
 /// | 5 | torus | feature, major radius, minor radius |
 /// | 6 | extrude | feature, height, sketch |
+/// | 7 | revolve | feature, angle, sketch |
 /// | 16 | transform | input, the 3 × 4 matrix by rows |
 /// | 32 | union | first, second |
 /// | 33 | difference | first, second |
 /// | 34 | intersection | first, second |
 ///
 /// A feature id is a `u64` and a number an IEEE 754 `f64`, both
-/// little-endian; lengths are in millimetres; an input is the 32 bytes of
+/// little-endian; lengths are in millimetres and angles in radians; an input is the 32 bytes of
 /// its key. A sketch is the number of its loops, a `u64`, and then each loop,
 /// the outer one first:
 ///
@@ -85,6 +86,17 @@ impl NodeKey {
                     .tag(6)
                     .feature(feature)
                     .lengths(&[height])
+                    .sketch(sketch);
+            }
+            Operation::Revolve {
+                feature,
+                ref sketch,
+                angle,
+            } => {
+                encoder
+                    .tag(7)
+                    .feature(feature)
+                    .bytes(&angle.radians().to_le_bytes())
                     .sketch(sketch);
             }
             Operation::Cuboid { feature, x, y, z } => {
@@ -223,7 +235,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    use crate::math::{RigidTransform, Vector3};
+    use crate::math::{Angle, RigidTransform, Vector3};
     use crate::topo::FeatureId;
 
     /// Every operation, with parameters that differ from each other.
@@ -295,6 +307,17 @@ mod tests {
             }),
             height: mm(3.0),
         });
+        all.push(Operation::Revolve {
+            feature,
+            sketch: Arc::new(Sketch {
+                outer: SketchLoop::Circle {
+                    centre: Point2::from_mm(2.0, 1.0),
+                    radius: mm(1.5),
+                },
+                holes: Vec::new(),
+            }),
+            angle: Angle::from_radians(3.0),
+        });
         all
     }
 
@@ -350,6 +373,16 @@ mod tests {
                     &[1],
                     &[0],
                     &[one, two, tenth].concat(),
+                ],
+            ),
+            documented(
+                7,
+                &[
+                    &feature,
+                    &three,
+                    &[1, 0, 0, 0, 0, 0, 0, 0],
+                    &[0],
+                    &[two, one, half].concat(),
                 ],
             ),
         ];

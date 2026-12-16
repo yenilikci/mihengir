@@ -1,12 +1,12 @@
 //! Surfaces swept by a curve: extrusions and revolutions.
 
-use core::f64::consts::TAU;
+use core::f64::consts::{PI, TAU};
 
 use glam::{DVec2, DVec3};
 
 use super::curve::{closest_on_ellipse, segment_start};
 use super::{
-    Curve, Domain, GeomError, Line, ParametricCurve, ParametricSurface, SurfaceProjection,
+    Circle, Curve, Domain, GeomError, Line, ParametricCurve, ParametricSurface, SurfaceProjection,
     direction_of, distance_to_line, parallel, rotate, signed_angle,
 };
 use crate::math::{Frame, Point3, RigidTransform, UnitVector3, Vector3};
@@ -222,8 +222,14 @@ const MAX_REFINEMENT_DEPTH: u32 = 20;
 /// Turning a generatrix point into the half-plane of the projected point
 /// leaves a one-dimensional problem: the closest point, in that half-plane,
 /// to the meridian profile of the generatrix, its distance from the axis
-/// against its height along it. The profile is not a conic in general and
-/// can fold back on itself, so the projection searches it:
+/// against its height along it.
+///
+/// For a circle in a plane through the axis, as an arc of a revolved profile
+/// sweeps it, the plane through the axis and the point cuts the surface in two
+/// circles, and the closest point is in closed form.
+///
+/// In general the profile is not a conic and can fold back on itself, so the
+/// projection searches it:
 ///
 /// 1. Sample each smooth piece of the generatrix (a line, circle or
 ///    ellipse, or one polyline segment) at 32 evenly spaced parameters.
@@ -315,6 +321,67 @@ impl Revolution {
         let offset = point - self.axis.origin().to_mm_dvec3();
         let height = offset.dot(a);
         DVec2::new((offset - a * height).length(), height)
+    }
+
+    /// The generatrix if it is a circle in a plane through the axis, with the
+    /// unit vector *e* across the axis in that plane. A revolved profile has
+    /// its arcs there.
+    ///
+    /// No point of the circle is farther than [`tol::CLOSED_FORM_ACCURACY`]
+    /// from that plane, so that what holds in the plane is as exact as any
+    /// closed form. A circle beside it goes the general way.
+    pub(crate) fn axial_circle(&self) -> Option<(&Circle, DVec3)> {
+        let Curve::Circle(circle) = &self.generatrix else {
+            return None;
+        };
+        let normal = circle.frame().z_axis();
+        let offset = circle.frame().origin() - self.axis.origin();
+        let tilt = normal.dot(self.axis.direction()).abs();
+        // From the axis origin to the farthest height of the circle.
+        let reach = offset.length() + circle.radius();
+        let axial = offset.dot(normal).abs() + reach * tilt <= tol::CLOSED_FORM_ACCURACY;
+        let across = normal
+            .to_dvec3()
+            .cross(self.axis.direction().to_dvec3())
+            .normalize();
+        axial.then_some((circle, across))
+    }
+
+    /// The projection of `point` onto the surface of an
+    /// [`axial_circle`](Self::axial_circle). Signed distances from the axis
+    /// along the vector *e* turned by *u* place the circle at one side only,
+    /// so the circle at the point's own angle and the one at the opposite
+    /// angle are the two to compare, as for the nappes of a cone.
+    fn project_onto_circle(&self, circle: &Circle, e: DVec3, point: Point3) -> SurfaceProjection {
+        let axis = self.axis.direction().to_dvec3();
+        let origin = self.axis.origin().to_mm_dvec3();
+        let offset = point.to_mm_dvec3() - origin;
+        let flat = offset - axis * offset.dot(axis);
+        let angle = signed_angle(e, flat, axis);
+        let radius = flat.length();
+        let frame = circle.frame();
+        let centre = frame.origin().to_mm_dvec3() - origin;
+        let (major, rise) = (centre.dot(e), (offset - centre).dot(axis));
+        let foot = |signed: f64| {
+            let towards = e * (signed - major) + axis * rise;
+            let v = libm::atan2(
+                towards.dot(frame.y_axis().to_dvec3()),
+                towards.dot(frame.x_axis().to_dvec3()),
+            );
+            ((towards.length() - circle.radius().mm()).abs(), v)
+        };
+        let ((near_gap, near_v), (far_gap, far_v)) = (foot(radius), foot(-radius));
+        let (u, v) = if far_gap < near_gap {
+            (angle + PI, far_v)
+        } else {
+            (angle, near_v)
+        };
+        let (u, v) = (Domain::TURN.wrap(u), Domain::TURN.wrap(v));
+        SurfaceProjection {
+            u,
+            v,
+            point: self.point(u, v),
+        }
     }
 
     /// The smooth pieces of the generatrix to search for the point closest
@@ -500,7 +567,8 @@ impl ParametricSurface for Revolution {
 
     /// See the [type documentation](Self#projection). Of equally close
     /// points the one with the lowest generatrix parameter wins, among
-    /// those the search finds; from a point on the axis, `u = 0`.
+    /// those the search finds; on a circle in a plane through the axis, the
+    /// one at the point's own angle. From a point on the axis, `u = 0`.
     ///
     /// # Errors
     ///
@@ -508,6 +576,11 @@ impl ParametricSurface for Revolution {
     /// point that is not finite.
     fn project(&self, point: Point3) -> Result<SurfaceProjection, GeomError> {
         let world = point.to_mm_dvec3();
+        if let Some((circle, e)) = self.axial_circle()
+            && world.is_finite()
+        {
+            return Ok(self.project_onto_circle(circle, e, point));
+        }
         let target = self.meridian(world);
         let best = self
             .pieces(world, target)

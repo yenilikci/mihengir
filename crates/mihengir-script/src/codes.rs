@@ -208,8 +208,8 @@ pub static CODES: &[CodeInfo] = &[
     entry(
         "E_BOOLEAN_UNVERIFIED",
         "boolean result failed every check",
-        "Each attempt at the operation gave a result that the engine's checks rejected. This happens where the operands nearly touch.",
-        NUDGE,
+        "Each attempt at the operation gave a result that the engine's checks rejected. This happens where the operands nearly touch, and where a round surface runs smoothly into another.",
+        "For a round end on a rod of the same radius, draw the rod and its end as one outline and `revolve` it, instead of joining a ball or half a ball to a cylinder. Otherwise move one operand by a small but clear amount, so that faces either coincide exactly or stay well apart. If it still fails, report it with the input.",
     ),
     entry(
         "E_CALL_ARGUMENTS",
@@ -484,8 +484,8 @@ pub static CODES: &[CodeInfo] = &[
     entry(
         "E_INVALID_HALF_ANGLE",
         "cone angle not allowed",
-        "The half angle of a cone is so close to 0 or 90 degrees that the cone is a cylinder or a plane.",
-        "Use a cylinder or a plane, or change the radii or the height.",
+        "The half angle of a cone is so close to 0 or 90 degrees that the cone is a cylinder or a plane. A line of a revolved sketch that is almost upright or almost level makes such a cone.",
+        "Use a cylinder or a plane, or change the radii or the height. In a sketch, give both ends of the line the same x or the same y.",
     ),
     entry(
         "E_INVALID_INTERVAL",
@@ -604,8 +604,8 @@ pub static CODES: &[CodeInfo] = &[
     entry(
         "E_MISORIENTED_SHELL",
         "shell faces the wrong way",
-        "The faces of a shell point into the material, or the shell encloses no volume.",
-        CHECK_BODY,
+        "The faces of a shell point into the material, or the shell encloses no volume. A solid that is much too thin to tell its inside from its outside gives this error too, such as a sketch on the axis that is revolved by less than about 0.0001°.",
+        "Give the solid more thickness, or revolve by a larger angle. If neither is the reason and you built the body through the Rust topology API, turn the faces round. Otherwise report it with the input that caused it.",
     ),
     entry(
         "E_NESTED_HOLES",
@@ -828,6 +828,30 @@ pub static CODES: &[CodeInfo] = &[
         "too many surfaces",
         "The model has more surfaces than the engine can number.",
         "Split the model.",
+    ),
+    entry(
+        "E_REVOLVE_ANGLE",
+        "angle is no turn",
+        "The angle of a revolved sketch is zero, negative, more than 360° or not finite.",
+        "Give an angle of more than 0° and at most 360°. A turn goes counterclockwise from +x; for another start, rotate the solid.",
+    ),
+    entry(
+        "E_REVOLVE_CROSSES_AXIS",
+        "sketch on the wrong side of the axis",
+        "A sketch that is revolved turns about its line x = 0, so x is the distance from the axis. A part of this sketch has a negative x.",
+        "Draw only the half of the section with x ≥ 0: for a solid disc, a rectangle from x = 0 to the radius. `circle` and `rectangle` are centred on the axis; move them out for a ring, as in `revolve(circle(r=2*mm).move(x=20*mm))`.",
+    ),
+    entry(
+        "E_REVOLVE_ENDS_MEET",
+        "start and end of the turn meet",
+        "The angle is so close to 0° or to 360° that the start and the end of the turn are the same within the linear resolution of 1e-6 mm, at the point of the sketch off the axis that is nearest to the axis.",
+        "Leave out the angle for a full turn, or leave a wider gap.",
+    ),
+    entry(
+        "E_REVOLVE_TOUCHES_AXIS",
+        "sketch touches the axis at a point",
+        "A sketch that is revolved may have a side on the axis x = 0 or lie beside it. This one meets the axis only at a corner or with the side of an arc, where the solid would touch itself in a point.",
+        "Draw a line along x = 0 where the solid is full, or move the sketch away from the axis.",
     ),
     entry(
         "E_SCRIPT_FAILED",

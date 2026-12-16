@@ -1,0 +1,13 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: report
+---
+ok  build #1  0 ms  (5 nodes evaluated, 0 cached)
+source v_belt_pulley.star from build #1, with default parameters
+param rim_d = 80 mm  (default 80, min 60, max 140)
+param bore = 14 mm  (default 14, min 10, max 22)
+param grooves = 2  (default 2, min 1, max 4)
+pulley (aluminium_6061)  solid valid  bbox 80 × 80 × 26 mm  vol 100.672 ±2.2e-4 cm³  mass 272 g
+  from (-40, -40, -13) to (40, 40, 13) mm
+  faces 15: 4 cone, 6 cylinder, 5 plane   edges 31
+checks 2/2 pass

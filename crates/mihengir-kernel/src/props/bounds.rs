@@ -37,10 +37,10 @@ pub struct BoundingBox {
 /// The farthest point of a body in a direction lies on an edge, or inside a
 /// face where the surface stops rising. Planes, cylinders, cones and
 /// extrusions do that only along whole lines, which reach an edge, or at an
-/// apex. Spheres and tori have one such point in closed form, and the exact
-/// faces of the boolean engine tell whether the trimmed face holds it. If that
-/// is ambiguous, the box contains the point and the error counts it; the same
-/// holds for a face that those cannot trace. An
+/// apex. Spheres, tori and revolved arcs have such points in closed form, and
+/// the exact faces of the boolean engine tell whether the trimmed face holds
+/// them. If that is ambiguous, the box contains the point and the error counts
+/// it; the same holds for a face that those cannot trace. An
 /// intersection curve is bounded by its chords and their deviation, with the
 /// pieces that reach farthest halved first, and by the two surfaces it lies on.
 ///
@@ -209,33 +209,62 @@ fn surface_peaks<E>(
             let ring = frame.origin().to_mm_dvec3() + outward * torus.major_radius().mm();
             vec![at(ring + direction * torus.minor_radius().mm())]
         }
-        Surface::Revolution(revolution) => match revolution.generatrix() {
-            Curve::Line(_) => apexes(),
-            generatrix => {
-                // No closed form for every generatrix: the box of the circles
-                // that its own box sweeps.
-                let axis = revolution.axis();
-                let origin = axis.origin().to_mm_dvec3();
-                let axis = axis.direction().to_dvec3();
-                let domain = generatrix.domain();
-                let extent = |direction: DVec3| {
-                    let reach =
-                        curve_reach(generatrix, domain.start(), domain.end(), direction, check)?;
-                    Ok::<_, E>(reach.upper - origin.dot(direction))
-                };
-                let across = axis.any_orthonormal_vector();
-                let other = axis.cross(across);
-                let radius = libm::hypot(
-                    extent(across)?.max(extent(-across)?),
-                    extent(other)?.max(extent(-other)?),
-                );
-                let rise = axis.dot(direction);
-                let height = (extent(axis)? * rise).max(-extent(-axis)? * rise);
-                let value =
-                    origin.dot(direction) + height + radius * (direction - axis * rise).length();
-                vec![(value, None)]
+        Surface::Revolution(revolution) => {
+            match (revolution.generatrix(), revolution.axial_circle()) {
+                (Curve::Line(_), _) => apexes(),
+                (_, Some((circle, _))) => {
+                    // Like a torus. The plane through the axis and the direction
+                    // cuts the surface in two circles, and where their tubes
+                    // overlap, the far one can reach beyond the near one's side.
+                    let axis = revolution.axis();
+                    let (origin, along) =
+                        (axis.origin().to_mm_dvec3(), axis.direction().to_dvec3());
+                    let offset = circle.frame().origin().to_mm_dvec3() - origin;
+                    let height = along * offset.dot(along);
+                    let major = (offset - height).length();
+                    let x = along.any_orthonormal_vector();
+                    let y = along.cross(x);
+                    let angle = libm::atan2(y.dot(direction), x.dot(direction));
+                    let outward = x * libm::cos(angle) + y * libm::sin(angle);
+                    let mut peaks = apexes();
+                    for side in [major, -major] {
+                        let centre = origin + height + outward * side;
+                        peaks.push(at(centre + direction * circle.radius().mm()));
+                    }
+                    peaks
+                }
+                (generatrix, None) => {
+                    // No closed form for every generatrix: the box of the circles
+                    // that its own box sweeps.
+                    let axis = revolution.axis();
+                    let origin = axis.origin().to_mm_dvec3();
+                    let axis = axis.direction().to_dvec3();
+                    let domain = generatrix.domain();
+                    let extent = |direction: DVec3| {
+                        let reach = curve_reach(
+                            generatrix,
+                            domain.start(),
+                            domain.end(),
+                            direction,
+                            check,
+                        )?;
+                        Ok::<_, E>(reach.upper - origin.dot(direction))
+                    };
+                    let across = axis.any_orthonormal_vector();
+                    let other = axis.cross(across);
+                    let radius = libm::hypot(
+                        extent(across)?.max(extent(-across)?),
+                        extent(other)?.max(extent(-other)?),
+                    );
+                    let rise = axis.dot(direction);
+                    let height = (extent(axis)? * rise).max(-extent(-axis)? * rise);
+                    let value = origin.dot(direction)
+                        + height
+                        + radius * (direction - axis * rise).length();
+                    vec![(value, None)]
+                }
             }
-        },
+        }
     })
 }
 
@@ -378,6 +407,16 @@ fn surface_bound<E>(
     check: &dyn Fn() -> Result<(), E>,
 ) -> Result<f64, E> {
     Ok(match surface {
+        Surface::Plane(plane) => {
+            let frame = plane.frame();
+            let (x, y) = (frame.x_axis().to_dvec3(), frame.y_axis().to_dvec3());
+            let slope = libm::hypot(x.dot(direction), y.dot(direction));
+            let slack = slope * 2.0 * tol::MAX_MODEL_EXTENT.mm();
+            if slack > tol::LINEAR_RESOLUTION.mm() {
+                return Ok(f64::INFINITY);
+            }
+            frame.origin().to_mm_dvec3().dot(direction) + slack
+        }
         Surface::Cylinder(cylinder) => {
             let frame = cylinder.frame();
             // A rotated axis is perpendicular only up to rounding.

@@ -60,3 +60,4 @@
   - [0033 Acceptance of M2](adr/0033-acceptance-of-m2.md)
   - [0035 Faces that fall into parts](adr/0035-faces-that-fall-into-parts.md)
   - [0036 Sketch profiles and extrude](adr/0036-sketch-profiles-and-extrude.md)
+  - [0038 Revolve](adr/0038-revolve.md)
