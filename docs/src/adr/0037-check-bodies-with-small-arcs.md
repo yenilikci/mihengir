@@ -97,7 +97,7 @@ The example is a dish of 40 mm: the line from (0, 0.5) to (0, 0), an arc through
 
 Two things can help, in a change of their own:
 
-- `tessellate` refines a face in rounds, and each round tests every triangle again, also those that passed. For the larger face of the dish, the last 26 of 30 rounds add 4 % of the triangles and take 60 % of the time. Keeping the results gives the same mesh in less than half of the time. That alone does not bring the dish far enough below the budget.
+- `tessellate` refines a face in rounds, and each round tests every triangle again, also those that passed. For the larger face of the dish, the last 26 of 30 rounds add 4 % of the triangles and take 60 % of the time. Keeping the results would give the same mesh and save at most about that share. This is an estimate from the times of the rounds, not a measurement, and it would leave the dish close to the budget.
 - Step 13 can refine only the facets near those that cross. It must then refuse every body that it refuses today, which needs its own comparison of verdicts.
 
 ## Corpora
