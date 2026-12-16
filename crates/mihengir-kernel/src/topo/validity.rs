@@ -3,9 +3,10 @@
 use glam::DVec3;
 
 use super::intersection::{Proxy, check_face_loops};
-use super::outline::{Outline, Sample, outline, periods, signed_area};
-use super::{Body, CoedgeId, Edge, Face, FaceId, Loop, TopoError, VertexId};
-use crate::geom::{ParametricCurve, ParametricSurface, Sense, Surface};
+use super::outline::{Outline, outline, periods, signed_area};
+use super::pieces::{Cuts, Loops};
+use super::{Body, CoedgeId, Edge, Face, FaceId, TopoError, VertexId};
+use crate::geom::{Curve, ParametricCurve, ParametricSurface, Sense, Surface};
 use crate::math::{Length, Volume};
 use crate::props::{self, PropsError};
 use crate::tol;
@@ -17,9 +18,8 @@ use crate::work::{Halt, Work};
 ///
 /// Not a tolerance: the samples decide no distance. The loop trace needs
 /// consecutive samples less than half a period apart, which holds for any
-/// edge of at most one turn from four samples up; sixteen also follow the
-/// shape of curved edges closely enough that the traced area has the sign
-/// of the true one.
+/// edge of at most one turn from four samples up. Where loops run closer to
+/// each other than these chords tell, [`Loops::separate`] adds cuts.
 const SAMPLES_PER_EDGE: u32 = 16;
 
 /// Each face's loops traced in its parameter plane as polygons, outer loop
@@ -79,7 +79,8 @@ impl Body {
     ///     cross one another or themselves, though they may touch; every
     ///     hole lies inside the outer loop and outside the other holes
     ///     ([`TopoError::CrossingLoops`], [`TopoError::HoleOutsideFace`],
-    ///     [`TopoError::NestedHoles`]).
+    ///     [`TopoError::NestedHoles`]). Loops that run closer to each other
+    ///     than [`tol::CONTACT_DEPTH`] touch there.
     /// 13. No two faces cross deeper than [`tol::CONTACT_DEPTH`]; faces and
     ///     shells may touch ([`TopoError::SelfIntersection`]). Found with
     ///     exact predicates on the body's tessellation and confirmed against
@@ -99,6 +100,11 @@ impl Body {
     /// steps 13 and 14 pass without a tessellation. Within a step, entities
     /// are checked in id order.
     ///
+    /// Steps 10 and 12 look at the loops as polygons. They cut each edge
+    /// until no two chords of a face can meet where the loops do not, nor
+    /// miss a place where they do, down to [`tol::LOOP_DEVIATION`], so the
+    /// size of an arc or of a wall beside it does not matter (ADR 0037).
+    ///
     /// Not checked here: the orientation of a loop that passes through two
     /// or more singular points of its surface, such as both poles of a
     /// sphere, whose parameter-plane trace does not tell its two sides
@@ -112,7 +118,8 @@ impl Body {
     /// The first defect found, as listed above, [`TopoError::Geometry`] if
     /// a projection fails, [`TopoError::UnmeasurableShell`] if a shell's
     /// volume cannot be integrated, [`TopoError::Tessellation`] if the
-    /// tessellation of step 13 fails, or
+    /// tessellation of step 13 fails or steps 10 and 12 need more cuts than
+    /// its triangle budget, or
     /// [`TopoError::UndecidedContainment`] if step 14 finds no clean ray.
     pub fn check(&self) -> Result<(), TopoError> {
         self.check_within(&Work::UNBOUNDED)
@@ -136,9 +143,9 @@ impl Body {
         self.check_extent()?;
         self.check_edge_ends()?;
         self.check_edges_on_faces(&adjacency)?;
-        let polygons = self.check_loop_orientation()?;
+        let polygons = self.check_loop_orientation(work)?;
         self.check_shell_orientation()?;
-        self.check_loop_layout(&polygons)?;
+        self.check_loop_layout(&polygons, work)?;
         if self.is_one_closed_face() {
             return Ok(());
         }
@@ -402,14 +409,35 @@ impl Body {
 
     /// Checks step 10 and returns each face's loops traced in its parameter
     /// plane, or `None` for a face with a loop whose trace is undetermined.
-    fn check_loop_orientation(&self) -> Result<Traces, TopoError> {
+    fn check_loop_orientation<E>(&self, work: &Work<'_, E>) -> Result<Traces, Halt<TopoError, E>> {
         let mut polygons = Vec::with_capacity(self.faces.len());
+        let mut cuts: Cuts = (self.edges.iter())
+            .map(|edge| {
+                let range = edge.range;
+                // A line lies on its surfaces as a straight line of their
+                // parameter planes: it needs only few enough steps.
+                let every = match edge.curve {
+                    Curve::Line(_) => SAMPLES_PER_EDGE / 4,
+                    _ => 1,
+                };
+                (0..=SAMPLES_PER_EDGE / every)
+                    .map(|k| along(range.start, range.end, k * every))
+                    .collect()
+            })
+            .collect();
         for (face_id, face) in self.faces() {
             let surface = self.surface_of(face)?;
+            let loops = Loops {
+                body: self,
+                face,
+                surface,
+            };
+            let outlines = work
+                .separate(&loops, &mut cuts)
+                .map_err(|halt| halt.map_failed(TopoError::from_tessellation))?;
             let mut traced = Some(Vec::with_capacity(face.loops.len()));
-            for (index, &loop_id) in face.loops.iter().enumerate() {
-                let samples = self.trace(surface, &self.loops[loop_id.index()])?;
-                let area = match outline(&samples, periods(surface)) {
+            for (index, (&loop_id, trace)) in face.loops.iter().zip(&outlines).enumerate() {
+                let area = match outline(&trace.samples, periods(surface)) {
                     Outline::Polygon(corners) => {
                         let points: Vec<[f64; 2]> = corners.iter().map(|c| c.at).collect();
                         let area = signed_area(&points);
@@ -422,7 +450,8 @@ impl Body {
                         return Err(TopoError::LoopWindsAroundSurface {
                             face: face_id,
                             loop_id,
-                        });
+                        }
+                        .into());
                     }
                     Outline::Undetermined => {
                         traced = None;
@@ -443,7 +472,8 @@ impl Body {
                         face: face_id,
                         loop_id,
                         signed_area,
-                    });
+                    }
+                    .into());
                 }
             }
             polygons.push(traced);
@@ -452,7 +482,11 @@ impl Body {
     }
 
     /// Checks step 12 on the traces of step 10.
-    fn check_loop_layout(&self, polygons: &Traces) -> Result<(), TopoError> {
+    fn check_loop_layout<E>(
+        &self,
+        polygons: &Traces,
+        work: &Work<'_, E>,
+    ) -> Result<(), Halt<TopoError, E>> {
         for ((face_id, face), traced) in self.faces().zip(polygons) {
             if let Some(traced) = traced {
                 let surface = self.surface_of(face)?;
@@ -460,7 +494,10 @@ impl Body {
                     let (du, dv) = surface.derivatives(u, v);
                     [most[0].max(du.length().mm()), most[1].max(dv.length().mm())]
                 });
-                check_face_loops(face_id, &face.loops, traced, periods(surface), scale)?;
+                let periods = periods(surface);
+                check_face_loops(face_id, &face.loops, traced, periods, scale, &|| {
+                    work.check()
+                })?;
             }
         }
         Ok(())
@@ -493,26 +530,6 @@ impl Body {
             }
         }
         Ok(())
-    }
-
-    /// The parameters of points sampled along `lp`, projected onto
-    /// `surface`, in the order the loop runs.
-    fn trace(&self, surface: &Surface, lp: &Loop) -> Result<Vec<Sample>, TopoError> {
-        let mut samples = Vec::new();
-        for coedge in &lp.coedges {
-            let coedge = &self.coedges[coedge.index()];
-            let edge = &self.edges[coedge.edge.index()];
-            let (from, to) = match coedge.sense {
-                Sense::Same => (edge.range.start, edge.range.end),
-                Sense::Opposite => (edge.range.end, edge.range.start),
-            };
-            // The end of the coedge is the start of the next one.
-            for k in 0..SAMPLES_PER_EDGE {
-                let projection = surface.project(edge.curve.point(along(from, to, k)))?;
-                samples.push(Sample::on(surface, projection.u, projection.v));
-            }
-        }
-        Ok(samples)
     }
 }
 
