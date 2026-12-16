@@ -326,14 +326,20 @@ impl Revolution {
     /// The generatrix if it is a circle in a plane through the axis, with the
     /// unit vector *e* across the axis in that plane. A revolved profile has
     /// its arcs there.
+    ///
+    /// No point of the circle is farther than [`tol::CLOSED_FORM_ACCURACY`]
+    /// from that plane, so that what holds in the plane is as exact as any
+    /// closed form. A circle beside it goes the general way.
     pub(crate) fn axial_circle(&self) -> Option<(&Circle, DVec3)> {
         let Curve::Circle(circle) = &self.generatrix else {
             return None;
         };
         let normal = circle.frame().z_axis();
         let offset = circle.frame().origin() - self.axis.origin();
-        let axial = normal.dot(self.axis.direction()).abs() <= tol::ANGULAR_RESOLUTION.radians()
-            && offset.dot(normal).abs() <= tol::LINEAR_RESOLUTION;
+        let tilt = normal.dot(self.axis.direction()).abs();
+        // From the axis origin to the farthest height of the circle.
+        let reach = offset.length() + circle.radius();
+        let axial = offset.dot(normal).abs() + reach * tilt <= tol::CLOSED_FORM_ACCURACY;
         let across = normal
             .to_dvec3()
             .cross(self.axis.direction().to_dvec3())

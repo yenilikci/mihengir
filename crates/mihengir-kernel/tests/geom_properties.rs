@@ -375,11 +375,13 @@ proptest! {
         frame in frame(),
         away in -20.0..20.0_f64,
         radius in 1.0..15.0_f64,
+        // How far the plane of the circle is beside the axis.
+        beside in prop_oneof![Just(0.0), 1e-10..2e-6_f64],
         probe in prop::array::uniform3(-30.0..30.0_f64),
     ) {
         let to_world = frame.to_world();
         let meridian = Frame::new(
-            to_world.transform_point(Point3::from_mm(away, 0.0, 0.0)),
+            to_world.transform_point(Point3::from_mm(away, beside, 0.0)),
             -frame.y_axis(),
             frame.x_axis(),
         ).map_err(fail)?;
@@ -395,7 +397,17 @@ proptest! {
         let r = libm::hypot(probe[0], probe[1]);
         let gap = |side: f64| (libm::hypot(side * r - away, probe[2]) - radius).abs();
         let nearest = gap(1.0).min(gap(-1.0));
-        prop_assert!((found.point.distance(p).mm() - nearest).abs() <= tol::CLOSED_FORM_ACCURACY.mm());
+        // Beside the axis the circle turns about it at that distance, so the
+        // surface is off by no more.
+        let slack = tol::CLOSED_FORM_ACCURACY.mm() + beside;
+        prop_assert!((found.point.distance(p).mm() - nearest).abs() <= slack);
+        // No point of the surface is nearer than the one found.
+        for k in 0..2000 {
+            let v = TAU * f64::from(k) / 2000.0;
+            let away = libm::hypot(away + radius * libm::cos(v), beside);
+            let there = libm::hypot(away - r, radius * libm::sin(v) - probe[2]);
+            prop_assert!(found.point.distance(p).mm() <= there + tol::CLOSED_FORM_ACCURACY.mm());
+        }
     }
 
     #[test]

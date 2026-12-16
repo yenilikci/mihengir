@@ -1,9 +1,13 @@
 //! Parameter lines of surfaces, for seams (ADR 0006), and the singular
 //! points where a parameter line shrinks to a point.
 
+use core::f64::consts::TAU;
+
 use glam::DVec3;
 
-use super::{Circle, Curve, Line, ParametricCurve, ParametricSurface, Surface, distance_to_line};
+use super::{
+    Circle, Curve, Domain, Line, ParametricCurve, ParametricSurface, Surface, distance_to_line,
+};
 use crate::math::{Angle, Frame, Length, Point3, RigidTransform, UnitVector3, Vector3};
 use crate::tol;
 
@@ -129,8 +133,13 @@ impl Surface {
 
     /// The singular points of the parametrization: the values of `v` at
     /// which the whole parameter line of `u` is one point, and that point.
-    /// The poles of a sphere, the apex of a cone, and the points where a
-    /// revolution's generatrix meets its axis.
+    /// The poles of a sphere, the apex of a cone, and the points where the line
+    /// or the [axial circle](super::Revolution::axial_circle) of a revolution
+    /// meets its axis, or where its open generatrix ends there.
+    ///
+    /// `v` is periodic on a circle. Each of its poles is there three times, in
+    /// the domain and one period before and after it, so that the next pole
+    /// above or below any `v` of the domain is in the list.
     #[expect(
         clippy::many_single_char_names,
         reason = "the names follow the formulas"
@@ -156,6 +165,25 @@ impl Surface {
                 };
                 let domain = r.generatrix().domain();
                 let mut poles = Vec::new();
+                if let Some((circle, e)) = r.axial_circle() {
+                    let frame = circle.frame();
+                    let centre = frame.origin().to_mm_dvec3() - axis.origin().to_mm_dvec3();
+                    // The signed distance from the axis is
+                    // major + radius · cos(v - outermost).
+                    let (major, radius) = (centre.dot(e), circle.radius().mm());
+                    let outermost = libm::atan2(
+                        frame.y_axis().to_dvec3().dot(e),
+                        frame.x_axis().to_dvec3().dot(e),
+                    );
+                    if major.abs() <= radius + tol::LINEAR_RESOLUTION.mm() {
+                        let half = libm::acos((-major / radius).clamp(-1.0, 1.0));
+                        for v in [outermost - half, outermost + half] {
+                            let v = Domain::TURN.wrap(v);
+                            let p = self.point(0.0, v);
+                            poles.extend([v - TAU, v, v + TAU].map(|v| (v, p)));
+                        }
+                    }
+                }
                 for t in [domain.start(), domain.end()] {
                     if t.is_finite() && domain.period().is_none() {
                         let p = r.generatrix().point(t);
