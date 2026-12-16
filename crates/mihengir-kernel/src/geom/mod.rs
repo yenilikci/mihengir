@@ -239,6 +239,13 @@ pub trait ParametricCurve {
     fn transformed(&self, transform: RigidTransform) -> Self
     where
         Self: Sized;
+
+    /// The mirror image of this curve at the plane x = 0, with the same
+    /// parametrization: the image at `t` is the image of this curve at `t`.
+    #[must_use]
+    fn mirrored(&self) -> Self
+    where
+        Self: Sized;
 }
 
 /// A surface parametrized by two real parameters `u` and `v`.
@@ -288,6 +295,17 @@ pub trait ParametricSurface {
     /// the moved surface at (`u`, `v`) is the image of this surface there.
     #[must_use]
     fn transformed(&self, transform: RigidTransform) -> Self
+    where
+        Self: Sized;
+
+    /// The mirror image of this surface at the plane x = 0.
+    ///
+    /// Its normal is the image of this surface's normal, so what was outside
+    /// stays outside. A reflection turns left into right, so the same
+    /// parameters cannot keep the normal as well: one of them changes its sign,
+    /// *v* for a [`Plane`] and an [`Extrusion`] and *u* for the others.
+    #[must_use]
+    fn mirrored(&self) -> Self
     where
         Self: Sized;
 }

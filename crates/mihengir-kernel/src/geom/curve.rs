@@ -71,6 +71,10 @@ impl ParametricCurve for Line {
             transform.transform_direction(self.direction),
         )
     }
+
+    fn mirrored(&self) -> Self {
+        Self::new(self.origin.mirrored(), self.direction.mirrored())
+    }
 }
 
 /// A circle in the xy plane of a frame, centred on its origin and running
@@ -152,6 +156,13 @@ impl ParametricCurve for Circle {
         Self {
             frame: self.frame.transformed(transform),
             radius: self.radius,
+        }
+    }
+
+    fn mirrored(&self) -> Self {
+        Self {
+            frame: self.frame.mirrored_in_plane(),
+            ..*self
         }
     }
 }
@@ -258,6 +269,13 @@ impl ParametricCurve for Ellipse {
     fn transformed(&self, transform: RigidTransform) -> Self {
         Self {
             frame: self.frame.transformed(transform),
+            ..*self
+        }
+    }
+
+    fn mirrored(&self) -> Self {
+        Self {
+            frame: self.frame.mirrored_in_plane(),
             ..*self
         }
     }
@@ -469,6 +487,12 @@ impl ParametricCurve for Polyline {
                 .collect(),
         }
     }
+
+    fn mirrored(&self) -> Self {
+        Self {
+            points: self.points.iter().map(|&p| p.mirrored()).collect(),
+        }
+    }
 }
 
 /// Any curve of the kernel.
@@ -530,6 +554,16 @@ impl ParametricCurve for Curve {
             Self::Ellipse(c) => Self::Ellipse(c.transformed(transform)),
             Self::Polyline(c) => Self::Polyline(c.transformed(transform)),
             Self::Intersection(c) => Self::Intersection(c.transformed(transform)),
+        }
+    }
+
+    fn mirrored(&self) -> Self {
+        match self {
+            Self::Line(c) => Self::Line(c.mirrored()),
+            Self::Circle(c) => Self::Circle(c.mirrored()),
+            Self::Ellipse(c) => Self::Ellipse(c.mirrored()),
+            Self::Polyline(c) => Self::Polyline(c.mirrored()),
+            Self::Intersection(c) => Self::Intersection(c.mirrored()),
         }
     }
 }

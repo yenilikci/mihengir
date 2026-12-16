@@ -253,6 +253,30 @@ proptest! {
     }
 
     #[test]
+    fn surfaces_follow_their_mirror_image(s in surface(), fu in 0.0..=1.0_f64, fv in 0.0..=1.0_f64) {
+        let (u, v) = (parameter(s.domain_u(), fu), parameter(s.domain_v(), fv));
+        let image = s.mirrored();
+        let (iu, iv) = match &s {
+            Surface::Plane(_) | Surface::Extrusion(_) => (u, -v),
+            _ => (-u, v),
+        };
+        prop_assert!(image.point(iu, iv).distance(s.point(u, v).mirrored()) <= tol::CLOSED_FORM_ACCURACY);
+        if let (Ok(normal), Ok(image_normal)) = (s.normal(u, v), image.normal(iu, iv)) {
+            prop_assert!(image_normal.angle_to(normal.mirrored()) <= tol::ANGULAR_RESOLUTION);
+        }
+        prop_assert_eq!(image.mirrored(), s);
+    }
+
+    #[test]
+    fn curves_follow_their_mirror_image(c in curve(), f in 0.0..=1.0_f64) {
+        let t = parameter(c.domain(), f);
+        let image = c.mirrored();
+        prop_assert!(image.point(t).distance(c.point(t).mirrored()) <= tol::CLOSED_FORM_ACCURACY);
+        prop_assert!(image.tangent(t).angle_to(c.tangent(t).mirrored()) <= tol::ANGULAR_RESOLUTION);
+        prop_assert_eq!(image.mirrored(), c);
+    }
+
+    #[test]
     fn analytic_projection_finds_the_foot_of_a_normal(
         s in analytic_surface(),
         fu in 0.0..=1.0_f64,

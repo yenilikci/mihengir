@@ -37,11 +37,13 @@ const DOMAIN: &[u8; 13] = b"mihengir node";
 /// | 6 | extrude | feature, height, sketch |
 /// | 7 | revolve | feature, angle, sketch |
 /// | 16 | transform | input, the 3 × 4 matrix by rows |
+/// | 17 | mirror | input |
+/// | 18 | copy | input, index |
 /// | 32 | union | first, second |
 /// | 33 | difference | first, second |
 /// | 34 | intersection | first, second |
 ///
-/// A feature id is a `u64` and a number an IEEE 754 `f64`, both
+/// A feature id and an index are a `u64` and a number an IEEE 754 `f64`, both
 /// little-endian; lengths are in millimetres and angles in radians; an input is the 32 bytes of
 /// its key. A sketch is the number of its loops, a `u64`, and then each loop,
 /// the outer one first:
@@ -138,6 +140,15 @@ impl NodeKey {
                 for value in transform.to_rows().as_flattened() {
                     encoder.bytes(&value.to_le_bytes());
                 }
+            }
+            Operation::Mirror { input } => {
+                encoder.tag(17).bytes(&input.0);
+            }
+            Operation::Copy { input, index } => {
+                encoder
+                    .tag(18)
+                    .bytes(&input.0)
+                    .bytes(&u64::from(index).to_le_bytes());
             }
             Operation::Boolean { op, first, second } => {
                 let tag = match op {
@@ -318,6 +329,11 @@ mod tests {
             }),
             angle: Angle::from_radians(3.0),
         });
+        all.push(Operation::Mirror { input: first });
+        all.push(Operation::Copy {
+            input: first,
+            index: 258,
+        });
         all
     }
 
@@ -385,6 +401,8 @@ mod tests {
                     &[two, one, half].concat(),
                 ],
             ),
+            documented(17, &[&a]),
+            documented(18, &[&a, &[2, 1, 0, 0, 0, 0, 0, 0]]),
         ];
         assert_eq!(keys, expected);
     }

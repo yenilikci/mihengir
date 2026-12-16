@@ -84,6 +84,11 @@ impl ParametricSurface for Plane {
     fn transformed(&self, transform: RigidTransform) -> Self {
         Self::new(self.frame.transformed(transform))
     }
+
+    /// *v* becomes −*v*.
+    fn mirrored(&self) -> Self {
+        Self::new(self.frame.mirrored_about_axis())
+    }
 }
 
 /// An infinite circular cylinder about the z axis of a frame:
@@ -163,6 +168,14 @@ impl ParametricSurface for Cylinder {
     fn transformed(&self, transform: RigidTransform) -> Self {
         Self {
             frame: self.frame.transformed(transform),
+            ..*self
+        }
+    }
+
+    /// *u* becomes −*u*.
+    fn mirrored(&self) -> Self {
+        Self {
+            frame: self.frame.mirrored_about_axis(),
             ..*self
         }
     }
@@ -317,6 +330,14 @@ impl ParametricSurface for Cone {
             ..*self
         }
     }
+
+    /// *u* becomes −*u*.
+    fn mirrored(&self) -> Self {
+        Self {
+            frame: self.frame.mirrored_about_axis(),
+            ..*self
+        }
+    }
 }
 
 /// A sphere about the origin of a frame, with poles on its z axis:
@@ -410,6 +431,14 @@ impl ParametricSurface for Sphere {
     fn transformed(&self, transform: RigidTransform) -> Self {
         Self {
             frame: self.frame.transformed(transform),
+            ..*self
+        }
+    }
+
+    /// *u* becomes −*u*.
+    fn mirrored(&self) -> Self {
+        Self {
+            frame: self.frame.mirrored_about_axis(),
             ..*self
         }
     }
@@ -539,6 +568,14 @@ impl ParametricSurface for Torus {
             ..*self
         }
     }
+
+    /// *u* becomes −*u*.
+    fn mirrored(&self) -> Self {
+        Self {
+            frame: self.frame.mirrored_about_axis(),
+            ..*self
+        }
+    }
 }
 
 /// Any surface of the kernel.
@@ -614,6 +651,18 @@ impl ParametricSurface for Surface {
             Self::Torus(s) => Self::Torus(s.transformed(transform)),
             Self::Extrusion(s) => Self::Extrusion(s.transformed(transform)),
             Self::Revolution(s) => Self::Revolution(s.transformed(transform)),
+        }
+    }
+
+    fn mirrored(&self) -> Self {
+        match self {
+            Self::Plane(s) => Self::Plane(s.mirrored()),
+            Self::Cylinder(s) => Self::Cylinder(s.mirrored()),
+            Self::Cone(s) => Self::Cone(s.mirrored()),
+            Self::Sphere(s) => Self::Sphere(s.mirrored()),
+            Self::Torus(s) => Self::Torus(s.mirrored()),
+            Self::Extrusion(s) => Self::Extrusion(s.mirrored()),
+            Self::Revolution(s) => Self::Revolution(s.mirrored()),
         }
     }
 }

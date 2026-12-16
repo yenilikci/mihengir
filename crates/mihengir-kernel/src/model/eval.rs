@@ -16,7 +16,7 @@ use crate::ops::{self, PrimitiveError};
 use crate::profile::{Profile, ProfileError, Sketch};
 use crate::props::{PropsError, bounding_box_while};
 use crate::tol;
-use crate::topo::{Body, FeatureId};
+use crate::topo::{Body, FeatureId, TopoError};
 use crate::work::{Halt, Work};
 
 /// The estimated memory a boolean works with, per triangle of its proxies:
@@ -57,6 +57,9 @@ pub enum NodeError {
     /// A boolean could not be computed or verified.
     #[error(transparent)]
     Boolean(#[from] BooleanError),
+    /// The faces of a copy cannot be numbered.
+    #[error(transparent)]
+    Topology(#[from] TopoError),
     /// A transform moved its input out of the space a model may take up.
     #[error("the moved body reaches {reach} from the origin along an axis; the limit is {limit}")]
     OutOfExtent {
@@ -76,6 +79,7 @@ impl NodeError {
             Self::Primitive(error) => error.code(),
             Self::Profile(error) => error.code(),
             Self::Boolean(error) => error.code(),
+            Self::Topology(error) => error.code(),
             Self::OutOfExtent { .. } => "E_OUT_OF_EXTENT",
         }
     }
@@ -624,7 +628,7 @@ fn copied_bytes(node: &Node, triangles: u64, nodes: &[Node]) -> u64 {
         Operation::Extrude { sketch, .. } | Operation::Revolve { sketch, .. } => {
             swept_bytes(sketch)
         }
-        Operation::Transform { .. } => first,
+        Operation::Transform { .. } | Operation::Mirror { .. } | Operation::Copy { .. } => first,
         // Without proxies an operand is empty, and the result is a copy.
         Operation::Boolean { op, .. } if triangles == 0 => match op {
             BooleanOp::Union => first + second,
@@ -768,6 +772,8 @@ enum Job<'a> {
     Extrude(FeatureId, Arc<Sketch>, Length),
     Revolve(FeatureId, Arc<Sketch>, Angle),
     Transform(&'a Body, RigidTransform),
+    Mirror(&'a Body),
+    Copy(&'a Body, u32),
     Boolean(BooleanOp, &'a Body, &'a Body),
 }
 
@@ -790,6 +796,8 @@ impl<'a> Job<'a> {
                 angle,
             } => Self::Revolve(feature, Arc::clone(sketch), angle),
             Operation::Transform { transform, .. } => Self::Transform(first?, transform),
+            Operation::Mirror { .. } => Self::Mirror(first?),
+            Operation::Copy { index, .. } => Self::Copy(first?, index),
             Operation::Boolean { op, .. } => Self::Boolean(op, first?, second?),
             Operation::Cuboid { feature, x, y, z } => {
                 Self::Primitive(Box::new(move || ops::cuboid(feature, x, y, z)))
@@ -831,9 +839,7 @@ impl<'a> Job<'a> {
             Self::Boolean(_, first, second) => {
                 proxy_triangles(first, second, limit, &|| stop.check())
             }
-            Self::Primitive(_) | Self::Extrude(..) | Self::Revolve(..) | Self::Transform(..) => {
-                Ok(Ok(0))
-            }
+            _ => Ok(Ok(0)),
         }
     }
 
@@ -896,6 +902,12 @@ impl<'a> Job<'a> {
                 let moved = body.transformed(transform.orthonormalized());
                 check_extent(&moved, work)?;
                 (moved, None)
+            }
+            // The image at x = 0 reaches as far as the body does.
+            Self::Mirror(body) => (body.mirrored(), None),
+            Self::Copy(body, index) => {
+                let copy = body.numbered(*index).map_err(NodeError::from);
+                (copy.map_err(Halt::Failed)?, None)
             }
             Self::Boolean(op, first, second) => {
                 let result = boolean_within(first, second, *op, work)

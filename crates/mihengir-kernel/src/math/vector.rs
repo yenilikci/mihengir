@@ -41,6 +41,19 @@ impl Point3 {
 }
 
 /// The displacement from `rhs` to `self`.
+impl Point3 {
+    /// The mirror image at the plane x = 0. Exact.
+    #[must_use]
+    pub fn mirrored(self) -> Self {
+        Self::from_mm_dvec3(mirror(self.to_mm_dvec3()))
+    }
+}
+
+/// `v` with the sign of its x changed. Zero stays +0.
+fn mirror(v: DVec3) -> DVec3 {
+    DVec3::new(0.0 - v.x, v.y, v.z)
+}
+
 impl Sub for Point3 {
     type Output = Vector3;
     fn sub(self, rhs: Self) -> Vector3 {
@@ -189,6 +202,14 @@ impl UnitVector3 {
     #[must_use]
     pub fn angle_to(self, other: Self) -> Angle {
         Angle::from_radians(libm::atan2(self.0.cross(other.0).length(), self.dot(other)))
+    }
+}
+
+impl UnitVector3 {
+    /// The mirror image at the plane x = 0. Exact.
+    #[must_use]
+    pub fn mirrored(self) -> Self {
+        Self::new_unchecked(mirror(self.to_dvec3()))
     }
 }
 
