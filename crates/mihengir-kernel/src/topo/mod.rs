@@ -81,8 +81,11 @@ mod builder;
 mod intersection;
 mod naming;
 pub(crate) mod outline;
+pub(crate) mod pieces;
 mod validity;
 
+#[cfg(test)]
+mod prism_tests;
 #[cfg(test)]
 mod tests;
 
@@ -407,6 +410,15 @@ pub enum TopoError {
 }
 
 impl TopoError {
+    /// The failure of a tessellation that the check made.
+    pub(crate) fn from_tessellation(error: TessellationError) -> Self {
+        match error {
+            TessellationError::Topology(error) => error,
+            TessellationError::Geometry(error) => Self::Geometry(error),
+            error => Self::Tessellation(Box::new(error)),
+        }
+    }
+
     /// The stable code of this error, for diagnostics and documentation. A
     /// geometric failure has the code of its [`GeomError`].
     #[must_use]

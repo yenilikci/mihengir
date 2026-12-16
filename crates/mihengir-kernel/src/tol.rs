@@ -259,6 +259,21 @@ pub const MEMBERSHIP_TOLERANCE: Length = LINEAR_RESOLUTION;
 /// **Used** by `topo::intersection`.
 pub const CONTACT_DEPTH: Length = LINEAR_RESOLUTION;
 
+/// How far the polygon that stands for the loops of a face may leave them
+/// where they touch: a tenth of [`CONTACT_DEPTH`].
+///
+/// **Bounds** how finely `topo::pieces` cuts the edges of a face (ADR 0037).
+/// Two pieces that stay farther apart than their chords leave them need no
+/// more cuts; two that do not are cut until their chords are within this.
+///
+/// **Why** a tenth: whether loops cross or only touch is decided on the
+/// polygons at [`CONTACT_DEPTH`], so the polygons must be much closer to the
+/// loops than that. The number of pieces grows with the square root of the
+/// fineness, so a smaller value would cost time and decide nothing.
+///
+/// **Used** by `topo::pieces`.
+pub const LOOP_DEVIATION: Length = Length::from_mm(CONTACT_DEPTH.mm() / 10.0);
+
 /// Smallest conditioning of three planes for their intersection to be a
 /// vertex: equal to [`ANGULAR_RESOLUTION`] in radians, 1e-11.
 ///

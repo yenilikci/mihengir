@@ -10,7 +10,7 @@ use glam::{DVec2, DVec3};
 use super::{Body, FaceId, LoopId, ShellId, SolidId, TopoError};
 use crate::geom::{Curve, Surface};
 use crate::math::{Point3, Sign, orient2d, orient3d};
-use crate::mesh::{TessellationError, TessellationSettings};
+use crate::mesh::TessellationSettings;
 use crate::tol::{self, ChordDeviation};
 use crate::work::{Halt, Work};
 
@@ -48,13 +48,16 @@ const PAIRS_PER_CHECK: u32 = 1 << 10;
 /// Holes on a periodic surface are first shifted by whole periods so that
 /// their first point lies within one period of the outer loop's lowest
 /// parameters.
-pub(super) fn check_face_loops(
+///
+/// `check` is asked again and again whether to go on.
+pub(super) fn check_face_loops<E: From<TopoError>>(
     face: FaceId,
     loop_ids: &[LoopId],
     polygons: &[Vec<[f64; 2]>],
     periods: [Option<f64>; 2],
     scale: [f64; 2],
-) -> Result<(), TopoError> {
+    check: &dyn Fn() -> Result<(), E>,
+) -> Result<(), E> {
     let mut loops: Vec<Vec<DVec2>> = polygons.iter().map(|p| without_repeats(p)).collect();
     let Some(outer) = loops.first() else {
         return Ok(());
@@ -64,12 +67,7 @@ pub(super) fn check_face_loops(
         .fold(DVec2::splat(f64::INFINITY), |low, &q| low.min(q));
     for hole in loops.iter_mut().skip(1) {
         let Some(&start) = hole.first() else { continue };
-        let mut shift = DVec2::ZERO;
-        for (axis, period) in periods.iter().enumerate() {
-            if let Some(period) = *period {
-                shift[axis] = ((start[axis] - lowest[axis]) / period).floor() * period;
-            }
-        }
+        let shift = period_shift(start, lowest, periods);
         for q in hole.iter_mut() {
             *q -= shift;
         }
@@ -79,12 +77,13 @@ pub(super) fn check_face_loops(
         .iter()
         .map(|polygon| polygon.iter().map(|&q| q * scale).collect())
         .collect();
-    if let Some((first, second)) = crossing(&loops, &scaled) {
+    if let Some((first, second)) = crossing(&loops, &scaled, check)? {
         return Err(TopoError::CrossingLoops {
             face,
             first: loop_ids[first],
             second: loop_ids[second],
-        });
+        }
+        .into());
     }
     let bounds: Vec<(DVec2, DVec2)> = scaled
         .iter()
@@ -112,7 +111,8 @@ pub(super) fn check_face_loops(
             return Err(TopoError::HoleOutsideFace {
                 face,
                 loop_id: loop_ids[k],
-            });
+            }
+            .into());
         }
         let within = (1..loops.len()).find(|&g| g != k && inside(k, g));
         if let Some(g) = within {
@@ -120,10 +120,23 @@ pub(super) fn check_face_loops(
                 face,
                 hole: loop_ids[k],
                 within: loop_ids[g],
-            });
+            }
+            .into());
         }
     }
     Ok(())
+}
+
+/// The whole periods by which `start`, a point of a hole, lies beyond the
+/// period that begins at `lowest`, the lowest parameters of the outer loop.
+pub(super) fn period_shift(start: DVec2, lowest: DVec2, periods: [Option<f64>; 2]) -> DVec2 {
+    let mut shift = DVec2::ZERO;
+    for (axis, period) in periods.iter().enumerate() {
+        if let Some(period) = *period {
+            shift[axis] = ((start[axis] - lowest[axis]) / period).floor() * period;
+        }
+    }
+    shift
 }
 
 /// `polygon` without consecutive repeated points, the last point included.
@@ -141,11 +154,18 @@ fn without_repeats(polygon: &[[f64; 2]]) -> Vec<DVec2> {
     out
 }
 
+/// How many segments a sweep passes between two questions whether to go on.
+pub(super) const SEGMENTS_PER_CHECK: usize = 64;
+
 /// The first two loops found to cross, as indices with the lower first, or
 /// one index twice for a loop that crosses itself; `scaled` holds the same
 /// loops with the parameters scaled to millimetres. Segments are swept
 /// along the first parameter.
-fn crossing(loops: &[Vec<DVec2>], scaled: &[Vec<DVec2>]) -> Option<(usize, usize)> {
+fn crossing<E>(
+    loops: &[Vec<DVec2>],
+    scaled: &[Vec<DVec2>],
+    check: &dyn Fn() -> Result<(), E>,
+) -> Result<Option<(usize, usize)>, E> {
     struct Segment {
         loop_index: usize,
         index: usize,
@@ -172,33 +192,58 @@ fn crossing(loops: &[Vec<DVec2>], scaled: &[Vec<DVec2>]) -> Option<(usize, usize
     }
     segments.sort_by(|s, t| s.a.x.min(s.b.x).total_cmp(&t.a.x.min(t.b.x)));
     let mut active: Vec<&Segment> = Vec::new();
-    for s in &segments {
+    // A stretch that two loops share holds many pairs of segments; one walk
+    // along it answers for all of them.
+    let mut contacts: Vec<[Run; 2]> = Vec::new();
+    for (k, s) in segments.iter().enumerate() {
+        if k % SEGMENTS_PER_CHECK == 0 {
+            check()?;
+        }
         let low = s.a.x.min(s.b.x);
         active.retain(|t| t.a.x.max(t.b.x) >= low);
         for t in &active {
             let neighbours = s.loop_index == t.loop_index
                 && ((s.index + 1) % s.len == t.index || (t.index + 1) % t.len == s.index);
-            if !neighbours
-                && segments_meet(s.a, s.b, t.a, t.b)
-                && passes_through(
-                    loops,
-                    scaled,
-                    (s.loop_index, s.index),
-                    (t.loop_index, t.index),
-                )
-            {
-                let pair = (s.loop_index, t.loop_index);
-                return Some((pair.0.min(pair.1), pair.0.max(pair.1)));
+            if neighbours || !segments_meet(s.a, s.b, t.a, t.b) {
+                continue;
+            }
+            let (one, other) = ((s.loop_index, s.index), (t.loop_index, t.index));
+            let known = contacts
+                .iter()
+                .any(|[a, b]| (a.holds(one) && b.holds(other)) || (a.holds(other) && b.holds(one)));
+            if known {
+                continue;
+            }
+            match contact(loops, scaled, one, other, check)? {
+                Some(runs) => contacts.push(runs),
+                None => return Ok(Some((one.0.min(other.0), one.0.max(other.0)))),
             }
         }
         active.push(s);
     }
-    None
+    Ok(None)
 }
 
-/// Whether loop `a` passes through loop `b` where its segment `s` meets
-/// segment `t` of `b`, all given as (loop, segment) indices into `loops` and,
-/// scaled to millimetres, into `scaled`.
+/// A run of segments of a loop, from one vertex on to another.
+struct Run {
+    loop_index: usize,
+    first: usize,
+    segments: usize,
+    /// How many segments the loop has.
+    len: usize,
+}
+
+impl Run {
+    /// Whether the segment, given as (loop, segment) index, is in the run.
+    fn holds(&self, (loop_index, index): (usize, usize)) -> bool {
+        loop_index == self.loop_index && (index + self.len - self.first) % self.len < self.segments
+    }
+}
+
+/// The contact of loops `a` and `b` where segment `s` of `a` meets segment
+/// `t` of `b`, or none if loop `a` passes through loop `b` there. All are
+/// given as (loop, segment) indices into `loops` and, scaled to millimetres,
+/// into `scaled`.
 ///
 /// Two runs of vertices grow from the two segments, each end while it lies
 /// within [`tol::CONTACT_DEPTH`] of the other run: that is the contact,
@@ -210,120 +255,179 @@ fn crossing(loops: &[Vec<DVec2>], scaled: &[Vec<DVec2>]) -> Option<(usize, usize
     clippy::many_single_char_names,
     reason = "loops a and b, segments s and t, as in the documentation"
 )]
-fn passes_through(
+fn contact<E>(
     loops: &[Vec<DVec2>],
     scaled: &[Vec<DVec2>],
     (a, s): (usize, usize),
     (b, t): (usize, usize),
-) -> bool {
-    let depth = tol::CONTACT_DEPTH.mm();
+    check: &dyn Fn() -> Result<(), E>,
+) -> Result<Option<[Run; 2]>, E> {
     let (na, nb) = (scaled[a].len(), scaled[b].len());
     // A run is its first and last vertex, walking forwards along the loop.
     let segments = |l: usize, (first, last): (usize, usize)| {
         let n = scaled[l].len();
         (0..(last + n - first) % n).map(move |k| (first + k) % n)
     };
-    let near = |l: usize, run: (usize, usize), q: DVec2| {
-        segments(l, run).any(|i| {
-            let polygon = &scaled[l];
-            distance_to_segment(polygon[i], polygon[(i + 1) % polygon.len()], q) <= depth
-        })
+    let (runs, ends) = grow(scaled, [(a, s), (b, t)], check)?;
+    let Some([run_a, run_b]) = ends else {
+        return Ok(Some(runs));
     };
-    let (mut run_a, mut run_b) = ((s, (s + 1) % na), (t, (t + 1) % nb));
-    for _ in 0..na + nb {
+    // The end segments of run `b` leave the contact. A point farther
+    // from it than they reach could look past one of them at the
+    // other, so run `a` is judged no farther out than that.
+    let reach = [run_b.0, (run_b.1 + nb - 1) % nb]
+        .map(|i| scaled[b][i].distance(scaled[b][(i + 1) % nb]))
+        .into_iter()
+        .fold(f64::INFINITY, f64::min);
+    let inner = |l: usize, run: (usize, usize)| segments(l, run).skip(1);
+    let side = |to: usize, next: usize| {
+        let far = |l: usize, i: usize| scaled[l][i].distance(scaled[a][to]);
+        // Where the run leaves the contact: at its own last vertex
+        // there, or else at the nearest one of run `b`.
+        let from = if inner(a, run_a).next().is_some() {
+            Some((a, next))
+        } else {
+            inner(b, run_b)
+                .min_by(|&i, &j| far(b, i).total_cmp(&far(b, j)))
+                .map(|i| (b, i))
+        };
+        let [q, exact] = [scaled, loops].map(|points| match from {
+            Some((l, i)) if far(l, i) > reach => {
+                points[l][i].lerp(points[a][to], reach / far(l, i))
+            }
+            _ => points[a][to],
+        });
+        let nearest = segments(b, run_b).min_by(|&i, &j| {
+            let d = |k: usize| distance_to_segment(scaled[b][k], scaled[b][(k + 1) % nb], q);
+            d(i).total_cmp(&d(j))
+        });
+        let i = nearest?;
+        let of = |k: usize| orient2d(loops[b][k], loops[b][(k + 1) % nb], exact);
+        // Nearest to a corner of the run, a point lies outside its
+        // turn: right of a left turn, left of a right turn.
+        let [start, end] = [scaled[b][i], scaled[b][(i + 1) % nb]];
+        let along = (q - start).dot(end - start);
+        let corner = if along <= 0.0 && i != run_b.0 {
+            i
+        } else if along >= (end - start).length_squared() && (i + 1) % nb != run_b.1 {
+            (i + 1) % nb
+        } else {
+            return Some(of(i));
+        };
+        let [before, after] = [(corner + nb - 1) % nb, (corner + 1) % nb];
+        Some(
+            match orient2d(loops[b][before], loops[b][corner], loops[b][after]) {
+                Sign::Positive => Sign::Negative,
+                Sign::Negative => Sign::Positive,
+                Sign::Zero => of(before),
+            },
+        )
+    };
+    let sides = (
+        side(run_a.0, (run_a.0 + 1) % na),
+        side(run_a.1, (run_a.1 + na - 1) % na),
+    );
+    let passes = matches!(
+        sides,
+        (Some(x), Some(y)) if x != Sign::Zero && y != Sign::Zero && x != y
+    );
+    Ok((!passes).then_some(runs))
+}
+
+/// The runs of segments around two that meet, given as (loop, segment)
+/// indices into `scaled`, as far as the loops stay in contact, and the first
+/// and last vertex of each. No vertices if the runs leave the contact on one
+/// side at most: where a run is a whole loop, or a loop is folded onto itself
+/// and its runs join.
+///
+/// The contact may be a long stretch, so no vertex is compared with the same
+/// segment twice.
+#[expect(
+    clippy::type_complexity,
+    reason = "the runs and their ends, used in one place"
+)]
+fn grow<E>(
+    scaled: &[Vec<DVec2>],
+    seeds: [(usize, usize); 2],
+    check: &dyn Fn() -> Result<(), E>,
+) -> Result<([Run; 2], Option<[(usize, usize); 2]>), E> {
+    let depth = tol::CONTACT_DEPTH.mm();
+    let polygons = seeds.map(|(of, _)| &scaled[of]);
+    let len = polygons.map(Vec::len);
+    let back = |run: usize, steps: usize| (seeds[run].1 + len[run] - steps) % len[run];
+    let ahead = |run: usize, steps: usize| (seeds[run].1 + steps) % len[run];
+    // How many segments each run has grown by, backwards and forwards.
+    let mut grown = [[0_usize; 2]; 2];
+    // For each end of each run, how far back and ahead of its seed the other
+    // run is known not to reach it.
+    let mut tried = [[[0_usize, 1]; 2]; 2];
+    let mut joined = [[false; 2]; 2];
+    let mut round = 0_usize;
+    loop {
+        if round.is_multiple_of(SEGMENTS_PER_CHECK) {
+            check()?;
+        }
+        round += 1;
         let mut grew = false;
-        if near(b, run_b, scaled[a][run_a.0]) {
-            run_a.0 = (run_a.0 + na - 1) % na;
-            grew = true;
+        for (run, end) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            if joined[run][end] {
+                continue;
+            }
+            let other = 1 - run;
+            let vertex = match end {
+                0 => back(run, grown[run][0]),
+                _ => ahead(run, grown[run][1] + 1),
+            };
+            let q = polygons[run][vertex];
+            let near = |i: usize| {
+                let polygon = polygons[other];
+                distance_to_segment(polygon[i], polygon[(i + 1) % polygon.len()], q) <= depth
+            };
+            let [most_back, most_ahead] = grown[other];
+            let [from_back, from_ahead] = tried[run][end];
+            // From the ends inwards, as the runs mostly grow side by side.
+            let reached = (0..=most_back.max(most_ahead)).any(|k| {
+                (most_back >= from_back + k && near(back(other, most_back - k)))
+                    || (most_ahead >= from_ahead + k && near(ahead(other, most_ahead - k)))
+            });
+            if reached {
+                grown[run][end] += 1;
+                tried[run][end] = [0, 1];
+                grew = true;
+            } else {
+                tried[run][end] = [most_back + 1, most_ahead + 1];
+            }
         }
-        if near(b, run_b, scaled[a][run_a.1]) {
-            run_a.1 = (run_a.1 + 1) % na;
-            grew = true;
+        let segments = grown.map(|[most_back, most_ahead]| most_back + most_ahead + 1);
+        let runs = [0, 1].map(|run| Run {
+            loop_index: seeds[run].0,
+            first: back(run, grown[run][0]),
+            segments: segments[run],
+            len: len[run],
+        });
+        if (0..2).any(|run| segments[run] + 1 >= len[run]) {
+            return Ok((runs, None));
         }
-        if near(a, run_a, scaled[b][run_b.0]) {
-            run_b.0 = (run_b.0 + nb - 1) % nb;
-            grew = true;
-        }
-        if near(a, run_a, scaled[b][run_b.1]) {
-            run_b.1 = (run_b.1 + 1) % nb;
-            grew = true;
+        let ends = [0, 1].map(|run| (runs[run].first, ahead(run, grown[run][1] + 1)));
+        if seeds[0].0 == seeds[1].0 {
+            // The ends that meet are done; the others may still grow.
+            let n = len[0];
+            let within = |k: usize, run: usize| (k + n - ends[run].0) % n <= segments[run];
+            if within(ends[1].0, 0) {
+                (joined[0][1], joined[1][0]) = (true, true);
+            }
+            if within(ends[0].0, 1) {
+                (joined[0][0], joined[1][1]) = (true, true);
+            }
         }
         if !grew {
-            // The end segments of run `b` leave the contact. A point farther
-            // from it than they reach could look past one of them at the
-            // other, so run `a` is judged no farther out than that.
-            let reach = [run_b.0, (run_b.1 + nb - 1) % nb]
-                .map(|i| scaled[b][i].distance(scaled[b][(i + 1) % nb]))
-                .into_iter()
-                .fold(f64::INFINITY, f64::min);
-            let inner = |l: usize, run: (usize, usize)| segments(l, run).skip(1);
-            let side = |to: usize, next: usize| {
-                let far = |l: usize, i: usize| scaled[l][i].distance(scaled[a][to]);
-                // Where the run leaves the contact: at its own last vertex
-                // there, or else at the nearest one of run `b`.
-                let from = if inner(a, run_a).next().is_some() {
-                    Some((a, next))
-                } else {
-                    inner(b, run_b)
-                        .min_by(|&i, &j| far(b, i).total_cmp(&far(b, j)))
-                        .map(|i| (b, i))
-                };
-                let [q, exact] = [scaled, loops].map(|points| match from {
-                    Some((l, i)) if far(l, i) > reach => {
-                        points[l][i].lerp(points[a][to], reach / far(l, i))
-                    }
-                    _ => points[a][to],
-                });
-                let nearest = segments(b, run_b).min_by(|&i, &j| {
-                    let d =
-                        |k: usize| distance_to_segment(scaled[b][k], scaled[b][(k + 1) % nb], q);
-                    d(i).total_cmp(&d(j))
-                });
-                let i = nearest?;
-                let of = |k: usize| orient2d(loops[b][k], loops[b][(k + 1) % nb], exact);
-                // Nearest to a corner of the run, a point lies outside its
-                // turn: right of a left turn, left of a right turn.
-                let [start, end] = [scaled[b][i], scaled[b][(i + 1) % nb]];
-                let along = (q - start).dot(end - start);
-                let corner = if along <= 0.0 && i != run_b.0 {
-                    i
-                } else if along >= (end - start).length_squared() && (i + 1) % nb != run_b.1 {
-                    (i + 1) % nb
-                } else {
-                    return Some(of(i));
-                };
-                let [before, after] = [(corner + nb - 1) % nb, (corner + 1) % nb];
-                Some(
-                    match orient2d(loops[b][before], loops[b][corner], loops[b][after]) {
-                        Sign::Positive => Sign::Negative,
-                        Sign::Negative => Sign::Positive,
-                        Sign::Zero => of(before),
-                    },
-                )
-            };
-            let sides = (
-                side(run_a.0, (run_a.0 + 1) % na),
-                side(run_a.1, (run_a.1 + na - 1) % na),
-            );
-            return match sides {
-                (Some(x), Some(y)) => x != Sign::Zero && y != Sign::Zero && x != y,
-                _ => false,
-            };
-        }
-        let within = |k: usize, (first, last): (usize, usize), n: usize| {
-            (k + n - first) % n <= (last + n - first) % n
-        };
-        let spans_all = |(first, last): (usize, usize), n: usize| (last + n - first) % n + 1 >= n;
-        let joined = a == b && (within(run_b.0, run_a, na) || within(run_a.0, run_b, na));
-        if spans_all(run_a, na) || spans_all(run_b, nb) || joined {
-            return false;
+            return Ok((runs, (joined == [[false; 2]; 2]).then_some(ends)));
         }
     }
-    false
 }
 
 /// The distance from `q` to the closed segment `ab`.
-fn distance_to_segment(a: DVec2, b: DVec2, q: DVec2) -> f64 {
+pub(super) fn distance_to_segment(a: DVec2, b: DVec2, q: DVec2) -> f64 {
     let along = ((q - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
     let foot = if along.is_nan() {
         a
@@ -331,6 +435,21 @@ fn distance_to_segment(a: DVec2, b: DVec2, q: DVec2) -> f64 {
         a + (b - a) * along
     };
     foot.distance(q)
+}
+
+/// The distance between the closed segments `ab` and `cd`.
+pub(super) fn segment_distance([a, b]: [DVec2; 2], [c, d]: [DVec2; 2]) -> f64 {
+    if segments_meet(a, b, c, d) {
+        return 0.0;
+    }
+    [
+        distance_to_segment(a, b, c),
+        distance_to_segment(a, b, d),
+        distance_to_segment(c, d, a),
+        distance_to_segment(c, d, b),
+    ]
+    .into_iter()
+    .fold(f64::INFINITY, f64::min)
 }
 
 /// Whether `q` lies within [`tol::CONTACT_DEPTH`] of `polygon`, both scaled
@@ -359,7 +478,7 @@ fn inside_polygon(polygon: &[DVec2], q: DVec2) -> bool {
 }
 
 /// Whether the closed segments `ab` and `cd` share a point.
-fn segments_meet(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> bool {
+pub(super) fn segments_meet(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> bool {
     let (d1, d2) = (orient2d(a, b, c), orient2d(a, b, d));
     let (d3, d4) = (orient2d(c, d, a), orient2d(c, d, b));
     if (d1 == d2 && d1 != Sign::Zero) || (d3 == d4 && d3 != Sign::Zero) {
@@ -485,13 +604,7 @@ impl Proxy {
     ) -> Result<Self, Halt<TopoError, E>> {
         let mesh = work
             .tessellate(body, &TessellationSettings::new(chord))
-            .map_err(|halt| {
-                halt.map_failed(|error| match error {
-                    TessellationError::Topology(error) => error,
-                    TessellationError::Geometry(error) => TopoError::Geometry(error),
-                    error => TopoError::Tessellation(Box::new(error)),
-                })
-            })?
+            .map_err(|halt| halt.map_failed(TopoError::from_tessellation))?
             .into_mesh();
         let points = mesh.positions().to_vec();
         let mut proxy = Self {
@@ -1190,7 +1303,7 @@ mod tests {
         let ids: Vec<LoopId> = (0..polygons.len())
             .map(|k| LoopId(u32::try_from(k).unwrap()))
             .collect();
-        check_face_loops(FaceId(0), &ids, &polygons, [None; 2], [1.0; 2])
+        check_face_loops(FaceId(0), &ids, &polygons, [None; 2], [1.0; 2], &|| Ok(()))
     }
 
     #[test]
@@ -1223,7 +1336,15 @@ mod tests {
             [2.0, 2.0],
             [3.9, 3.0],
         ]);
-        check_face_loops(FaceId(0), &[LoopId(0)], &[pinched], [None; 2], [1.0; 2]).unwrap();
+        check_face_loops::<TopoError>(
+            FaceId(0),
+            &[LoopId(0)],
+            &[pinched],
+            [None; 2],
+            [1.0; 2],
+            &|| Ok(()),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -1325,12 +1446,13 @@ mod tests {
     fn crosses(corners: &[[i64; 2]]) -> bool {
         #[expect(clippy::cast_precision_loss, reason = "small whole numbers")]
         let corners: Vec<[f64; 2]> = corners.iter().map(|c| c.map(|x| x as f64)).collect();
-        check_face_loops(
+        check_face_loops::<TopoError>(
             FaceId(0),
             &[LoopId(0)],
             &[traced(&corners)],
             [None; 2],
             [1.0; 2],
+            &|| Ok(()),
         )
         .is_err()
     }

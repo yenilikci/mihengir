@@ -515,21 +515,25 @@ fn extruded_with_extruded() {
     check_booleans(&nut, &small, (1.0 + PI / 4.0) * 6.0);
 }
 
-/// Valid profiles whose bodies [`Body::check`] refuses, because it samples
-/// and triangulates them too coarsely. ADR 0036 lists them. A refusal is an
-/// error with a code, never a wrong body; whoever makes the check finer turns
-/// these into bodies.
+/// Valid profiles with parts finer than the chords that stand for their arcs:
+/// [`Body::check`] refused them before it cut the arcs as far as the parts
+/// need (ADR 0037).
 #[test]
-fn valid_profiles_that_the_check_refuses() {
-    let refused = |outer: SketchLoop, holes: &[SketchLoop]| {
+fn profiles_with_small_and_flat_arcs_extrude() {
+    let solid = |outer: SketchLoop, holes: &[SketchLoop]| {
         let profile = Profile::new(&Sketch {
-            outer,
+            outer: outer.clone(),
             holes: holes.to_vec(),
         });
-        match extrude(FEATURE, &profile.unwrap(), MM(5.0)) {
-            Err(PrimitiveError::Topology(error)) => error.code(),
-            other => panic!("{other:?}"),
+        let body = solid(outer, holes, 5.0);
+        let volume = mass_properties(&body).unwrap().volume.value.mm3();
+        let expected = profile.unwrap().area().mm2() * 5.0;
+        assert!((volume - expected).abs() < 1e-8 * expected.max(1.0));
+        for deviation in [ChordDeviation::PREVIEW, ChordDeviation::EXPORT] {
+            let mesh = tessellate(&body, &TessellationSettings::new(deviation)).unwrap();
+            mesh.mesh().check_closed_manifold().unwrap();
         }
+        body
     };
     // Flat arcs that leave their chord by `bow`.
     let flat = |chord: f64, bow: f64| {
@@ -543,12 +547,24 @@ fn valid_profiles_that_the_check_refuses() {
         )
     };
     for chord in [0.3, 1.0, 10.0] {
-        assert_eq!(refused(flat(chord, 0.02), &[]), "E_TRIANGULATION_FAILED");
-        assert_eq!(solid(flat(chord, 0.04), &[], 5.0).faces().count(), 4);
+        for bow in [0.04, 0.02, 1e-3] {
+            assert_eq!(solid(flat(chord, bow), &[]).faces().count(), 4);
+        }
     }
     // A thin wall between a hole and a long arc.
     let hole = [circle(45.5819, 9.0668, 3.0)];
-    assert_eq!(refused(circle(0.0, 0.0, 50.0), &hole), "E_CROSSING_LOOPS");
+    let drilled = solid(circle(0.0, 0.0, 50.0), &hole);
+    // A boolean makes the same wall.
+    let disc = cylinder(FEATURE, MM(50.0), MM(5.0)).unwrap();
+    let drill = cylinder(FeatureId::new(10), MM(3.0), MM(15.0)).unwrap();
+    let cut = boolean(
+        &disc,
+        &moved(&drill, 45.5819, 9.0668, -5.0),
+        BooleanOp::Difference,
+    );
+    let volume = |body: &Body| mass_properties(body).unwrap().volume.value.mm3();
+    let cut = cut.unwrap().into_body();
+    assert!((volume(&cut) - volume(&drilled)).abs() < 1e-6);
     let wall = path(
         [0.9, 1.5],
         &[
@@ -557,7 +573,7 @@ fn valid_profiles_that_the_check_refuses() {
             arc([0.9, 1.5], [1.95, 0.6], CCW),
         ],
     );
-    assert_eq!(refused(wall, &[]), "E_TRIANGULATION_FAILED");
+    solid(wall, &[]);
     let wall = path(
         [0.2, 0.0],
         &[
@@ -566,7 +582,7 @@ fn valid_profiles_that_the_check_refuses() {
             line(0.2, 0.0),
         ],
     );
-    assert_eq!(refused(wall, &[]), "E_MESH_NON_MANIFOLD_EDGE");
+    solid(wall, &[]);
     let wall = path(
         [0.1, 0.2],
         &[
@@ -577,7 +593,7 @@ fn valid_profiles_that_the_check_refuses() {
             line(0.1, 0.2),
         ],
     );
-    assert_eq!(refused(wall, &[]), "E_MESH_OPEN_EDGE");
+    solid(wall, &[]);
     // A cusp between two arcs.
     let cusp = path(
         [4.0, 3.0],
@@ -588,8 +604,23 @@ fn valid_profiles_that_the_check_refuses() {
             arc([4.0, 3.0], [2.5, 5.5], CW),
         ],
     );
-    assert_eq!(refused(cusp, &[]), "E_CROSSING_LOOPS");
-    // Regions that are hardly wider than the resolution.
+    solid(cusp, &[]);
+}
+
+/// Regions hardly wider than the resolution, whose volume the check cannot
+/// tell from zero: an error with a code, never a wrong body.
+#[test]
+fn profiles_hardly_wider_than_the_resolution_are_refused() {
+    let refused = |outer: SketchLoop, holes: &[SketchLoop]| {
+        let profile = Profile::new(&Sketch {
+            outer,
+            holes: holes.to_vec(),
+        });
+        match extrude(FEATURE, &profile.unwrap(), MM(5.0)) {
+            Err(PrimitiveError::Topology(error)) => error.code(),
+            other => panic!("{other:?}"),
+        }
+    };
     let sliver = polygon(&[[0.0, 0.0], [100.0, 0.0], [0.0, 2e-6]]);
     assert_eq!(refused(sliver, &[]), "E_MISORIENTED_SHELL");
     let speck = |s: f64| polygon(&[[0.0, 0.0], [s, 0.0], [s, s], [0.0, s]]);
@@ -608,7 +639,7 @@ proptest! {
     /// profile's own closed form and a polygon give.
     #[test]
     fn random_profiles_extrude_to_valid_bodies(
-        radii in prop::collection::vec((6.0..12.0_f64, 0.05..0.4_f64, any::<bool>()), 3..10),
+        radii in prop::collection::vec((6.0..12.0_f64, -3.0..-0.4_f64, any::<bool>()), 3..10),
         turn in 0.0..TAU,
         hole in 0.5..1.5_f64,
         height in 0.01..50.0_f64,
@@ -630,6 +661,8 @@ proptest! {
         let mut cut = 0.0;
         for (k, &(_, size, round)) in radii.iter().enumerate() {
             let (before, here, after) = (corner(k + count - 1), corner(k), corner(k + 1));
+            // Corners from 0.001 to 0.4 mm, as many small as large.
+            let size = libm::exp10(size);
             let (a, b) = (along(here, before, size), along(here, after, size));
             if k == 0 {
                 start = a;
@@ -642,7 +675,7 @@ proptest! {
             let cross = v[0] * u[1] - v[1] * u[0];
             let half = libm::atan2(cross.abs(), u[0] * v[0] + u[1] * v[1]) / 2.0;
             cut += cross / 2.0;
-            if round && half < 1.5 {
+            if round && half < 1.57 {
                 // The centre is on the bisector, at right angles to both
                 // sides.
                 let r = size * libm::tan(half);
@@ -681,6 +714,45 @@ proptest! {
         prop_assert!((centre.x - expected.x.mm()).abs() < 1e-8);
         prop_assert!((centre.y - expected.y.mm()).abs() < 1e-8);
         prop_assert!((centre.z - height / 2.0).abs() < 1e-8);
+        let settings = TessellationSettings::new(ChordDeviation::PREVIEW);
+        tessellate(&body, &settings).unwrap().mesh().check_closed_manifold().unwrap();
+    }
+
+    /// Corners on a small grid, joined by lines and by arcs from flat to
+    /// nearly full, at sizes from 5 to 0.05 mm: every one that is a profile
+    /// extrudes, with its volume.
+    #[test]
+    fn random_small_profiles_with_arcs_extrude(
+        corners in prop::collection::vec((0..6_i32, 0..6_i32, -0.5..2.5_f64, 0..6_u8), 2..7),
+        scale in prop::sample::select(vec![1.0, 0.3, 0.1, 0.03, 0.01]),
+    ) {
+        let at = |k: usize| {
+            let (x, y, ..) = corners[k % corners.len()];
+            [f64::from(x) * scale, f64::from(y) * scale]
+        };
+        let segments: Vec<Segment> = (0..corners.len())
+            .map(|k| {
+                let ([ax, ay], [bx, by]) = (at(k), at(k + 1));
+                let (_, _, exponent, kind) = corners[k];
+                // How far the centre lies from the chord, in chords.
+                let t = libm::exp10(exponent) * if kind & 1 == 0 { 1.0 } else { -1.0 };
+                let centre = [
+                    f64::midpoint(ax, bx) - (by - ay) * t,
+                    f64::midpoint(ay, by) + (bx - ax) * t,
+                ];
+                match kind {
+                    0 | 1 => line(bx, by),
+                    2 | 3 => arc([bx, by], centre, CCW),
+                    _ => arc([bx, by], centre, CW),
+                }
+            })
+            .collect();
+        let sketch = Sketch { outer: path(at(0), &segments), holes: vec![] };
+        let Ok(profile) = Profile::new(&sketch) else { return Ok(()) };
+        let body = extrude(FEATURE, &profile, MM(5.0 * scale)).unwrap();
+        let volume = mass_properties(&body).unwrap().volume.value.mm3();
+        let expected = profile.area().mm2() * 5.0 * scale;
+        prop_assert!((volume - expected).abs() < 1e-9 * expected.max(1.0));
         let settings = TessellationSettings::new(ChordDeviation::PREVIEW);
         tessellate(&body, &settings).unwrap().mesh().check_closed_manifold().unwrap();
     }

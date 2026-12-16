@@ -10,6 +10,7 @@ use crate::mesh::{
 use crate::ops::PrimitiveError;
 use crate::profile::ProfileError;
 use crate::props::PropsError;
+use crate::topo::pieces::{Cuts, Loops, Trace};
 use crate::topo::{Body, TopoError};
 
 /// How far work may go: how many triangles one tessellation may have, and
@@ -58,15 +59,30 @@ impl<E> Work<'_, E> {
         settings: &TessellationSettings,
     ) -> Result<Tessellation, Halt<TessellationError, E>> {
         let settings = settings.with_triangle_budget(self.limit);
-        tessellate_while(body, &settings, &|| self.check()).map_err(|halt| {
-            match (halt, self.past_limit) {
-                (
-                    Halt::Failed(TessellationError::TriangleBudgetExceeded { .. }),
-                    Some(past_limit),
-                ) => Halt::Stopped(past_limit()),
-                (halt, _) => halt,
+        tessellate_while(body, &settings, &|| self.check()).map_err(|halt| self.limited(halt))
+    }
+
+    /// Cuts the edges of a face for the validity check, as
+    /// [`Loops::separate`] does, within these bounds.
+    pub fn separate(
+        &self,
+        loops: &Loops<'_>,
+        cuts: &mut Cuts,
+    ) -> Result<Vec<Trace>, Halt<TessellationError, E>> {
+        loops
+            .separate(cuts, false, self.limit, &|| self.check())
+            .map(|(traces, _)| traces)
+            .map_err(|halt| self.limited(halt))
+    }
+
+    /// `halt`, from outside if it passed the limit and that ends the work.
+    fn limited(&self, halt: Halt<TessellationError, E>) -> Halt<TessellationError, E> {
+        match (halt, self.past_limit) {
+            (Halt::Failed(TessellationError::TriangleBudgetExceeded { .. }), Some(past_limit)) => {
+                Halt::Stopped(past_limit())
             }
-        })
+            (halt, _) => halt,
+        }
     }
 }
 

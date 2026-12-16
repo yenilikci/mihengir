@@ -66,4 +66,5 @@ What becomes easier or harder, and what follow-up work this creates.
 | [0033](0033-acceptance-of-m2.md) | Acceptance of M2 | accepted |
 | [0035](0035-faces-that-fall-into-parts.md) | Faces that fall into parts | accepted |
 | [0036](0036-sketch-profiles-and-extrude.md) | Sketch profiles and extrude | accepted |
+| [0037](0037-check-bodies-with-small-arcs.md) | Check bodies with small arcs | accepted |
 | [0038](0038-revolve.md) | Revolve | accepted |

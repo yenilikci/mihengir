@@ -11,7 +11,9 @@ use crate::geom::{Curve, GeomError, ParametricCurve, ParametricSurface, Sense, S
 use crate::math::{Length, Point3, UnitVector3};
 use crate::tol::{self, ChordDeviation};
 use crate::topo::outline::{self, Outline, Sample};
+use crate::topo::pieces::{Cuts, Loops};
 use crate::topo::{Body, Edge, Face, FaceId, LoopId, TopoError};
+use crate::work::Halt;
 
 /// How many proxy edges fit along the extent of the operands: the boolean
 /// proxy bounds edges by the extent divided by this number.
@@ -229,6 +231,11 @@ impl TessellationError {
 ///    bound, no chord is longer than [`TessellationSettings::max_edge`]. A
 ///    vertex becomes one mesh vertex and an edge sample another, shared by
 ///    every face that uses it, so the mesh is watertight by construction.
+///    If a later step fails because these chords are too coarse for the
+///    body, such as the one chord of a flat arc that falls on the line
+///    opposite, the edges of every face are cut until its chords lie apart
+///    as its loops do, and the steps run once more (ADR 0037). Where that
+///    cannot be done, as for loops that touch, the failure stands.
 /// 2. **Loops in the parameter plane.** Each loop is traced in its face's
 ///    parameter plane the way the validity check traces it: its edge
 ///    samples are projected onto the surface and periodic parameters are
@@ -326,6 +333,56 @@ pub(crate) fn tessellate_while<E: From<TessellationError>>(
     settings: &TessellationSettings,
     check: &dyn Fn() -> Result<(), E>,
 ) -> Result<Tessellation, E> {
+    let mut cuts: Cuts = Vec::new();
+    let ended = |halt| match halt {
+        Halt::Failed(error) => E::from(error),
+        Halt::Stopped(error) => error,
+    };
+    let check = || check().map_err(Halt::Stopped);
+    match tessellate_at(body, settings, &mut cuts, &check) {
+        Err(Halt::Failed(
+            error @ (TessellationError::TriangulationFailed { .. } | TessellationError::Mesh(_)),
+        )) => {
+            let before: usize = cuts.iter().map(Vec::len).sum();
+            for (_, face) in body.faces() {
+                if let Some(surface) = body.surfaces().get(face.surface()) {
+                    let loops = Loops {
+                        body,
+                        face,
+                        surface,
+                    };
+                    let (_, apart) = loops
+                        .separate(&mut cuts, true, settings.triangle_budget, &check)
+                        .map_err(ended)?;
+                    if !apart {
+                        return Err(error.into());
+                    }
+                }
+            }
+            if cuts.iter().map(Vec::len).sum::<usize>() == before {
+                return Err(error.into());
+            }
+            match tessellate_at(body, settings, &mut cuts, &check) {
+                // The cuts did not help, and the error without them is about
+                // the body as the caller knows it.
+                Err(Halt::Failed(
+                    TessellationError::TriangulationFailed { .. } | TessellationError::Mesh(_),
+                )) => Err(error.into()),
+                result => result.map_err(ended),
+            }
+        }
+        result => result.map_err(ended),
+    }
+}
+
+/// Tessellates `body` with its edges cut at `cuts`, which is filled in as the
+/// settings say for the edges that it does not hold yet.
+fn tessellate_at<E: From<TessellationError>>(
+    body: &Body,
+    settings: &TessellationSettings,
+    cuts: &mut Cuts,
+    check: &dyn Fn() -> Result<(), E>,
+) -> Result<Tessellation, E> {
     let mut out = Output {
         check,
         work: Cell::new(0),
@@ -336,8 +393,11 @@ pub(crate) fn tessellate_while<E: From<TessellationError>>(
         normals: Vec::new(),
     };
     let mut edge_samples = Vec::new();
-    for (_, edge) in body.edges() {
-        let samples = out.sample_edge(edge)?;
+    for (id, edge) in body.edges() {
+        if cuts.len() <= id.get() as usize {
+            cuts.push(out.edge_cuts(edge)?);
+        }
+        let samples = out.sample_edge(edge, &cuts[id.get() as usize])?;
         edge_samples.push(samples);
     }
     let mut faces = Vec::new();
@@ -531,14 +591,13 @@ impl<E: From<TessellationError>> Output<'_, E> {
         }
     }
 
-    /// The mesh vertices along `edge`, from its start vertex to its end
-    /// vertex.
-    fn sample_edge(&mut self, edge: &Edge) -> Result<Vec<u32>, TessellationError> {
+    /// The parameters at which the settings cut `edge`, with both ends.
+    fn edge_cuts(&self, edge: &Edge) -> Result<Vec<f64>, TessellationError> {
         let range = edge.range();
         let (start, end) = (range.start, range.end);
         let span = end - start;
         let closed = edge.start() == edge.end();
-        let parameters = match edge.curve() {
+        Ok(match edge.curve() {
             Curve::Line(_) => uniform(start, end, self.line_steps(span)?),
             Curve::Circle(circle) => {
                 let r = circle.radius().mm();
@@ -607,7 +666,16 @@ impl<E: From<TessellationError>> Output<'_, E> {
                 }
                 parameters
             }
-        };
+        })
+    }
+
+    /// The mesh vertices along `edge`, cut at `parameters`, from its start
+    /// vertex to its end vertex.
+    fn sample_edge(
+        &mut self,
+        edge: &Edge,
+        parameters: &[f64],
+    ) -> Result<Vec<u32>, TessellationError> {
         let first = edge.start().get();
         let last = edge.end().get();
         self.check_samples(parameters.len() - 2)?;

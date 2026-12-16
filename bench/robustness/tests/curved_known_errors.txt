@@ -26,7 +26,6 @@
 7883947407542020466 815 Union
 7883947407542020466 815 Intersection
 7883947407542020466 815 Difference
-7883947407542020466 836 Union
 7883947407542020466 936 Union
 1 56 Union
 1 70 Union
@@ -46,7 +45,6 @@
 2 25 Union
 2 25 Intersection
 2 25 Difference
-2 100 Intersection
 2 146 Difference
 2 225 Union
 2 225 Intersection
@@ -55,7 +53,6 @@
 2 410 Union
 2 410 Intersection
 2 410 Difference
-2 485 Difference
 2 564 Union
 2 564 Intersection
 2 564 Difference
