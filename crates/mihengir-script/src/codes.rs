@@ -208,8 +208,8 @@ pub static CODES: &[CodeInfo] = &[
     entry(
         "E_BOOLEAN_UNVERIFIED",
         "boolean result failed every check",
-        "Each attempt at the operation gave a result that the engine's checks rejected. This happens where the operands nearly touch.",
-        NUDGE,
+        "Each attempt at the operation gave a result that the engine's checks rejected. This happens where the operands nearly touch, and where a round surface runs smoothly into another.",
+        "For a round end on a rod of the same radius, draw the rod and its end as one outline and `revolve` it, instead of joining a ball or half a ball to a cylinder. Otherwise move one operand by a small but clear amount, so that faces either coincide exactly or stay well apart. If it still fails, report it with the input.",
     ),
     entry(
         "E_CALL_ARGUMENTS",
