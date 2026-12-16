@@ -222,10 +222,10 @@ fn surface_peaks<E>(
                     let offset = circle.frame().origin().to_mm_dvec3() - origin;
                     let height = along * offset.dot(along);
                     let major = (offset - height).length();
-                    let across = direction - along * direction.dot(along);
-                    let outward = across
-                        .try_normalize()
-                        .unwrap_or_else(|| along.any_orthonormal_vector());
+                    let x = along.any_orthonormal_vector();
+                    let y = along.cross(x);
+                    let angle = libm::atan2(y.dot(direction), x.dot(direction));
+                    let outward = x * libm::cos(angle) + y * libm::sin(angle);
                     let mut peaks = apexes();
                     for side in [major, -major] {
                         let centre = origin + height + outward * side;
@@ -407,6 +407,16 @@ fn surface_bound<E>(
     check: &dyn Fn() -> Result<(), E>,
 ) -> Result<f64, E> {
     Ok(match surface {
+        Surface::Plane(plane) => {
+            let frame = plane.frame();
+            let (x, y) = (frame.x_axis().to_dvec3(), frame.y_axis().to_dvec3());
+            let slope = libm::hypot(x.dot(direction), y.dot(direction));
+            let slack = slope * 2.0 * tol::MAX_MODEL_EXTENT.mm();
+            if slack > tol::LINEAR_RESOLUTION.mm() {
+                return Ok(f64::INFINITY);
+            }
+            frame.origin().to_mm_dvec3().dot(direction) + slack
+        }
         Surface::Cylinder(cylinder) => {
             let frame = cylinder.frame();
             // A rotated axis is perpendicular only up to rounding.
