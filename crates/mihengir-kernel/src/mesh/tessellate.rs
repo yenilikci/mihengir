@@ -4,7 +4,9 @@ use core::cell::Cell;
 use core::f64::consts::TAU;
 use std::collections::{BTreeMap, BTreeSet};
 
-use spade::{ConstrainedDelaunayTriangulation, HasPosition, Point2, Triangulation};
+use spade::{
+    ConstrainedDelaunayTriangulation, HasPosition, Point2, PositionInTriangulation, Triangulation,
+};
 
 use super::{MeshError, SourceTag, TriMesh};
 use crate::geom::{Curve, GeomError, ParametricCurve, ParametricSurface, Sense, Surface};
@@ -465,6 +467,15 @@ struct Boundary {
     singular: bool,
 }
 
+/// The points that cut the edge from `a` to `b` into equal `pieces` in the
+/// parameter plane.
+fn between(a: PlaneVertex, b: PlaneVertex, pieces: u32) -> impl Iterator<Item = [f64; 2]> {
+    (1..pieces).map(move |k| {
+        let t = f64::from(k) / f64::from(pieces);
+        [0, 1].map(|i| a.uv[i] + (b.uv[i] - a.uv[i]) * t)
+    })
+}
+
 /// A vertex of the parameter-plane triangulation.
 #[derive(Clone, Copy, Debug)]
 struct PlaneVertex {
@@ -856,13 +867,20 @@ impl<E: From<TessellationError>> Output<'_, E> {
         // than the angle of a segment of a curve. A facet may stand
         // perpendicular to the surface at a corner of a coarse boundary
         // chord; one turned further is folded over.
+        // Where the triangle is lower than the resolution, the direction of
+        // the facet is only rounding, and no split would ever mend it.
         let facet = (points[1] - points[0]).cross(points[2] - points[0]);
-        let folded = corners.iter().any(|v| {
-            surface
-                .normal(v.uv[0], v.uv[1])
-                .is_ok_and(|n| n.to_dvec3().dot(facet) < rules.min_turn_cos * facet.length())
+        let base = (0..3).fold(0.0_f64, |most, i| {
+            most.max(points[i].distance(points[(i + 1) % 3]))
         });
-        if !folded && surface.project(centroid)?.point.distance(centroid).mm() <= rules.deviation {
+        let folded = facet.length() > base * tol::LINEAR_RESOLUTION.mm()
+            && corners.iter().any(|v| {
+                surface
+                    .normal(v.uv[0], v.uv[1])
+                    .is_ok_and(|n| n.to_dvec3().dot(facet) < rules.min_turn_cos * facet.length())
+            });
+        let close = surface.project(centroid)?.point.distance(centroid).mm() <= rules.deviation;
+        if close && !folded {
             return Ok(None);
         }
         let length =
@@ -872,6 +890,7 @@ impl<E: From<TessellationError>> Output<'_, E> {
             .filter(|&&(_, _, boundary)| !boundary)
             .max_by(|x, y| length(x.0).total_cmp(&length(y.0)));
         Ok(Some(match longest {
+            Some(&(_, key, _)) if close => CentroidSplit::Unfold(key),
             Some(&(_, key, _)) => CentroidSplit::Edge(key),
             None => CentroidSplit::Centroid(
                 [0, 1].map(|i| (corners[0].uv[i] + corners[1].uv[i] + corners[2].uv[i]) / 3.0),
@@ -960,6 +979,7 @@ impl<E: From<TessellationError>> Output<'_, E> {
         let inside = interior(&face.plane);
         let mut visited = vec![false; face.plane.num_undirected_edges()];
         let mut forced = vec![false; face.plane.num_undirected_edges()];
+        let mut folded = forced.clone();
         let mut splits = Vec::new();
         let mut aligned = Vec::new();
         let mut failing = Vec::new();
@@ -975,9 +995,8 @@ impl<E: From<TessellationError>> Output<'_, E> {
             });
             match self.centroid_split(surface, &edges, rules)? {
                 Some(CentroidSplit::Edge(key)) => forced[key] = true,
-                Some(CentroidSplit::Centroid(uv)) => {
-                    splits.push(uv);
-                }
+                Some(CentroidSplit::Unfold(key)) => folded[key] = true,
+                Some(CentroidSplit::Centroid(uv)) => splits.push(uv),
                 None => {}
             }
         }
@@ -1008,7 +1027,13 @@ impl<E: From<TessellationError>> Output<'_, E> {
                     }
                 }
                 let chord = chords.contains(&(a.index.min(b.index), a.index.max(b.index)));
-                let pieces = self.pieces(surface, rules, [a, b], forced[key] || chord)?;
+                let mut pieces = self.pieces(surface, rules, [a, b], forced[key] || chord)?;
+                // Between triangles that are flat in the parameter plane, the
+                // middle of an edge can already be a vertex. A cut there
+                // unfolds nothing, in any round.
+                if pieces == 1 && folded[key] && !between(a, b, 2).all(|uv| face.has(uv)) {
+                    pieces = 2;
+                }
                 if pieces > 1 {
                     let length = self.point(a.index).distance(self.point(b.index)).mm();
                     let sides = [edge.face(), edge.rev().face()].map(|f| f.fix().index());
@@ -1050,12 +1075,9 @@ impl<E: From<TessellationError>> Output<'_, E> {
         // Made one at a time: a round can cut few edges into very many
         // pieces. No insertion removes a triangle, so a face that is too
         // large now would also be at the start of the next round.
-        let along = cuts.into_iter().flat_map(|([a, b], pieces)| {
-            (1..pieces).map(move |k| {
-                let t = f64::from(k) / f64::from(pieces);
-                [0, 1].map(|i| a.uv[i] + (b.uv[i] - a.uv[i]) * t)
-            })
-        });
+        let along = cuts
+            .into_iter()
+            .flat_map(|([a, b], pieces)| between(a, b, pieces));
         for uv in splits.into_iter().chain(along) {
             self.step()?;
             let point = surface.point(uv[0], uv[1]);
@@ -1266,6 +1288,12 @@ impl<'a> FacePlane<'a> {
         TessellationError::TriangulationFailed { face: self.id }
     }
 
+    /// Whether the plane has a vertex at `uv`.
+    fn has(&self, uv: [f64; 2]) -> bool {
+        let at = self.vertex(uv, 0, false).position;
+        matches!(self.plane.locate(at), PositionInTriangulation::OnVertex(_))
+    }
+
     /// A vertex of the plane. Underflow mitigation only zeroes scaled
     /// coordinates below 2^-142; the parameters evaluated on the surface are
     /// kept as they are.
@@ -1286,6 +1314,9 @@ impl<'a> FacePlane<'a> {
 enum CentroidSplit {
     /// At the midpoint of the interior edge with this key.
     Edge(usize),
+    /// At the same place, for a triangle that only folds over: its centroid
+    /// is close to the surface.
+    Unfold(usize),
     /// At these parameters, inside the triangle.
     Centroid([f64; 2]),
 }
