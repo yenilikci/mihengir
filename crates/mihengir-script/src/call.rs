@@ -280,6 +280,7 @@ fn bind<'v>(
                 read(parameter, value)
             }
             (None, Default::Zero) => Ok(Some(Argument::Length(Length::from_mm(0.0)))),
+            (None, Default::FullTurn) => Ok(Some(Argument::Angle(360.0))),
             (None, Default::None) => continue,
             (None, Default::Required) => Err(wrong(format!(
                 "`{}` needs `{}`",

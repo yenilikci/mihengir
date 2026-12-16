@@ -41,6 +41,7 @@ impl Builtin {
                 Default::Required => parameter.name.to_owned(),
                 Default::None => format!("{}=None", parameter.name),
                 Default::Zero => format!("{}=0", parameter.name),
+                Default::FullTurn => format!("{}=360", parameter.name),
             })
             .collect::<Vec<_>>()
             .join(", ");
@@ -79,9 +80,9 @@ expect(bracket.volume, approx(20*mm * t * (width + 25*mm - t) - holes_volume, re
 - Do not name a variable like a builtin: after `box = …`, `box(…)` no longer works.
 - `a + b` unites solids, `a - b` cuts, `a & b` intersects. `a + [b, c]` and `a - [b, c]` take a list, which is faster than a loop.
 - Solids never change: `s.move(…)` returns a new one. Below, `s` is any solid. `rotate` turns about the world axes through the origin, so rotate first, then move: `cylinder(h=9*mm, d=3*mm).rotate("x", 90*deg).move(z=5*mm)`.
-- There is no fillet, chamfer, revolve, sweep, mirror, scale or face selection yet, and no `sum` or `round`.
-- Every primitive is centred on the origin in x, y and z: `box(10, 10, 4)` reaches from z = -2 to z = 2. So is an extrusion in z; in x and y it lies where its sketch does.
-- A sketch is flat and no solid: only `extrude` takes it. `sketch - hole` and `sketch - [a, b]` cut sketches out of it, which must lie inside without touching an edge or each other. Sketches cannot be added: draw one outline, or add the extruded solids.
+- There is no fillet, chamfer, sweep, mirror, scale or face selection yet, and no `sum` or `round`.
+- Every primitive is centred on the origin in x, y and z: `box(10, 10, 4)` reaches from z = -2 to z = 2. So is an extrusion in z; in x and y it lies where its sketch does. A revolved solid is not centred: it has the heights of its sketch.
+- A sketch is flat and no solid: only `extrude` and `revolve` take it. `sketch - hole` and `sketch - [a, b]` cut sketches out of it, which must lie inside without touching an edge or each other. Sketches cannot be added: draw one outline, or add the solids.
 - Put one solid on or beside another without arithmetic: `lid.next_to(base, "+z")` moves the lid up or down onto the base, `rib.align(base, x="min")` makes their left faces flush. Place solids before you cut them; both measure their solids, which takes time for complex ones.
 - A cutting tool should reach past the faces it goes through, by 1 mm for example.
 - End with at least one `part`. Names of parts and of parameters must be unique. A failed `expect` is reported and the script goes on. Expect only values that you can calculate.
@@ -150,6 +151,7 @@ pub fn reference() -> String {
                     Default::Required => "required",
                     Default::None => "none",
                     Default::Zero => "0",
+                    Default::FullTurn => "360",
                 }
             );
         }

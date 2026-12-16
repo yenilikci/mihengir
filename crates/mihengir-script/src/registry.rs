@@ -52,6 +52,8 @@ pub enum Default {
     None,
     /// It is zero when left out.
     Zero,
+    /// It is an angle of 360° when left out.
+    FullTurn,
 }
 
 /// A parameter of a [`Builtin`].
@@ -262,6 +264,22 @@ pub static BUILTINS: &[Builtin] = &[
         description: "The solid with the sketch as its section and height `h` along z, centred on z = 0.",
         example: "extrude(rectangle(40*mm, 20*mm) - circle(d=8*mm), 4*mm)",
         run: sketch::extrude,
+    },
+    Builtin {
+        name: "revolve",
+        form: Form::Function,
+        parameters: &[
+            required("sketch", Kind::Sketch),
+            Parameter {
+                name: "angle",
+                kind: Kind::Angle,
+                default: Default::FullTurn,
+            },
+        ],
+        returns: "solid",
+        description: "The solid that the sketch sweeps around the z axis. Its x is the distance from the axis, never negative, and its y is the height z. A smaller `angle` starts at +x and goes counterclockwise.",
+        example: "revolve(outline([(0, 0), (9*mm, 0), (4*mm, 20*mm), (0, 20*mm)]))",
+        run: sketch::revolve,
     },
     Builtin {
         name: "move",
@@ -476,6 +494,13 @@ pub(crate) static GUESSES: &[(&str, Form, &str)] = &[
     ("ngon", Form::Function, "use `regular_polygon(sides, r)`"),
     ("linear_extrude", Form::Function, "use `extrude(sketch, h)`"),
     ("prism", Form::Function, "use `extrude(sketch, h)`"),
+    (
+        "rotate_extrude",
+        Form::Function,
+        "use `revolve(sketch, angle)`",
+    ),
+    ("lathe", Form::Function, "use `revolve(sketch, angle)`"),
+    ("turn", Form::Function, "use `revolve(sketch, angle)`"),
     ("ball", Form::Function, "use `sphere(r)`"),
     (
         "ring",
@@ -560,6 +585,11 @@ pub(crate) static GUESSES: &[(&str, Form, &str)] = &[
     ("intersection", Form::Method, "use `a & b`"),
     ("intersect", Form::Method, "use `a & b`"),
     ("extrude", Form::SketchMethod, "use `extrude(sketch, h)`"),
+    (
+        "revolve",
+        Form::SketchMethod,
+        "use `revolve(sketch, angle)`",
+    ),
     (
         "rotate",
         Form::SketchMethod,

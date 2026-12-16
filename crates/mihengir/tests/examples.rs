@@ -461,6 +461,28 @@ fn facts(example: &str, value: &dyn Fn(&str) -> f64) -> Vec<Fact> {
                 ),
             ]
         }
+        "v_belt_pulley" => {
+            let (rim, bore) = (value("rim_d") / 2.0, value("bore") / 2.0);
+            let (grooves, root) = (value("grooves"), rim - 8.0);
+            let width = grooves * 12.0 + 2.0;
+            let wheel = disc(2.0 * rim) - disc(2.0 * bore);
+            let groove =
+                disc(2.0 * rim) * 10.0 - 2.0 * frustum(rim, root, 3.0) - disc(2.0 * root) * 4.0;
+            let keyway = (bore + 2.0) * 5.0 - strip(bore, 2.5);
+            let count = count("grooves");
+            vec![fact(
+                "pulley",
+                (wheel - keyway) * width - grooves * groove,
+                (rim, rim, (-width / 2.0, width / 2.0)),
+                // Two sides of each groove; the bore, the rim and the root of
+                // each groove; both ends and the keyway.
+                &[
+                    ("cone", 2 * count),
+                    ("cylinder", 2 + 2 * count),
+                    ("plane", 5),
+                ],
+            )]
+        }
         _ => panic!("no facts for {example}.star"),
     }
 }
@@ -579,6 +601,7 @@ examples! {
     spoked_wheel
     stepped_shaft
     table
+    v_belt_pulley
 }
 
 #[cfg(not(target_family = "wasm"))]

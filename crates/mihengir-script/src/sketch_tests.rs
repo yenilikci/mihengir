@@ -1,4 +1,4 @@
-//! Tests of the sketch builtins and of `extrude`.
+//! Tests of the sketch builtins, of `extrude` and of `revolve`.
 
 use core::f64::consts::PI;
 
@@ -235,28 +235,28 @@ extrude([(0, 0), (1, 0), (0, 1)], 5)
 "), @r#"
     error[E_TYPE]: `solid` expects a solid, not a value of type sketch
      --> part.star:4:1
-      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)`
+      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)` or `revolve(sketch)`
     error[E_TYPE]: cannot use `-` between solid and sketch
      --> part.star:5:1
-      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)`
+      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)` or `revolve(sketch)`
     error[E_TYPE]: the list after `+` holds a value of type sketch at index 1, not a solid
      --> part.star:6:1
-      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)`
+      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)` or `revolve(sketch)`
     error[E_TYPE]: `solids` expects a list of solids, not a value of type sketch
      --> part.star:7:1
-      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)`
+      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)` or `revolve(sketch)`
     error[E_TYPE]: `solids` holds a value of type sketch at index 0, not a solid
      --> part.star:8:1
-      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)`
+      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)` or `revolve(sketch)`
     error[E_UNKNOWN_ATTRIBUTE]: a sketch has no `volume`
      --> part.star:9:1
-      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)`
+      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)` or `revolve(sketch)`
     error[E_UNKNOWN_ATTRIBUTE]: a sketch has no `rotate`
      --> part.star:10:1
       hint: turn the solid: `extrude(sketch, h).rotate("z", angle)`
     error[E_UNKNOWN_ATTRIBUTE]: a sketch has no `fillet`
      --> part.star:11:1
-      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)`
+      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)` or `revolve(sketch)`
     error[E_TYPE]: cannot use `-` between sketch and solid
      --> part.star:12:1
       hint: a sketch is flat, as `circle`, `rectangle` and `outline` draw it
@@ -273,7 +273,7 @@ extrude([(0, 0), (1, 0), (0, 1)], 5)
       hint: a sketch is flat, as `circle`, `rectangle` and `outline` draw it
     error[E_TYPE]: `sketch` expects a sketch, not a value of type list
      --> part.star:17:1
-      hint: draw points with `outline([…])`; extrude several sketches one after the other
+      hint: draw points with `outline([…])`; make a solid of each sketch on its own
     "#);
 }
 
@@ -383,7 +383,7 @@ circle(1) - (circle(0.5) - circle(0.2))
 
 #[test]
 fn guessed_names_lead_to_a_sketch() {
-    assert_snapshot!(problems("polygon([(0, 0), (1, 0), (0, 1)])\nrect(5, 5)\nlinear_extrude(1)"), @r"
+    assert_snapshot!(problems("polygon([(0, 0), (1, 0), (0, 1)])\nrect(5, 5)\nlinear_extrude(1)\nrotate_extrude(1)"), @r"
     error[E_UNDEFINED_NAME]: `polygon` is not defined
      --> part.star:1:1
       hint: use `outline([(x, y), …])`
@@ -393,6 +393,9 @@ fn guessed_names_lead_to_a_sketch() {
     error[E_UNDEFINED_NAME]: `linear_extrude` is not defined
      --> part.star:3:1
       hint: use `extrude(sketch, h)`
+    error[E_UNDEFINED_NAME]: `rotate_extrude` is not defined
+     --> part.star:4:1
+      hint: use `revolve(sketch, angle)`
     ");
 }
 
@@ -480,4 +483,151 @@ fn printing_a_sketch_shows_no_coordinates() {
         output("print(circle(1), type(circle(1)))"),
         "<sketch> sketch\n"
     );
+}
+
+#[test]
+fn a_revolved_sketch_turns_about_z_at_the_heights_of_the_sketch() {
+    // x is the distance from the axis and y the height: a foot, from z = 0.
+    let foot = "revolve(outline([(0, 0), (6, 0), (6, 2), (3, 2), (3, 10), (0, 10)]))";
+    assert_close(&format!("{foot}.volume"), &[(72.0 + 72.0) * PI]);
+    for (attribute, value) in [
+        ("bbox.min.x", -6.0),
+        ("bbox.max.y", 6.0),
+        ("bbox.min.z", 0.0),
+        ("bbox.max.z", 10.0),
+        ("center_of_mass.x", 0.0),
+        ("center_of_mass.z", (72.0 * 1.0 + 72.0 * 6.0) / 144.0),
+    ] {
+        assert_close(&format!("{foot}.{attribute}"), &[value]);
+    }
+    // The ready-made sketches are centred, and so is what they make.
+    let ring = "revolve(circle(r=2*mm).move(x=10*mm))";
+    assert_close(&format!("{ring}.volume"), &[80.0 * PI * PI]);
+    assert_close(
+        &format!("({ring} & torus(10, 2)).volume"),
+        &[80.0 * PI * PI],
+    );
+    let tube = "revolve(rectangle(2, 8).move(x=5) - circle(d=1).move(x=5))";
+    assert_close(&format!("{tube}.bbox.center.z"), &[0.0]);
+    assert_close(
+        &format!("{tube}.volume"),
+        &[2.0 * PI * 5.0 * (16.0 - PI / 4.0)],
+    );
+}
+
+#[test]
+fn a_part_of_a_turn_goes_from_x_to_y() {
+    let disc = |angle: &str| format!("revolve(outline([(0, 0), (4, 0), (4, 1), (0, 1)]){angle})");
+    for angle in [
+        ", 90",
+        ", 90*deg",
+        ", angle=90*deg",
+        ", angle=1.5707963267948966*rad",
+    ] {
+        let quarter = disc(angle);
+        assert_close(&format!("{quarter}.volume"), &[4.0 * PI]);
+        for (attribute, value) in [
+            ("bbox.min.x", 0.0),
+            ("bbox.min.y", 0.0),
+            ("bbox.max.x", 4.0),
+            ("bbox.max.y", 4.0),
+        ] {
+            assert_close(&format!("{quarter}.{attribute}"), &[value]);
+        }
+    }
+    // Left out, `None` and all the ways to write 360°.
+    for angle in [
+        "",
+        ", None",
+        ", 360",
+        ", angle=360*deg",
+        ", 6.283185307179586*rad",
+    ] {
+        assert_close(&format!("{}.volume", disc(angle)), &[16.0 * PI]);
+        assert_close(
+            &format!("{}.area", disc(angle)),
+            &[2.0 * PI * 16.0 + 8.0 * PI],
+        );
+    }
+}
+
+#[test]
+fn a_sketch_on_the_wrong_side_of_the_axis_is_explained() {
+    assert_snapshot!(problems("
+part('centred', revolve(circle(5)))
+part('plate', revolve(rectangle(20, 4), 90))
+part('left', revolve(outline([(0, 0), (-5, 0), (-5, 3), (0, 3)])))
+part('tip', revolve(outline([(0, 0), (5, 3), (5, -3)])))
+part('ring', revolve(circle(5).move(x=5)))
+part('none', revolve(outline([(0, 0), (5, 0), (5, 3)]), 0))
+part('back', revolve(outline([(0, 0), (5, 0), (5, 3)]), -90*deg))
+part('twice', revolve(outline([(0, 0), (5, 0), (5, 3)]), 720))
+part('almost', revolve(circle(1).move(x=5), 359.9999999))
+part('draft', revolve(outline([(0, 0), (5, 0), (5.0001, 3), (0, 3)])))
+"), @r"
+    error[E_REVOLVE_CROSSES_AXIS]: the profile reaches from x = -5 mm to x = 5 mm; it must lie on the side x >= 0 of the axis
+     --> part.star:2:17
+      hint: draw only the half of the section with x >= 0; for a ring, move the sketch out with `sketch.move(x=…)`
+    error[E_REVOLVE_CROSSES_AXIS]: the profile reaches from x = -10 mm to x = 10 mm; it must lie on the side x >= 0 of the axis
+     --> part.star:3:15
+      hint: draw only the half of the section with x >= 0; for a ring, move the sketch out with `sketch.move(x=…)`
+    error[E_REVOLVE_CROSSES_AXIS]: the profile reaches from x = -5 mm to x = 0 mm; it must lie on the side x >= 0 of the axis
+     --> part.star:4:14
+      hint: draw only the half of the section with x >= 0; for a ring, move the sketch out with `sketch.move(x=…)`
+    error[E_REVOLVE_TOUCHES_AXIS]: the profile touches the axis x = 0 only at the point y = 0 mm
+     --> part.star:5:13
+      hint: draw a line along the axis x = 0 where the solid is full, or keep the sketch away from it
+    error[E_REVOLVE_TOUCHES_AXIS]: the profile touches the axis x = 0 only at the point y = 0 mm
+     --> part.star:6:14
+      hint: draw a line along the axis x = 0 where the solid is full, or keep the sketch away from it
+    error[E_REVOLVE_ANGLE]: an angle of 0° is not a valid turn: it must be more than 0° and at most 360°
+     --> part.star:7:14
+    error[E_REVOLVE_ANGLE]: an angle of -90° is not a valid turn: it must be more than 0° and at most 360°
+     --> part.star:8:14
+    error[E_REVOLVE_ANGLE]: an angle of 720° is not a valid turn: it must be more than 0° and at most 360°
+     --> part.star:9:15
+    error[E_REVOLVE_ENDS_MEET]: the two ends of a turn by 359.9999999° meet: they are 0.000000010471976756494836 mm apart at 6 mm from the axis
+     --> part.star:10:16
+    error[E_INVALID_HALF_ANGLE]: cone half angle 0.000033333333320909964 rad is out of range
+     --> part.star:11:15
+    ");
+}
+
+#[test]
+fn wrong_calls_of_revolve_are_reported() {
+    assert_snapshot!(problems("
+revolve()
+revolve(sphere(1))
+revolve([circle(1), circle(2)])
+revolve(circle(1), axis='z')
+revolve(circle(1), 5*mm)
+revolve(circle(1), 90, 5)
+circle(1).revolve()
+circle(1).volume
+"), @r"
+    error[E_CALL_ARGUMENTS]: `revolve` needs `sketch`
+     --> part.star:2:1
+      hint: the signature is `revolve(sketch, angle=360)`
+    error[E_TYPE]: `sketch` expects a sketch, not a value of type solid
+     --> part.star:3:1
+      hint: a sketch is flat, as `circle`, `rectangle` and `outline` draw it
+    error[E_TYPE]: `sketch` expects a sketch, not a value of type list
+     --> part.star:4:1
+      hint: draw points with `outline([…])`; make a solid of each sketch on its own
+    error[E_CALL_ARGUMENTS]: `revolve` has no parameter `axis`
+     --> part.star:5:1
+      hint: the signature is `revolve(sketch, angle=360)`
+    error[E_DIMENSION_MISMATCH]: `angle` expects an angle, not a length
+     --> part.star:6:1
+      angle = 5 mm
+    error[E_CALL_ARGUMENTS]: `revolve` takes at most 2 arguments, not 3
+     --> part.star:7:1
+      hint: the signature is `revolve(sketch, angle=360)`
+    error[E_UNKNOWN_ATTRIBUTE]: a sketch has no `revolve`
+     --> part.star:8:1
+      hint: use `revolve(sketch, angle)`
+    error[E_UNKNOWN_ATTRIBUTE]: a sketch has no `volume`
+     --> part.star:9:1
+      hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)` or `revolve(sketch)`
+    ");
 }

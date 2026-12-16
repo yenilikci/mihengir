@@ -1,7 +1,8 @@
 //! The values that builtins work with, besides quantities.
 //!
 //! - [`Solid`]: a node of the feature graph. Making one computes no geometry.
-//! - [`SketchValue`]: an outline with holes, which `extrude` makes a solid of.
+//! - [`SketchValue`]: an outline with holes, which `extrude` and `revolve` make a
+//!   solid of.
 //! - [`ArcTo`]: an arc for `outline`.
 //! - [`Failed`]: what a builtin returns after it has reported a problem. Every
 //!   use of it gives another one and reports nothing, so that one mistake
@@ -472,7 +473,8 @@ impl<'v> StarlarkValue<'v> for ArcTo {
     }
 }
 
-const EXTRUDE_FIRST: &str = "a sketch is flat; make a solid of it first with `extrude(sketch, h)`";
+const EXTRUDE_FIRST: &str =
+    "a sketch is flat; make a solid of it first with `extrude(sketch, h)` or `revolve(sketch)`";
 
 /// Says what to do if `value`, which stands where a solid belongs, is a
 /// sketch.
@@ -490,9 +492,8 @@ pub(crate) fn misplaced_solid(diagnostic: Diagnostic, value: Value<'_>) -> Diagn
     if Solid::from_value(value).is_some() {
         diagnostic.with_hint("a sketch is flat, as `circle`, `rectangle` and `outline` draw it")
     } else if call::items(value).is_some() {
-        diagnostic.with_hint(
-            "draw points with `outline([…])`; extrude several sketches one after the other",
-        )
+        diagnostic
+            .with_hint("draw points with `outline([…])`; make a solid of each sketch on its own")
     } else {
         diagnostic
     }

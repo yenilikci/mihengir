@@ -23,9 +23,9 @@ expect(bracket.volume, approx(20*mm * t * (width + 25*mm - t) - holes_volume, re
 - Do not name a variable like a builtin: after `box = …`, `box(…)` no longer works.
 - `a + b` unites solids, `a - b` cuts, `a & b` intersects. `a + [b, c]` and `a - [b, c]` take a list, which is faster than a loop.
 - Solids never change: `s.move(…)` returns a new one. Below, `s` is any solid. `rotate` turns about the world axes through the origin, so rotate first, then move: `cylinder(h=9*mm, d=3*mm).rotate("x", 90*deg).move(z=5*mm)`.
-- There is no fillet, chamfer, revolve, sweep, mirror, scale or face selection yet, and no `sum` or `round`.
-- Every primitive is centred on the origin in x, y and z: `box(10, 10, 4)` reaches from z = -2 to z = 2. So is an extrusion in z; in x and y it lies where its sketch does.
-- A sketch is flat and no solid: only `extrude` takes it. `sketch - hole` and `sketch - [a, b]` cut sketches out of it, which must lie inside without touching an edge or each other. Sketches cannot be added: draw one outline, or add the extruded solids.
+- There is no fillet, chamfer, sweep, mirror, scale or face selection yet, and no `sum` or `round`.
+- Every primitive is centred on the origin in x, y and z: `box(10, 10, 4)` reaches from z = -2 to z = 2. So is an extrusion in z; in x and y it lies where its sketch does. A revolved solid is not centred: it has the heights of its sketch.
+- A sketch is flat and no solid: only `extrude` and `revolve` take it. `sketch - hole` and `sketch - [a, b]` cut sketches out of it, which must lie inside without touching an edge or each other. Sketches cannot be added: draw one outline, or add the solids.
 - Put one solid on or beside another without arithmetic: `lid.next_to(base, "+z")` moves the lid up or down onto the base, `rib.align(base, x="min")` makes their left faces flush. Place solids before you cut them; both measure their solids, which takes time for complex ones.
 - A cutting tool should reach past the faces it goes through, by 1 mm for example.
 - End with at least one `part`. Names of parts and of parameters must be unique. A failed `expect` is reported and the script goes on. Expect only values that you can calculate.
@@ -45,6 +45,7 @@ expect(bracket.volume, approx(20*mm * t * (width + 25*mm - t) - holes_volume, re
 - `regular_polygon(sides, r=None, d=None, flats=None)`: A polygon with equal sides and a corner on +x. Give the radius `r` or diameter `d` of the circle through its corners, or the width across `flats` if `sides` is even. `regular_polygon(6, flats=10*mm)`
 - `slot(x, y)`: A slot with these overall sizes, whose short ends are half circles. `slot(20*mm, 5*mm)`
 - `extrude(sketch, h)`: The solid with the sketch as its section and height `h` along z, centred on z = 0. `extrude(rectangle(40*mm, 20*mm) - circle(d=8*mm), 4*mm)`
+- `revolve(sketch, angle=360)`: The solid that the sketch sweeps around the z axis. Its x is the distance from the axis, never negative, and its y is the height z. A smaller `angle` starts at +x and goes counterclockwise. `revolve(outline([(0, 0), (9*mm, 0), (4*mm, 20*mm), (0, 20*mm)]))`
 - `union(solids)`: One solid from a list with at least one. `union([sphere(r=3*mm).move(x=x) for x in (0, 10, 20)])`
 - `param(name, default, min=None, max=None)`: A value that can be set from outside by name. The default fixes the unit; a whole number stays whole. `w = param("width", 40*mm, min=20*mm, max=120*mm)`
 - `part(name, solid, material=None)`: Names a solid as a result of the script. The material is free text. `part("bracket", s, material="aluminium_6061")`
