@@ -1,16 +1,16 @@
 //! The builtins that draw sketches and make solids of them (ADR 0036,
 //! ADR 0038).
 
-use core::f64::consts::{PI, TAU};
+use core::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
-use mihengir_kernel::math::Angle;
+use mihengir_kernel::math::{Angle, Length};
 use mihengir_kernel::model::Operation;
 use mihengir_kernel::profile::{Point2, Segment, Sketch, SketchLoop, Turn};
 use mihengir_kernel::tol;
 use starlark::values::{Heap, Value};
 
-use crate::builtins::{primitive, radius};
+use crate::builtins::{primitive, radius, whole};
 use crate::call::{Call, Step, items};
 use crate::codes;
 use crate::diagnostic::Diagnostic;
@@ -274,21 +274,9 @@ pub(crate) fn slot<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     Ok(alone(call, SketchLoop::Path { start, segments }))
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
-    clippy::cast_sign_loss,
-    reason = "checked: the number is whole and fits"
-)]
 pub(crate) fn regular_polygon<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
-    let sides = call.number("sides")?;
-    if sides < 3.0 || sides.fract() != 0.0 || sides > f64::from(u32::MAX) {
-        return Err(Diagnostic::error(
-            codes::CALL_ARGUMENTS,
-            "`sides` must be a whole number of at least 3",
-        )
-        .with_measured("sides", sides, None));
-    }
+    let count = whole(call, "sides", 3)?;
+    let sides = f64::from(count);
     let radius = match call.optional_length("flats") {
         None => radius(call)
             .map_err(|problem| {
@@ -317,12 +305,11 @@ pub(crate) fn regular_polygon<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
         }
         Some(flats) => flats.mm() / 2.0 / libm::cos(PI / sides),
     };
-    let count = sides as usize;
-    if !call.model.lock().store(sketch_bytes(count)) {
+    if !call.model.lock().store(sketch_bytes(count as usize)) {
         return Ok(Failed::alloc(call.model, call.heap));
     }
-    let corner = |k: usize| {
-        let angle = TAU * (k % count) as f64 / sides;
+    let corner = |k: u32| {
+        let angle = TAU * f64::from(k % count) / sides;
         (radius * libm::cos(angle), radius * libm::sin(angle))
     };
     let segments = (1..=count)
@@ -364,6 +351,105 @@ pub(crate) fn revolve<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
             feature,
             sketch,
             angle,
+        },
+        None,
+    )
+}
+
+/// A tool that cuts a hole: a turned solid whose opening is at the origin and
+/// which goes down along z. One solid of revolution, so that it needs no
+/// boolean and its faces are named by their place in the section: the floor,
+/// the wall, the shoulder, the wall of the counterbore and the opening.
+pub(crate) fn hole<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
+    let wrong = |message: &str| Diagnostic::error(codes::CALL_ARGUMENTS, message);
+    let wider = |name: &str, wide: f64, d: f64| {
+        if wide > d {
+            return Ok(());
+        }
+        Err(Diagnostic::error(
+            codes::INVALID_DIMENSION,
+            format_args!("`{name}` must be greater than the diameter `d` of the hole"),
+        )
+        .with_measured(name, wide, Some("mm"))
+        .with_measured("d", d, Some("mm")))
+    };
+    let shallower = |what: &str, depth: f64, h: f64| {
+        if depth < h {
+            return Ok(());
+        }
+        Err(Diagnostic::error(
+            codes::INVALID_DIMENSION,
+            format_args!("the {what} is as deep as the whole hole"),
+        )
+        .with_measured("depth", depth, Some("mm"))
+        .with_measured("h", h, Some("mm"))
+        .with_hint("`h` is the whole depth, measured from the opening"))
+    };
+    let (h, d) = (call.length("h")?.mm(), call.length("d")?.mm());
+    let bore = (
+        call.optional_length("counterbore_d").map(Length::mm),
+        call.optional_length("counterbore_h").map(Length::mm),
+    );
+    let sink = call.optional_length("countersink_d").map(Length::mm);
+    let sink_angle = call.optional_angle("countersink_angle");
+    let mut segments = vec![line(d / 2.0, -h)];
+    let top = match (bore, sink) {
+        ((None, None), None) => {
+            if sink_angle.is_some() {
+                return Err(wrong(
+                    "`countersink_angle` is given without `countersink_d`",
+                ));
+            }
+            d / 2.0
+        }
+        ((Some(wide), Some(depth)), None) if sink_angle.is_none() => {
+            wider("counterbore_d", wide, d)?;
+            shallower("counterbore", depth, h)?;
+            segments.extend([line(d / 2.0, -depth), line(wide / 2.0, -depth)]);
+            wide / 2.0
+        }
+        ((None, None), Some(wide)) => {
+            wider("countersink_d", wide, d)?;
+            let angle = sink_angle.unwrap_or(90.0);
+            // What the kernel asks of a cone.
+            let half = angle.to_radians() / 2.0;
+            let margin = tol::MIN_SPANNING_ANGLE.radians();
+            if half <= margin || half >= FRAC_PI_2 - margin {
+                return Err(Diagnostic::error(
+                    codes::INVALID_DIMENSION,
+                    "`countersink_angle` must be between 0° and 180°, and not almost one of them",
+                )
+                .with_measured("countersink_angle", angle, Some("deg"))
+                .with_hint("it is the angle across the whole cone, 90° for most metric screws"));
+            }
+            let depth = (wide - d) / 2.0 / libm::tan(half);
+            shallower("countersink", depth, h)?;
+            segments.push(line(d / 2.0, -depth));
+            wide / 2.0
+        }
+        (_, Some(_)) | ((Some(_), Some(_)), _) => {
+            return Err(wrong("a hole has a counterbore or a countersink, not both")
+                .with_hint("cut a second `hole` for the other one"));
+        }
+        _ => {
+            return Err(
+                wrong("a counterbore needs both `counterbore_d` and `counterbore_h`")
+                    .with_hint("give its diameter and its depth from the opening"),
+            );
+        }
+    };
+    segments.extend([line(top, 0.0), line(0.0, 0.0), line(0.0, -h)]);
+    let outer = SketchLoop::Path {
+        start: Point2::from_mm(0.0, -h),
+        segments,
+    };
+    let holes = Vec::new();
+    primitive(
+        call,
+        |feature| Operation::Revolve {
+            feature,
+            sketch: Arc::new(Sketch { outer, holes }),
+            angle: Angle::from_degrees(360.0),
         },
         None,
     )

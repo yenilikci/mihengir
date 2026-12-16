@@ -21,6 +21,7 @@ Scripts of ordinary parts, in the directory [`examples/`](https://github.com/yen
 | [`motor_plate.star`](https://github.com/yenilikci/mihengir/blob/main/examples/motor_plate.star) | A motor plate with slots to tension the belt and pockets for two nuts, and a curved gusset. |
 | [`o_ring_seal.star`](https://github.com/yenilikci/mihengir/blob/main/examples/o_ring_seal.star) | A round cover plate with a groove, and the O-ring that lies in it. |
 | [`plant_pot.star`](https://github.com/yenilikci/mihengir/blob/main/examples/plant_pot.star) | A plant pot: a tapered wall, a flat floor, and drain holes. |
+| [`pump_cover.star`](https://github.com/yenilikci/mihengir/blob/main/examples/pump_cover.star) | A pump cover: counterbored bolt holes on a circle, two ears and a row of vents. |
 | [`shaft_collar.star`](https://github.com/yenilikci/mihengir/blob/main/examples/shaft_collar.star) | A shaft collar with a slit and a hole for the clamping screw. |
 | [`sorting_tray.star`](https://github.com/yenilikci/mihengir/blob/main/examples/sorting_tray.star) | A tray with a grid of pockets for small parts. |
 | [`spacer.star`](https://github.com/yenilikci/mihengir/blob/main/examples/spacer.star) | A round spacer with a through bore. |

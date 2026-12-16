@@ -1,0 +1,13 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: report
+---
+ok  build #1  0 ms  (53 nodes evaluated, 0 cached)
+source pump_cover.star from build #1, with default parameters
+param t = 10 mm  (default 10, min 6, max 20)
+param bolts = 6  (default 6, min 4, max 12)
+param vents = 5  (default 5, min 3, max 5)
+cover (aluminium_6061)  solid valid  bbox 140 × 100 × 10 mm  vol 75.4984 ±3.3e-6 cm³  mass 204 g
+  from (-70, -50, -5) to (70, 50, 5) mm
+  faces 50: 16 cylinder, 34 plane   edges 126
+checks 2/2 pass

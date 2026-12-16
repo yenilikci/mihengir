@@ -78,16 +78,23 @@ expect(bracket.volume, approx(20*mm * t * (width + 25*mm - t) - holes_volume, re
 - Units: `mm`, `cm`, `m`, `inch`, `deg`, `rad`, `mm2`, `cm2`, `mm3`, `cm3`. Write `5*mm`, `45*deg`. A bare number is in mm or degrees where a builtin takes a length or an angle. `param`, `approx` and `expect` take it as a plain number, so give them the unit: `param("w", 40*mm)`.
 - Quantities calculate: `mm*mm` is an area, `mm/mm` a number, `360*deg/6` an angle. Adding or comparing a quantity and a bare number is an error: write `x + 1*mm`, `x > 0*mm`. `//` and `%` refuse quantities; a count is `int(w / pitch)`.
 - Do not name a variable like a builtin: after `box = …`, `box(…)` no longer works.
-- `a + b` unites solids, `a - b` cuts, `a & b` intersects. `a + [b, c]` and `a - [b, c]` take a list, which is faster than a loop.
+- `a + b` unites solids, `a - b` cuts, `a & b` intersects. `a + [b, c]` and `a - [b, c]` take a list, faster than a loop.
 - Solids never change: `s.move(…)` returns a new one. Below, `s` is any solid. `rotate` turns about the world axes through the origin, so rotate first, then move: `cylinder(h=9*mm, d=3*mm).rotate("x", 90*deg).move(z=5*mm)`.
-- There is no fillet, chamfer, sweep, mirror, scale or face selection yet, and no `sum` or `round`.
-- Every primitive is centred on the origin in x, y and z: `box(10, 10, 4)` reaches from z = -2 to z = 2. So is an extrusion in z; in x and y it lies where its sketch does. A revolved solid is not centred: it has the heights of its sketch.
+- There is no fillet, chamfer, sweep, scale or face selection yet, and no `sum` or `round`.
+- Every primitive is centred on the origin: `box(10, 10, 4)` reaches from z = -2 to z = 2. So is an extrusion in z; in x and y it lies where its sketch does. A revolved solid and a `hole` are not centred.
 - A sketch is flat and no solid: only `extrude` and `revolve` take it. `sketch - hole` and `sketch - [a, b]` cut sketches out of it, which must lie inside without touching an edge or each other. Sketches cannot be added: draw one outline, or add the solids.
-- Put one solid on or beside another without arithmetic: `lid.next_to(base, "+z")` moves the lid up or down onto the base, `rib.align(base, x="min")` makes their left faces flush. Place solids before you cut them; both measure their solids, which takes time for complex ones.
-- A cutting tool should reach past the faces it goes through, by 1 mm for example.
+- Place solids with `next_to` and `align`, not by arithmetic, and before you cut them: both measure their solids, which takes time for complex ones.
+- A cutting tool should reach past the faces it goes through, by 1 mm for example. Only the opening of a `hole` may be flush.
 - End with at least one `part`. Names of parts and of parameters must be unique. A failed `expect` is reported and the script goes on. Expect only values that you can calculate.
 - Compare measured values with `expect(x, approx(…))`, never `x == approx(…)`. Near zero use `abs`; `rel` of zero allows nothing. `expect((a & b).volume, 0*mm3)` checks that two solids do not overlap; between curved ones it can miss a few hundredths of a millimetre.
 "#;
+
+/// Standard names that a model does not need or that are known from Python,
+/// which the page leaves out.
+const RARE: &[&str] = &[
+    "None", "True", "False", "bytes", "chr", "dir", "getattr", "hasattr", "hash", "ord", "repr",
+    "type",
+];
 
 /// The language on one page: enough to write a script, and short enough for
 /// the prompt of a model.
@@ -116,6 +123,7 @@ pub fn cheat_sheet() -> String {
         "\nStandard functions: {}.\n",
         STANDARD
             .iter()
+            .filter(|name| !RARE.contains(name))
             .map(|name| format!("`{name}`"))
             .collect::<Vec<_>>()
             .join(", ")

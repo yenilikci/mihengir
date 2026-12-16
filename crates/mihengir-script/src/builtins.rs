@@ -147,6 +147,120 @@ pub(crate) fn rotate<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     Ok(call.alloc_solid(node))
 }
 
+/// The image in the plane where the coordinate `axis` is `at`. The kernel
+/// reflects at x = 0 only; half a turn, exact here, makes another axis of it.
+/// The image is copy 1, so that its faces are told from those of the solid.
+pub(crate) fn mirror<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
+    let twice = 2.0 * call.length("at")?.mm();
+    let input = call.this()?;
+    let image = call
+        .model
+        .add(Operation::Mirror { input }, call.span.as_ref())?;
+    let rows = match call.text("axis")?.as_str() {
+        "x" => [
+            [1.0, 0.0, 0.0, twice],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ],
+        "y" => [
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0, twice],
+            [0.0, 0.0, 1.0, 0.0],
+        ],
+        _ => [
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0, twice],
+        ],
+    };
+    let transform =
+        RigidTransform::from_rows(rows).map_err(|error| Diagnostic::error(error.code(), error))?;
+    Ok(call.alloc_solid(copied(call, image, transform, 1)?))
+}
+
+/// The copy with this number, whose faces have names of their own.
+fn copied(
+    call: &Call<'_, '_>,
+    input: NodeKey,
+    transform: RigidTransform,
+    index: u32,
+) -> Result<NodeKey> {
+    let span = call.span.as_ref();
+    let input = call
+        .model
+        .add(Operation::Transform { input, transform }, span)?;
+    call.model.add(Operation::Copy { input, index }, span)
+}
+
+/// The solid and `count - 1` copies of it, united.
+fn pattern<'v>(
+    call: &Call<'_, 'v>,
+    count: u32,
+    place: impl Fn(u32) -> Result<RigidTransform>,
+) -> Result<Value<'v>> {
+    let solid = call.this()?;
+    // No capacity for `count`, which the limit of nodes has not checked yet.
+    let mut nodes = vec![solid];
+    for index in 1..count {
+        nodes.push(copied(call, solid, place(index)?, index)?);
+    }
+    let node = call.model.unite(&nodes)?.unwrap_or(solid);
+    Ok(call.alloc_solid(node))
+}
+
+/// A whole number that is at least `least`.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "checked: the number is whole and fits"
+)]
+pub(crate) fn whole(call: &Call<'_, '_>, name: &str, least: u32) -> Result<u32> {
+    let value = call.number(name)?;
+    if value < f64::from(least) || value.fract() != 0.0 || value > f64::from(u32::MAX) {
+        return Err(Diagnostic::error(
+            codes::CALL_ARGUMENTS,
+            format_args!("`{name}` must be a whole number of at least {least}"),
+        )
+        .with_measured(name, value, None));
+    }
+    Ok(value as u32)
+}
+
+pub(crate) fn linear_pattern<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
+    let count = whole(call, "count", 1)?;
+    let step = [call.length("x")?, call.length("y")?, call.length("z")?].map(Length::mm);
+    if count > 1 && step.iter().all(|step| *step == 0.0) {
+        return Err(Diagnostic::error(
+            codes::CALL_ARGUMENTS,
+            "`linear_pattern` needs the step from one copy to the next",
+        )
+        .with_hint("as in s.linear_pattern(4, x=10*mm)"));
+    }
+    pattern(call, count, |index| {
+        let [x, y, z] = step.map(|step| step * f64::from(index));
+        Ok(RigidTransform::translation(Vector3::from_mm(x, y, z)))
+    })
+}
+
+pub(crate) fn circular_pattern<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
+    let count = whole(call, "count", 1)?;
+    let axis = call.optional_text("axis").unwrap_or_else(|| "z".to_owned());
+    let step = call.optional_angle("angle");
+    if count > 1 && step.is_some_and(|step| step % 360.0 == 0.0) {
+        return Err(Diagnostic::error(
+            codes::CALL_ARGUMENTS,
+            "`angle` puts every copy in the same place",
+        )
+        .with_hint("`angle` is the step from one copy to the next; leave it out to share a full turn equally"));
+    }
+    pattern(call, count, |index| {
+        let index = f64::from(index);
+        // Multiplied first, so that quarter turns come out exact.
+        let degrees = step.map_or(360.0 * index / f64::from(count), |step| step * index);
+        rotation(&axis, degrees)
+    })
+}
+
 pub(crate) fn next_to<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     let Some((own, other)) = both_boxes(call)? else {
         return Ok(Failed::alloc(call.model, call.heap));

@@ -722,6 +722,12 @@ pub static CODES: &[CodeInfo] = &[
         CHECK_BODY,
     ),
     entry(
+        "E_ORDINALS_EXHAUSTED",
+        "too many copies of copies",
+        "Every copy of a solid, from a pattern or a mirror, numbers its faces apart from those of the other copies. Copies of copies, nested many times, need larger numbers than the engine has.",
+        "Nest fewer patterns and mirrors, or make the copies with one pattern.",
+    ),
+    entry(
         "E_OUT_OF_EXTENT",
         "model too large",
         "A vertex, or a segment of a sketch or the centre of its arc, lies outside the model extent of 100 m from the origin, or is not finite.",

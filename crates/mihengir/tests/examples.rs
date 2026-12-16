@@ -375,6 +375,24 @@ fn facts(example: &str, value: &dyn Fn(&str) -> f64) -> Vec<Fact> {
                 &[("cone", 2), ("cylinder", count("drains")), ("plane", 3)],
             )]
         }
+        "pump_cover" => {
+            let (t, bolts, vents) = (value("t"), value("bolts"), value("vents"));
+            let ears = 2.0 * (70.0 * 16.0 - strip(50.0, 8.0) - disc(7.0));
+            let plain = disc(100.0) + ears - vents * 4.0 * 30.0;
+            let bolt_hole = disc(5.5) * (t - 4.0) + disc(10.0) * 4.0;
+            vec![fact(
+                "cover",
+                plain * t - bolts * bolt_hole,
+                (70.0, 50.0, (-t / 2.0, t / 2.0)),
+                // The ears cut the rim in two. Each bolt hole has two walls
+                // and a seat, each ear a hole and three sides, and each vent
+                // four sides.
+                &[
+                    ("cylinder", 4 + 2 * count("bolts")),
+                    ("plane", 8 + count("bolts") + 4 * count("vents")),
+                ],
+            )]
+        }
         "shaft_collar" => {
             let (shaft, width) = (value("shaft") / 2.0, value("width"));
             let ring = PI * (256.0 - shaft * shaft);
@@ -595,6 +613,7 @@ examples! {
     motor_plate
     o_ring_seal
     plant_pot
+    pump_cover
     shaft_collar
     sorting_tray
     spacer
