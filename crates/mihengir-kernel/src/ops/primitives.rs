@@ -175,18 +175,18 @@ pub enum PrimitiveError {
     /// A path that ends where it starts, or runs a second time along itself.
     #[error("the path ends where it starts, or runs along itself")]
     ClosedPath,
-    /// Two straights of a path that pass each other with less room than the
+    /// Two stretches of a path that pass each other with less room than the
     /// profile needs, so that the solid would run through itself.
     #[error(
-        "the path runs through itself: its straights from point {first} and from point {second} pass each other at {gap}, but the profile needs at least {needed} there"
+        "the path runs through itself: near points {first} and {second} it passes itself at {gap}, but the profile needs at least {needed} there"
     )]
     CrossingPath {
-        /// The position of the point where the first one starts, from zero.
+        /// The position of the point where the first one starts, or of the
+        /// corner of its bend, from zero.
         first: usize,
-        /// The position of the point where the second one starts.
+        /// The same for the second one.
         second: usize,
-        /// The distance of their lines, measured for the centroid of the
-        /// profile.
+        /// Their distance, measured for the centroid of the profile.
         gap: Length,
         /// The width of the profile about its centroid.
         needed: Length,

@@ -28,6 +28,8 @@ use crate::work::{Halt, Work};
 ///
 /// - [`PrimitiveError::TooFewSections`] for fewer than two sections.
 /// - [`PrimitiveError::SectionOrder`] unless the heights increase.
+/// - [`PrimitiveError::InvalidDimension`] for a height further from zero than
+///   [`tol::MAX_MODEL_EXTENT`].
 /// - [`PrimitiveError::SectionsDiffer`] if two sections have different loops or
 ///   edges.
 /// - [`PrimitiveError::UnmatchedSides`] for two edges that no surface of the
@@ -54,6 +56,12 @@ pub(crate) fn loft_within<E>(
     let mut spans = Vec::with_capacity(sections.len() - 1);
     for (section, (height, profile)) in sections.iter().enumerate() {
         work.check()?;
+        if !height.mm().is_finite() || height.abs() > tol::MAX_MODEL_EXTENT {
+            return Err(Halt::Failed(PrimitiveError::InvalidDimension {
+                name: "height",
+                value: *height,
+            }));
+        }
         let origin = Point3::from_mm(0.0, 0.0, height.mm());
         let frame =
             Frame::new(origin, UnitVector3::Z, UnitVector3::X).map_err(PrimitiveError::from)?;
@@ -75,8 +83,7 @@ pub(crate) fn loft_within<E>(
         if let Some(below) = stations.last() {
             let heights = [sections[section - 1].0, *height];
             let gap = heights[1] - heights[0];
-            // Written so that a height that is not a number fails too.
-            if !(gap > tol::LINEAR_RESOLUTION && gap <= tol::MAX_MODEL_EXTENT * 2.0) {
+            if gap <= tol::LINEAR_RESOLUTION {
                 return Err(Halt::Failed(PrimitiveError::SectionOrder {
                     section,
                     height: heights[1],
@@ -85,6 +92,7 @@ pub(crate) fn loft_within<E>(
             }
             spans.push(Span {
                 number: u32::try_from(section - 1).unwrap_or(u32::MAX),
+                flat: u32::try_from(section - 1).unwrap_or(u32::MAX),
                 sides: sides(&below.loops, &station.loops, heights, section - 1)?,
             });
         }

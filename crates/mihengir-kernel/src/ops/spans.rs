@@ -23,6 +23,10 @@ pub(super) struct Station {
 pub(super) struct Span {
     /// The ordinal of its faces.
     pub number: u32,
+    /// The ordinal of its planar faces. After a straight of no length it is
+    /// that of the straight, whose planar faces would go on into these, so
+    /// that their names do not depend on whether it has a length.
+    pub flat: u32,
     /// The sides, in the order of the loops and edges of the stations.
     pub sides: Vec<Vec<Side>>,
 }
@@ -263,7 +267,11 @@ impl Wall {
                 ..
             } = &span.sides[boundary][side];
             let origin = FaceOrigin {
-                ordinal: span.number,
+                ordinal: if matches!(surface, Surface::Plane(_)) {
+                    span.flat
+                } else {
+                    span.number
+                },
                 ..origin
             };
             let face = b.add_face(shell, surface.clone(), *out, origin)?;

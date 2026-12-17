@@ -343,7 +343,8 @@ fn sides_in_the_plane_of_the_path_are_one_face() {
     ];
     assert_eq!(faces(&body), names);
 
-    // Without the straights, the bend is all there is, and it keeps its name.
+    // Without the straights, the bend is all there is. Its curved sides keep
+    // their names, and the planar ones the names they have with the straights.
     let path = [[0.0; 3], [10.0, 0.0, 0.0], [10.0, 10.0, 0.0]];
     let body = swept(&section, &path, 10.0).unwrap();
     assert_reference(&body, &section, &path, 10.0);
@@ -351,9 +352,9 @@ fn sides_in_the_plane_of_the_path_are_one_face() {
         faces(&body),
         [
             "end#0 plane",
-            "side[0]#1 plane",
+            "side[0]#0 plane",
             "side[1]#1 cylinder",
-            "side[2]#1 plane",
+            "side[2]#0 plane",
             "side[3]#1 cylinder",
             "start#0 plane",
         ]
@@ -554,11 +555,11 @@ fn a_path_that_meets_itself_is_refused() {
             [12.0, 15.0, 0.0],
         ];
         assert_eq!(code(&crossing, 3.0), "E_SWEEP_CROSSING");
-        // A bend crosses a straight: only the check of the body sees it.
+        // A bend crosses a straight.
         let mut bent = crossing.to_vec();
         bent[6][1] = 5.0;
         bent.push([17.0, 5.0, 6.0]);
-        assert!(CROSSES.contains(&code(&bent, 3.0)));
+        assert_eq!(code(&bent, 3.0), "E_SWEEP_CROSSING");
         // A gap of 0.5 mm is enough.
         assert!(swept(section, &ring(8.0, 7.5), 5.0).is_ok());
     }
@@ -605,6 +606,92 @@ fn straights_that_pass_each_other_need_room() {
     );
     let error = swept(&channel, &path(0.0), 6.0).unwrap_err();
     assert!(CROSSES.contains(&error.code()), "{error}");
+}
+
+/// The bend at point 4 dips into the first straight by `depth`. Its circle
+/// has the centre (20, 6, h + 6) and the radius 6, and the axis of the
+/// straight is 6 + 6 + 0 from it where the two only touch.
+#[test]
+fn a_bend_that_dips_into_a_straight_is_refused() {
+    let path = |depth: f64| {
+        let h = libm::sqrt((12.0 - depth) * (12.0 - depth) - 36.0) - 6.0;
+        [
+            [0.0; 3],
+            [40.0, 0.0, 0.0],
+            [40.0, 0.0, 20.0],
+            [20.0, 0.0, 20.0],
+            [20.0, 0.0, h],
+            [20.0, 30.0, h],
+        ]
+    };
+    let rod = profile(circle(0.0, 0.0, 3.0), &[]);
+    let tube = profile(circle(0.0, 0.0, 3.0), &[circle(0.0, 0.0, 2.0)]);
+    for section in [&rod, &tube] {
+        // 0.022 is the case of the review, at h = 4.367.
+        for depth in [0.0001, 0.022, 0.2, 2.0] {
+            let error = swept(section, &path(depth), 6.0).unwrap_err();
+            assert_eq!(error.code(), "E_SWEEP_CROSSING", "{depth}");
+        }
+        let clear = path(-0.01);
+        let body = swept(section, &clear, 6.0).unwrap();
+        assert_reference(&body, section, &clear, 6.0);
+    }
+}
+
+/// The bend at point 5 comes to the outside of the bend at point 1 at the
+/// height `h`; in the middle of both, the two are about 3 apart at h = 3.
+#[test]
+fn two_bends_need_room_between_them() {
+    let rod = profile(circle(0.0, 0.0, 2.0), &[]);
+    let path = |h: f64| {
+        [
+            [0.0; 3],
+            [40.0, 0.0, 0.0],
+            [40.0, 0.0, 20.0],
+            [40.0, 30.0, 20.0],
+            [40.0, 30.0, h],
+            [40.0, 0.0, h],
+            [70.0, 0.0, h],
+        ]
+    };
+    for h in [3.0, 1.0] {
+        let error = swept(&rod, &path(h), 6.0).unwrap_err();
+        assert_eq!(error.code(), "E_SWEEP_CROSSING", "{h}");
+    }
+    let body = swept(&rod, &path(-10.0), 6.0).unwrap();
+    assert_reference(&body, &rod, &path(-10.0), 6.0);
+}
+
+/// Where two bends leave no straight between them, the faces that would go on
+/// from it keep its ordinal.
+#[test]
+fn a_straight_that_vanishes_leaves_its_name() {
+    let square = profile(bar(6.0, 6.0), &[]);
+    let names = |path: &[V], radius: f64| faces(&swept(&square, path, radius).unwrap());
+    let between = |length: f64| {
+        names(
+            &[
+                [0.0; 3],
+                [40.0, 0.0, 0.0],
+                [40.0, 0.0, length],
+                [40.0, 40.0, length],
+            ],
+            10.0,
+        )
+    };
+    let first = |length: f64| names(&[[0.0; 3], [length, 0.0, 0.0], [length, 40.0, 0.0]], 10.0);
+    let last = |length: f64| names(&[[0.0; 3], [40.0, 0.0, 0.0], [40.0, length, 0.0]], 10.0);
+    for length in [30.0, 21.0, 20.0001] {
+        assert_eq!(between(20.0), between(length), "{length}");
+    }
+    // At an end of the path the curved sides of the straight vanish with it,
+    // and what is left keeps its name.
+    for (gone, there) in [(first(10.0), first(12.0)), (last(10.0), last(12.0))] {
+        assert!(
+            gone.iter().all(|name| there.contains(name)),
+            "{gone:?} {there:?}"
+        );
+    }
 }
 
 /// Volumes and areas by inclusion and exclusion. `both` is the volume that the

@@ -333,10 +333,17 @@ fn sections_that_do_not_match_are_refused() {
 
     assert_eq!(code(vec![]), "E_LOFT_SECTIONS");
     assert_eq!(code(vec![(0.0, square())]), "E_LOFT_SECTIONS");
-    for heights in [[0.0, 0.0], [0.0, 1e-7], [3.0, 1.0], [0.0, f64::NAN]] {
+    for heights in [[0.0, 0.0], [0.0, 1e-7], [3.0, 1.0]] {
         assert_eq!(
             code(heights.map(|z| (z, square())).to_vec()),
             "E_LOFT_SECTIONS"
+        );
+    }
+    // Beyond the size of a model, whatever the order.
+    for heights in [[0.0, f64::NAN], [-1e9, 1e9], [0.0, 2e6], [-2e6, 0.0]] {
+        assert_eq!(
+            code(heights.map(|z| (z, square())).to_vec()),
+            "E_INVALID_DIMENSION"
         );
     }
     assert_eq!(

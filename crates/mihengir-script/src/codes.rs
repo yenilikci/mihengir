@@ -133,6 +133,12 @@ const CHECK_BODY: &str = "If you built the body through the Rust topology API, c
     the message names. If a modelling operation made it, this points to a defect in the engine: \
     report it with the input that caused it.";
 
+/// The fix for errors in a body that a sweep may have made.
+const CHECK_SWEPT_BODY: &str = "If a sweep made it, its path most likely runs through itself: move \
+    the pieces of the path apart by more than the width of the sketch. If you built the body through \
+    the Rust topology API, correct the entity the message names. If another modelling operation made \
+    it, this points to a defect in the engine: report it with the input that caused it.";
+
 /// The fix for errors in a mesh passed to the mesh API.
 const CHECK_MESH: &str = "If you built the mesh yourself, correct the element the message names. \
     If the engine made it, report it with the input that caused it.";
@@ -232,8 +238,8 @@ pub static CODES: &[CodeInfo] = &[
     entry(
         "E_CROSSING_LOOPS",
         "face boundaries cross",
-        "Two boundary loops of a face cross, or one loop crosses itself.",
-        CHECK_BODY,
+        "Two boundary loops of a face cross, or one loop crosses itself. A sweep whose path runs through itself can give this too.",
+        CHECK_SWEPT_BODY,
     ),
     entry(
         "E_DANGLING_EDGE",
@@ -538,13 +544,13 @@ pub static CODES: &[CodeInfo] = &[
     entry(
         "E_LOFT_SECTIONS_DIFFER",
         "sections with different sides",
-        "A loft joins each side of a sketch to the same side of the next one, counted from the start of the drawing. One of these sketches has more loops or sides, or a line where the other has an arc.",
+        "A loft joins each side of a sketch to the same side of the next one, counted from the start of the drawing. One of these sketches has more loops or sides.",
         "Draw all sections with the same calls in the same order: a circle joins to a circle, a rectangle to a rectangle, and one with round corners to one with round corners. Between a circle and a square there is no exact surface yet.",
     ),
     entry(
         "E_LOFT_SIDE",
         "sides that cannot be joined",
-        "Two matching sides of neighbouring sections would be joined by a freeform surface, which the kernel does not have. Matching lines must run in the same direction, and matching arcs must have the same centre and cover the same angles. Circles must lie above each other.",
+        "Two matching sides of neighbouring sections would be joined by a freeform surface, which the kernel does not have. A line cannot be joined to an arc. Matching lines must run in the same direction, and matching arcs must have the same centre and cover the same angles. Circles must lie above each other.",
         "Do not turn one sketch against the other. For round corners, let the corner radius shrink as much as the sides move in, so that the centres stay: `rectangle(30, 20, r=6)` joins to `rectangle(24, 14, r=3)`.",
     ),
     entry(
@@ -886,8 +892,8 @@ pub static CODES: &[CodeInfo] = &[
     entry(
         "E_SELF_INTERSECTION",
         "body intersects itself",
-        "Two faces of a body cross each other.",
-        CHECK_BODY,
+        "Two faces of a body cross each other. A sweep whose path runs through itself can give this too.",
+        CHECK_SWEPT_BODY,
     ),
     entry(
         "E_SHELLS_SHARE_EDGE",
@@ -934,7 +940,7 @@ pub static CODES: &[CodeInfo] = &[
     entry(
         "E_SWEEP_CROSSING",
         "path that runs through itself",
-        "Two straight pieces of the path cross, or pass each other with less room than the sketch is wide, so the solid would run through itself.",
+        "Two pieces of the path, straight or bent, cross, or pass each other with less room than the sketch is wide, so the solid would run through itself.",
         "Lift one of the two pieces, or move it, by more than the width in the message.",
     ),
     entry(
@@ -1000,8 +1006,8 @@ pub static CODES: &[CodeInfo] = &[
     entry(
         "E_TRIANGULATION_FAILED",
         "face could not be meshed",
-        "The boundary of a face crosses itself or comes too close to itself to be divided into triangles.",
-        NUDGE,
+        "The boundary of a face crosses itself or comes too close to itself to be divided into triangles. A sweep whose path runs through itself or touches itself can give this too.",
+        "If a sweep made it, move the pieces of its path apart by more than the width of the sketch. Otherwise move one operand by a small but clear amount, so that faces either coincide exactly or stay well apart. If it still fails, report it with the input.",
     ),
     entry(
         "E_TYPE",

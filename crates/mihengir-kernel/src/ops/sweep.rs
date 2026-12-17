@@ -92,6 +92,7 @@ pub(crate) fn sweep_within<E>(
         };
         spans.push(Span {
             number: stretch.number,
+            flat: stretch.flat,
             sides,
         });
     }
@@ -174,6 +175,8 @@ struct Bend {
 struct Stretch {
     /// The ordinal of its faces.
     number: u32,
+    /// The ordinal of its planar faces, see [`Span::flat`].
+    flat: u32,
     bend: Option<Bend>,
 }
 
@@ -200,6 +203,8 @@ impl Way {
         let mut stretches: Vec<Stretch> = Vec::with_capacity(2 * directions.len());
         // What the bend at the start of a straight takes of it.
         let mut taken = 0.0;
+        // The ordinal of the straight before the next bend, if it has no length.
+        let mut vanished = None;
         for (k, (pair, &along)) in corners.windows(2).zip(&directions).enumerate() {
             work.check()?;
             let (from, to) = (&pair[0], &pair[1]);
@@ -228,11 +233,15 @@ impl Way {
                     )
                     .map_err(PrimitiveError::from)?,
                 );
+                let straight = number(from.index.saturating_mul(2));
                 stretches.push(Stretch {
-                    number: number(from.index.saturating_mul(2)),
+                    number: straight,
+                    flat: straight,
                     bend: None,
                 });
+                vanished = None;
             } else if let Some(last) = frames.last_mut() {
+                vanished = Some(number(from.index.saturating_mul(2)));
                 // The two bends meet in the middle of what is left.
                 let middle = from.at + along * (taken + rest / 2.0);
                 *last = Frame::new(
@@ -255,8 +264,10 @@ impl Way {
                     }
                 }
                 _ => {
+                    let bend = number(to.index.saturating_mul(2) - 1);
                     stretches.push(Stretch {
-                        number: number(to.index.saturating_mul(2) - 1),
+                        number: bend,
+                        flat: vanished.take().unwrap_or(bend),
                         bend: Some(turn.bend),
                     });
                     frames.push(frame);
@@ -500,7 +511,7 @@ fn check_centroid<E>(
             }
         });
     }
-    // Where two straights pass each other, a cut across both holds a disc about
+    // Where two stretches pass each other, a cut across both holds a disc about
     // the centroid.
     let needed = 2.0 * profile.inner_radius().map_or(0.0, Length::mm);
     let closed = points[0].distance(points[points.len() - 1]) <= resolution;
@@ -510,13 +521,13 @@ fn check_centroid<E>(
             return Err(Halt::Failed(PrimitiveError::ClosedPath));
         }
         // The check of the body finds this too, but needs seconds for it.
-        for (before, earlier) in ways[..k].iter().zip(stretches) {
+        for (before, earlier) in ways[..k.saturating_sub(1)].iter().zip(stretches) {
             if let Some(gap) = before.gap(way)
                 && gap < needed - resolution
             {
                 return Err(Halt::Failed(PrimitiveError::CrossingPath {
-                    first: earlier.number as usize / 2,
-                    second: stretches[k].number as usize / 2,
+                    first: (earlier.number as usize).div_ceil(2),
+                    second: (stretches[k].number as usize).div_ceil(2),
                     gap: Length::from_mm(gap),
                     needed: Length::from_mm(needed),
                 }));
@@ -526,6 +537,11 @@ fn check_centroid<E>(
     Ok(())
 }
 
+/// The number of points along a stretch from which [`CentroidWay::gap`] looks
+/// for another one, and the most steps it takes from each.
+const GAP_STARTS: u16 = 32;
+const GAP_STEPS: usize = 200;
+
 /// What the centroid of the profile draws on a stretch.
 enum CentroidWay {
     Straight([DVec3; 2]),
@@ -534,20 +550,86 @@ enum CentroidWay {
 }
 
 impl CentroidWay {
-    /// The distance of two straights that pass each other: the length of their
-    /// common normal, if that has an end within each.
+    /// The distance of two stretches that pass each other: of two points, one
+    /// within each, each of which is the nearest of its stretch to the other.
+    /// The line between them is square to both, so it lies in the cuts across
+    /// both there.
     fn gap(&self, other: &Self) -> Option<f64> {
-        let (Self::Straight([a, b]), Self::Straight([c, d])) = (self, other) else {
-            return None;
-        };
-        let (along, across, between) = (b - a, d - c, c - a);
-        let normal = along.cross(across);
-        let size = normal.length_squared();
-        // Parallel lines give no number, which is in no range.
-        let first = between.cross(across).dot(normal) / size;
-        let second = between.cross(along).dot(normal) / size;
-        let within = |at: f64| at > 0.0 && at < 1.0;
-        (within(first) && within(second)).then(|| between.dot(normal).abs() / size.sqrt())
+        if let (Self::Straight([a, b]), Self::Straight([c, d])) = (self, other) {
+            let (along, across, between) = (b - a, d - c, c - a);
+            let normal = along.cross(across);
+            let size = normal.length_squared();
+            // Parallel lines give no number, which is in no range.
+            let first = between.cross(across).dot(normal) / size;
+            let second = between.cross(along).dot(normal) / size;
+            let within = |at: f64| at > 0.0 && at < 1.0;
+            return (within(first) && within(second))
+                .then(|| between.dot(normal).abs() / size.sqrt());
+        }
+        let resolution = tol::LINEAR_RESOLUTION.mm();
+        let mut least: Option<f64> = None;
+        // From points spread along this one, go to the nearest point of the
+        // other and back until neither moves.
+        for start in 0..=GAP_STARTS {
+            let mut here = self.along(f64::from(start) / f64::from(GAP_STARTS));
+            for _ in 0..GAP_STEPS {
+                let there = other.nearest(here);
+                let back = self.nearest(there);
+                if back.distance(here) > resolution {
+                    here = back;
+                    continue;
+                }
+                if self.within(here) && other.within(there) {
+                    let gap = here.distance(there);
+                    least = Some(least.map_or(gap, |least| least.min(gap)));
+                }
+                break;
+            }
+        }
+        least
+    }
+
+    /// The point at the fraction `at` of the way.
+    fn along(&self, at: f64) -> DVec3 {
+        match self {
+            Self::Straight([a, b]) => a.lerp(*b, at),
+            Self::Round(circle, angle) => circle.point(at * angle).to_mm_dvec3(),
+        }
+    }
+
+    /// The point of the way nearest to `point`.
+    fn nearest(&self, point: DVec3) -> DVec3 {
+        match self {
+            Self::Straight([a, b]) => {
+                let along = b - a;
+                a + along * ((point - a).dot(along) / along.length_squared()).clamp(0.0, 1.0)
+            }
+            Self::Round(circle, angle) => {
+                let frame = circle.frame();
+                let from = point - frame.origin().to_mm_dvec3();
+                let turn = Domain::TURN.wrap(libm::atan2(
+                    from.dot(frame.y_axis().to_dvec3()),
+                    from.dot(frame.x_axis().to_dvec3()),
+                ));
+                // Past the end, the nearer end by the angle.
+                let turn = if turn <= *angle {
+                    turn
+                } else if turn - angle < TAU - turn {
+                    *angle
+                } else {
+                    0.0
+                };
+                circle.point(turn).to_mm_dvec3()
+            }
+        }
+    }
+
+    /// Whether `point` of the way is away from both of its ends.
+    fn within(&self, point: DVec3) -> bool {
+        let resolution = tol::LINEAR_RESOLUTION.mm();
+        [self.along(0.0), self.along(1.0)]
+            .iter()
+            .all(|end| end.distance(point) > resolution)
     }
 
     /// Whether the two lie on one line or circle and have more than a point in

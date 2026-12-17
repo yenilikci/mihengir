@@ -60,7 +60,7 @@ A side is `side` with the index of its edge in the sketch. Its ordinal says wher
 - sweep: the straight from point *i* to the next one has the number 2*i*, and the bend after it 2*i* + 1, counted from zero in the path as it was given;
 - loft: the gap above section *k* has the number *k*.
 
-A face that goes over several takes the lowest number, and the others stay unused. So a name does not depend on a dimension, also where a straight vanishes or faces merge.
+A face that goes over several takes the lowest number, and the others stay unused. Where a straight has no length left between two bends, or at an end of the path, the planar sides of the bend after it, which would go on into its planar sides, take its number. So a name does not depend on a dimension, also where a straight vanishes or faces merge.
 
 The ends of a sweep are `start` and `end`, those of a loft `bottom` and `top`.
 
@@ -73,16 +73,21 @@ The ends of a sweep are `start` and `end`, those of a loft `bottom` and `top`.
 | `E_SWEEP_SHORT_SEGMENT` | a straight shorter than the bends at its ends need |
 | `E_SWEEP_BEND_TOO_TIGHT` | the profile reaches the axis of a bend, or so close to it that the inner side has no length |
 | `E_SWEEP_CLOSED` | a path that ends where it starts or runs along itself |
-| `E_SWEEP_CROSSING` | two straights of the path that pass each other with less room than the profile needs |
+| `E_SWEEP_CROSSING` | two pieces of the path, straight or bent, that pass each other with less room than the profile needs |
 | `E_LOFT_SECTIONS` | fewer than two sections, or heights that do not increase |
+| `E_INVALID_DIMENSION` | a height of a loft further from zero than the size of a model, 1e5 mm |
 | `E_LOFT_SECTIONS_DIFFER` | sections without the same loops and sides |
 | `E_LOFT_SIDE` | two matching sides between which the kernel has no exact surface |
 
-A line of a profile that is almost, but not quite, parallel or at right angles to the axis of a bend is `E_INVALID_HALF_ANGLE`, as in `revolve`. A sweep or a loft whose faces cross is refused by the check of the body, with `E_SELF_INTERSECTION`, or with `E_CROSSING_LOOPS` where a flat side that goes along the whole path crosses itself.
+A line of a profile that is almost, but not quite, parallel or at right angles to the axis of a bend is `E_INVALID_HALF_ANGLE`, as in `revolve`. A sweep or a loft whose faces cross is refused by the check of the body, with `E_SELF_INTERSECTION`, or with `E_CROSSING_LOOPS` where a flat side that goes along the whole path crosses itself. A path in a plane whose laps touch exactly, such as a square spiral whose second lap lies against the first, is refused with `E_TRIANGULATION_FAILED`, because a flat side then meets itself. The pages of these three codes say that a sweep can cause them.
 
 That check lets faces touch (ADR 0017), and so it cannot see a path that runs a second time exactly along itself: no two faces cross there. `sweep` looks for this itself, on the way that the centroid of the profile takes. If two sections of the profile are one set of points, their centroids are one point.
 
-The check of the body is sure of a crossing only on the finest tessellation, which takes seconds for a round profile, and in a script the memory budget can end it first. So `sweep` looks for the common case itself. If two straights pass each other at a distance less than the width of the largest disc about the centroid that the outer loop holds, the solid runs through itself there. This is a closed form and refuses no valid body. Where a bend takes part, or the profile is wider than that disc, the check of the body still decides.
+The check of the body is sure of a crossing only on the finest tessellation, which takes seconds for a round profile, and in a script the memory budget can end it first. So `sweep` looks for the common cases itself, on the way of the centroid. Two pieces of the path, not neighbours, are refused if they have two points, one within each and away from its ends, each of which is the nearest of its piece to the other, and closer than the width of the largest disc about the centroid that the outer loop holds. The line between such points is square to both pieces, so it lies in the sections there, and their discs overlap: the solid runs through itself. For two straights this is a closed form. Where a bend takes part, `sweep` steps from 33 points along one piece to the nearest point of the other and back until neither moves. Both refuse no valid body.
+
+Where the nearest points lie at an end of a piece, or the profile is wider than that disc, the check of the body still decides. That can take up to a minute: a rod of diameter 8 whose bend reaches into an earlier straight took 27 s before the memory budget of a script ended it, before `sweep` looked at bends.
+
+The check of the body has a limit here that is older than this decision. Its first screen looks at chords of 0.05 mm, and only a pair that the screen flags is checked on the finest tessellation. A rod of diameter 6 whose bend reached about 0.025 mm into its own straight passed it, and the volume of the overlap counted twice; at 0.035 mm it was refused. `sweep` now refuses that case itself. Other operations that make faces which overlap by less than the screen sees are not covered, and this is the first item for the queue of the kernel.
 
 ### Graph and scripts
 

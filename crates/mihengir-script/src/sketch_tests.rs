@@ -727,7 +727,7 @@ part('loop', sweep(circle(2), [(0, 0, 0), (40, 0, 0), (40, 20, 0), (20, 20, 0), 
      --> part.star:10:15
     error[E_INVALID_HALF_ANGLE]: side[1] of the profile, from (3 mm, 0 mm) to (3.0001 mm, 2 mm), is almost, but not quite, parallel or at right angles to the axis of the bend at point 1
      --> part.star:11:17
-    error[E_SWEEP_CROSSING]: the path runs through itself: its straights from point 0 and from point 3 pass each other at 0 mm, but the profile needs at least 4 mm there
+    error[E_SWEEP_CROSSING]: the path runs through itself: near points 0 and 3 it passes itself at 0 mm, but the profile needs at least 4 mm there
      --> part.star:12:14
     ");
 }
