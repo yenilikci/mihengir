@@ -1,10 +1,9 @@
 //! The feature graph and its evaluation (plan section 3.7, ADR 0022).
 //!
-//! A [`Graph`] holds [`Operation`]s: the primitives, extrusion
-//! and revolution of [`ops`](crate::ops), rigid transforms and booleans. Adding one computes no
-//! geometry; it only checks that the parameters are finite and the inputs
-//! exist. An
-//! [`Evaluator`] turns the nodes asked for into bodies, within
+//! A [`Graph`] holds [`Operation`]s: the primitives and the solids made of
+//! sketches of [`ops`](crate::ops), rigid transforms and booleans. Adding one
+//! computes no geometry; it only checks that the parameters are finite and the
+//! inputs exist. An [`Evaluator`] turns the nodes asked for into bodies, within
 //! [`Budgets`], and keeps them in a bounded cache for the next evaluation.
 //!
 //! ```
@@ -91,7 +90,7 @@ mod key;
 mod limits;
 
 pub use eval::{EvalError, EvalStats, Evaluation, Evaluator, NodeError, NodeFailure};
-pub use graph::{Graph, GraphError, Operation};
+pub use graph::{Graph, GraphError, LoftSection, Operation};
 pub use json::JSON_VERSION;
 pub use key::{KEY_VERSION, NodeKey};
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]

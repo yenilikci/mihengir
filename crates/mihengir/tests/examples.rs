@@ -362,6 +362,25 @@ fn facts(example: &str, value: &dyn Fn(&str) -> f64) -> Vec<Fact> {
                 },
             ]
         }
+        "cabinet_handle" => {
+            let (length, reach, rod) = (value("length"), value("reach"), value("rod"));
+            let section = |x: f64, y: f64, r: f64| x * y - (4.0 - PI) * r * r;
+            // Simpson's rule, which is exact for a section that grows with the
+            // square of the height.
+            let foot = 10.0 / 6.0
+                * (section(26.0, 20.0, 6.0)
+                    + 4.0 * section(22.0, 16.0, 4.0)
+                    + section(18.0, 12.0, 2.0));
+            let run = 2.0 * (reach - 22.0) + length - 24.0 + PI * 12.0;
+            vec![fact(
+                "handle",
+                2.0 * (foot - disc(3.5) * 16.0) + disc(rod) * run,
+                (length / 2.0 + 13.0, 10.0, (0.0, reach + rod / 2.0)),
+                // The corners of the feet; two legs, the grip and two holes;
+                // the sides, the two ends and the floor of the hole of a foot.
+                &[("cone", 8), ("cylinder", 5), ("plane", 14), ("torus", 2)],
+            )]
+        }
         "plant_pot" => {
             let (r, h, wall) = (value("top_r"), value("height"), value("wall"));
             let at_floor = 35.0 + (r - 35.0) * wall / h;
@@ -602,6 +621,7 @@ examples! {
     ball_knob
     bearing_block
     bracket
+    cabinet_handle
     countersunk_plate
     enclosure
     flange

@@ -9,10 +9,10 @@ use serde::de::value::{MapDeserializer, SeqDeserializer};
 use serde::de::{self, IntoDeserializer, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::graph::{Graph, GraphError, Operation};
+use super::graph::{Graph, GraphError, LoftSection, Operation};
 use super::key::NodeKey;
 use crate::boolean::BooleanOp;
-use crate::math::{Angle, Length, RigidTransform};
+use crate::math::{Angle, Length, Point3, RigidTransform};
 use crate::profile::{Point2, Sketch, SketchLoop};
 use crate::topo::FeatureId;
 
@@ -92,21 +92,14 @@ impl<'de> Visitor<'de> for Fields {
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Node, A::Error> {
         let mut fields = Vec::new();
-        // The loops of a sketch are not simple fields: they are read here and
-        // put into the node afterwards.
-        let (mut outer, mut holes) = (None, None);
+        // Lists are not simple fields: they are read here and put into the
+        // node afterwards.
+        let mut lists = Lists::default();
         while let Some(name) = map.next_key::<String>()? {
+            if lists.read(&name, &mut map)? {
+                continue;
+            }
             let field = match name.as_str() {
-                "outer" if outer.is_some() => return Err(de::Error::duplicate_field("outer")),
-                "holes" if holes.is_some() => return Err(de::Error::duplicate_field("holes")),
-                "outer" => {
-                    outer = Some(map.next_value()?);
-                    continue;
-                }
-                "holes" => {
-                    holes = Some(map.next_value()?);
-                    continue;
-                }
                 "op" => Field::Text(map.next_value()?),
                 "feature" | "input" | "index" | "first" | "second" => {
                     Field::Count(map.next_value()?)
@@ -117,26 +110,90 @@ impl<'de> Visitor<'de> for Fields {
             fields.push((name, field));
         }
         let mut node = Node::deserialize(MapDeserializer::new(fields.into_iter()))?;
-        if let Node::Extrude {
-            outer: node_outer,
-            holes: node_holes,
-            ..
+        match &mut node {
+            Node::Extrude { outer, holes, .. } | Node::Revolve { outer, holes, .. } => {
+                *outer = needed("outer", lists.outer.take())?;
+                *holes = needed("holes", lists.holes.take())?;
+            }
+            Node::Sweep {
+                path, outer, holes, ..
+            } => {
+                *path = needed("path", lists.path.take())?;
+                *outer = needed("outer", lists.outer.take())?;
+                *holes = needed("holes", lists.holes.take())?;
+            }
+            Node::Loft { sections, .. } => {
+                *sections = needed("sections", lists.sections.take())?;
+            }
+            _ => {}
         }
-        | Node::Revolve {
-            outer: node_outer,
-            holes: node_holes,
-            ..
-        } = &mut node
-        {
-            *node_outer = outer.ok_or_else(|| de::Error::missing_field("outer"))?;
-            *node_holes = holes.ok_or_else(|| de::Error::missing_field("holes"))?;
-        } else if outer.is_some() || holes.is_some() {
-            return Err(de::Error::custom(
-                "`outer` and `holes` are fields of `extrude` and `revolve` only",
-            ));
-        }
+        lists.check_empty()?;
         Ok(node)
     }
+}
+
+/// The fields of a [`Node`] that hold lists, until the node is there.
+#[derive(Default)]
+struct Lists {
+    outer: Option<SketchLoop>,
+    holes: Option<Vec<SketchLoop>>,
+    path: Option<Vec<[f64; 3]>>,
+    sections: Option<Vec<Section>>,
+}
+
+impl Lists {
+    /// Reads the value of the field `name` if it is one of these.
+    fn read<'de, A: MapAccess<'de>>(&mut self, name: &str, map: &mut A) -> Result<bool, A::Error> {
+        fn once<'de, T: Deserialize<'de>, A: MapAccess<'de>>(
+            name: &'static str,
+            field: &mut Option<T>,
+            map: &mut A,
+        ) -> Result<bool, A::Error> {
+            if field.is_some() {
+                return Err(de::Error::duplicate_field(name));
+            }
+            *field = Some(map.next_value()?);
+            Ok(true)
+        }
+        match name {
+            "outer" => once("outer", &mut self.outer, map),
+            "holes" => once("holes", &mut self.holes, map),
+            "path" => once("path", &mut self.path, map),
+            "sections" => once("sections", &mut self.sections, map),
+            _ => Ok(false),
+        }
+    }
+
+    /// Checks that the node has taken every field that was given.
+    fn check_empty<E: de::Error>(&self) -> Result<(), E> {
+        for (given, name, operations) in [
+            (
+                self.outer.is_some() || self.holes.is_some(),
+                "`outer` and `holes` are fields",
+                "`extrude`, `revolve` and `sweep`",
+            ),
+            (self.path.is_some(), "`path` is a field", "`sweep`"),
+            (self.sections.is_some(), "`sections` is a field", "`loft`"),
+        ] {
+            if given {
+                return Err(E::custom(format_args!("{name} of {operations} only")));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn needed<T, E: de::Error>(name: &'static str, field: Option<T>) -> Result<T, E> {
+    field.ok_or_else(|| E::missing_field(name))
+}
+
+/// A section of a loft.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Section {
+    height: f64,
+    outer: SketchLoop,
+    holes: Vec<SketchLoop>,
 }
 
 struct Entry(Node);
@@ -199,6 +256,21 @@ enum Node {
         #[serde(skip_deserializing)]
         holes: Vec<SketchLoop>,
     },
+    Sweep {
+        feature: u64,
+        radius: f64,
+        #[serde(skip_deserializing)]
+        path: Vec<[f64; 3]>,
+        #[serde(skip_deserializing, default = "no_loop")]
+        outer: SketchLoop,
+        #[serde(skip_deserializing)]
+        holes: Vec<SketchLoop>,
+    },
+    Loft {
+        feature: u64,
+        #[serde(skip_deserializing)]
+        sections: Vec<Section>,
+    },
     Transform {
         input: usize,
         matrix: [[f64; 4]; 3],
@@ -248,13 +320,13 @@ impl Graph {
     /// ```
     ///
     /// The operations are `cuboid`, `cylinder`, `cone`, `sphere`, `torus`,
-    /// `extrude`, `revolve`, `transform`, `mirror`, `copy`, `union`,
+    /// `extrude`, `revolve`, `sweep`, `loft`, `transform`, `mirror`, `copy`, `union`,
     /// `difference` and `intersection`, with the fields of [`Operation`]; `matrix` is [`RigidTransform::to_rows`].
     /// Lengths are in millimetres and angles in radians. `input`, `first` and `second` are
     /// positions in `nodes`, from zero, of earlier nodes. Node *i* of the
     /// document is node *i* of [`Graph::nodes`].
     ///
-    /// An `extrude` or a `revolve` has the two fields of its
+    /// An `extrude`, a `revolve` or a `sweep` has the two fields of its
     /// [`Sketch`](crate::profile::Sketch) in place of `sketch`. A point is
     /// `[x, y]`, and `turn` is `counter_clockwise` or `clockwise`:
     ///
@@ -265,6 +337,9 @@ impl Graph {
     ///    {"arc": {"end": [-5, 0], "centre": [0, 0], "turn": "counter_clockwise"}}]}},
     ///  "holes": [{"circle": {"centre": [0, 2], "radius": 1}}]}
     /// ```
+    ///
+    /// The `path` of a `sweep` is a list of points `[x, y, z]`. A `loft` has
+    /// `sections`, a list of objects with `height`, `outer` and `holes`.
     ///
     /// `serde_json::to_string(&graph)` writes this form, and reading it
     /// back gives an equal graph, bit for bit. Deserialising a graph with
@@ -345,6 +420,7 @@ impl TryFrom<Document> for Graph {
 }
 
 impl Node {
+    #[expect(clippy::too_many_lines, reason = "one arm per operation")]
     fn new(operation: &Operation, position: impl Fn(NodeKey) -> usize) -> Self {
         match *operation {
             Operation::Extrude {
@@ -366,6 +442,35 @@ impl Node {
                 angle: angle.radians(),
                 outer: sketch.outer.clone(),
                 holes: sketch.holes.clone(),
+            },
+            Operation::Sweep {
+                feature,
+                ref sketch,
+                ref path,
+                radius,
+            } => Self::Sweep {
+                feature: feature.get(),
+                radius: radius.mm(),
+                path: path
+                    .iter()
+                    .map(|point| point.to_mm_dvec3().to_array())
+                    .collect(),
+                outer: sketch.outer.clone(),
+                holes: sketch.holes.clone(),
+            },
+            Operation::Loft {
+                feature,
+                ref sections,
+            } => Self::Loft {
+                feature: feature.get(),
+                sections: sections
+                    .iter()
+                    .map(|section| Section {
+                        height: section.height.mm(),
+                        outer: section.sketch.outer.clone(),
+                        holes: section.sketch.holes.clone(),
+                    })
+                    .collect(),
             },
             Operation::Cuboid { feature, x, y, z } => Self::Cuboid {
                 feature: feature.get(),
@@ -428,6 +533,7 @@ impl Node {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per operation")]
     fn operation(
         self,
         key: impl Fn(usize) -> Result<NodeKey, GraphError>,
@@ -460,6 +566,40 @@ impl Node {
                 feature: FeatureId::new(feature),
                 sketch: Arc::new(Sketch { outer, holes }),
                 angle: Angle::from_radians(angle),
+            },
+            Self::Sweep {
+                feature,
+                radius,
+                path,
+                outer,
+                holes,
+            } => Operation::Sweep {
+                feature: FeatureId::new(feature),
+                sketch: Arc::new(Sketch { outer, holes }),
+                path: Arc::new(
+                    path.into_iter()
+                        .map(|[x, y, z]| Point3::from_mm(x, y, z))
+                        .collect(),
+                ),
+                radius: mm(radius),
+            },
+            Self::Loft { feature, sections } => Operation::Loft {
+                feature: FeatureId::new(feature),
+                sections: Arc::new(
+                    sections
+                        .into_iter()
+                        .map(
+                            |Section {
+                                 height,
+                                 outer,
+                                 holes,
+                             }| LoftSection {
+                                height: mm(height),
+                                sketch: Sketch { outer, holes },
+                            },
+                        )
+                        .collect(),
+                ),
             },
             Self::Cuboid { feature, x, y, z } => Operation::Cuboid {
                 feature: FeatureId::new(feature),

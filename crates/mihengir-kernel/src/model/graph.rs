@@ -6,9 +6,18 @@ use std::sync::Arc;
 use super::NodeKey;
 use super::json::JSON_VERSION;
 use crate::boolean::BooleanOp;
-use crate::math::{Angle, Length, MathError, RigidTransform};
+use crate::math::{Angle, Length, MathError, Point3, RigidTransform};
 use crate::profile::Sketch;
 use crate::topo::FeatureId;
+
+/// A section of [`Operation::Loft`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoftSection {
+    /// The height z at which it lies.
+    pub height: Length,
+    /// The region.
+    pub sketch: Sketch,
+}
 
 /// What a node of a [`Graph`] does: an operation, its parameters and the
 /// keys of its inputs.
@@ -83,6 +92,26 @@ pub enum Operation {
         /// The angle to turn by.
         angle: Angle,
     },
+    /// [`ops::sweep`](crate::ops::sweep) of a sketch, which is stored as for
+    /// [`Extrude`](Self::Extrude).
+    Sweep {
+        /// The feature its faces name as their origin.
+        feature: FeatureId,
+        /// The region to move along the path.
+        sketch: Arc<Sketch>,
+        /// The corners of the path.
+        path: Arc<Vec<Point3>>,
+        /// The radius of its bends; may be zero if it has none.
+        radius: Length,
+    },
+    /// [`ops::loft`](crate::ops::loft) of sketches, which are stored as for
+    /// [`Extrude`](Self::Extrude).
+    Loft {
+        /// The feature its faces name as their origin.
+        feature: FeatureId,
+        /// The sections from the bottom to the top.
+        sections: Arc<Vec<LoftSection>>,
+    },
     /// [`Body::transformed`](crate::topo::Body::transformed): a moved copy,
     /// whose faces keep their origins. The body is moved by the rotation
     /// nearest to the matrix given, so that errors do not add up along a
@@ -143,7 +172,9 @@ impl Operation {
             | Self::Sphere { feature, .. }
             | Self::Torus { feature, .. }
             | Self::Extrude { feature, .. }
-            | Self::Revolve { feature, .. } => Some(feature),
+            | Self::Revolve { feature, .. }
+            | Self::Sweep { feature, .. }
+            | Self::Loft { feature, .. } => Some(feature),
             Self::Transform { .. }
             | Self::Mirror { .. }
             | Self::Copy { .. }
@@ -194,6 +225,29 @@ impl Operation {
             Self::Revolve { sketch, angle, .. } => {
                 Arc::make_mut(sketch).try_for_each_number(check)?;
                 *angle = Angle::from_radians(finite("angle", angle.radians())?);
+            }
+            Self::Sweep {
+                sketch,
+                path,
+                radius,
+                ..
+            } => {
+                Arc::make_mut(sketch).try_for_each_number(check)?;
+                for point in Arc::make_mut(path) {
+                    let [x, y, z] = point.to_mm_dvec3().to_array();
+                    *point = Point3::from_mm(
+                        finite("path.x", x)?,
+                        finite("path.y", y)?,
+                        finite("path.z", z)?,
+                    );
+                }
+                check("radius", radius)?;
+            }
+            Self::Loft { sections, .. } => {
+                for section in Arc::make_mut(sections) {
+                    check("height", &mut section.height)?;
+                    section.sketch.try_for_each_number(check)?;
+                }
             }
             Self::Transform { transform, .. } => {
                 let mut rows = transform.to_rows();

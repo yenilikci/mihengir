@@ -4,8 +4,8 @@
 use core::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
-use mihengir_kernel::math::{Angle, Length};
-use mihengir_kernel::model::Operation;
+use mihengir_kernel::math::{Angle, Length, Point3};
+use mihengir_kernel::model::{LoftSection, Operation};
 use mihengir_kernel::profile::{Point2, Segment, Sketch, SketchLoop, Turn};
 use mihengir_kernel::tol;
 use starlark::values::{Heap, Value};
@@ -351,6 +351,60 @@ pub(crate) fn revolve<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
             feature,
             sketch,
             angle,
+        },
+        None,
+    )
+}
+
+/// The solid stays where the path is.
+pub(crate) fn sweep<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
+    let sketch = call.sketch("sketch")?;
+    let points = call.points("path")?;
+    if !call.model.lock().store(size_of_val(points.as_slice())) {
+        return Ok(Failed::alloc(call.model, call.heap));
+    }
+    let radius = call.optional_length("r").unwrap_or(Length::from_mm(0.0));
+    primitive(
+        call,
+        |feature| Operation::Sweep {
+            feature,
+            sketch,
+            path: Arc::new(
+                points
+                    .into_iter()
+                    .map(|[x, y, z]| Point3::from_mm(x, y, z))
+                    .collect(),
+            ),
+            radius,
+        },
+        None,
+    )
+}
+
+/// The solid stays at the heights of its sections.
+pub(crate) fn loft<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
+    let sections = call.sections("sections")?;
+    // The node has a copy of every sketch.
+    let segments = sections
+        .iter()
+        .map(|(sketch, _)| sketch.segment_count() + sketch.holes.len() + 1)
+        .sum();
+    if !call.model.lock().store(sketch_bytes(segments)) {
+        return Ok(Failed::alloc(call.model, call.heap));
+    }
+    primitive(
+        call,
+        |feature| Operation::Loft {
+            feature,
+            sections: Arc::new(
+                sections
+                    .into_iter()
+                    .map(|(sketch, height)| LoftSection {
+                        height,
+                        sketch: Arc::unwrap_or_clone(sketch),
+                    })
+                    .collect(),
+            ),
         },
         None,
     )

@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 
-use super::cache::{Cache, Record, body_bytes, swept_bytes};
+use super::cache::{Cache, Record, body_bytes, path_bytes, swept_bytes};
 use super::limits::{Budgets, ByteCount, DEFAULT_CACHE_CAPACITY, EvalOptions};
-use super::{Graph, NodeKey, Operation};
+use super::{Graph, LoftSection, NodeKey, Operation};
 use crate::boolean::{BooleanError, BooleanOp, BooleanReport, boolean_within, proxy_triangles};
-use crate::math::{Angle, Length, RigidTransform};
+use crate::math::{Angle, Length, Point3, RigidTransform};
 use crate::mesh::{DEFAULT_TRIANGLE_BUDGET, TessellationError};
 use crate::ops::{self, PrimitiveError};
 use crate::profile::{Profile, ProfileError, Sketch};
@@ -48,10 +48,10 @@ const COUNT_MARGIN: u64 = 3;
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum NodeError {
-    /// A primitive or an extrusion rejected its parameters.
+    /// A primitive or a solid made of sketches rejected its parameters.
     #[error(transparent)]
     Primitive(#[from] PrimitiveError),
-    /// The sketch of an extrusion is not a valid profile.
+    /// A sketch is not a valid profile.
     #[error(transparent)]
     Profile(#[from] ProfileError),
     /// A boolean could not be computed or verified.
@@ -529,7 +529,11 @@ fn compute_batch(
         .iter()
         .zip(counted)
         .filter(|((_, job), count)| {
-            matches!(count, Ok(1..)) || matches!(job, Job::Extrude(..) | Job::Revolve(..))
+            matches!(count, Ok(1..))
+                || matches!(
+                    job,
+                    Job::Extrude(..) | Job::Revolve(..) | Job::Sweep(..) | Job::Loft(..)
+                )
         })
         .count()
         .max(1);
@@ -628,6 +632,11 @@ fn copied_bytes(node: &Node, triangles: u64, nodes: &[Node]) -> u64 {
         Operation::Extrude { sketch, .. } | Operation::Revolve { sketch, .. } => {
             swept_bytes(sketch)
         }
+        Operation::Sweep { sketch, path, .. } => path_bytes(sketch, path.len()),
+        Operation::Loft { sections, .. } => sections
+            .iter()
+            .map(|section| swept_bytes(&section.sketch))
+            .sum(),
         Operation::Transform { .. } | Operation::Mirror { .. } | Operation::Copy { .. } => first,
         // Without proxies an operand is empty, and the result is a copy.
         Operation::Boolean { op, .. } if triangles == 0 => match op {
@@ -771,6 +780,8 @@ enum Job<'a> {
     Primitive(Box<dyn Fn() -> Result<Body, PrimitiveError> + Sync>),
     Extrude(FeatureId, Arc<Sketch>, Length),
     Revolve(FeatureId, Arc<Sketch>, Angle),
+    Sweep(FeatureId, Arc<Sketch>, Arc<Vec<Point3>>, Length),
+    Loft(FeatureId, Arc<Vec<LoftSection>>),
     Transform(&'a Body, RigidTransform),
     Mirror(&'a Body),
     Copy(&'a Body, u32),
@@ -795,6 +806,16 @@ impl<'a> Job<'a> {
                 ref sketch,
                 angle,
             } => Self::Revolve(feature, Arc::clone(sketch), angle),
+            Operation::Sweep {
+                feature,
+                ref sketch,
+                ref path,
+                radius,
+            } => Self::Sweep(feature, Arc::clone(sketch), Arc::clone(path), radius),
+            Operation::Loft {
+                feature,
+                ref sections,
+            } => Self::Loft(feature, Arc::clone(sections)),
             Operation::Transform { transform, .. } => Self::Transform(first?, transform),
             Operation::Mirror { .. } => Self::Mirror(first?),
             Operation::Copy { index, .. } => Self::Copy(first?, index),
@@ -895,6 +916,23 @@ impl<'a> Job<'a> {
                 let profile = Profile::within(sketch, work)
                     .map_err(|halt| halt.map_failed(NodeError::from))?;
                 let body = ops::revolve_within(*feature, &profile, *angle, work)
+                    .map_err(|halt| halt.map_failed(NodeError::from))?;
+                (body, None)
+            }
+            Self::Sweep(feature, sketch, path, radius) => {
+                let profile = Profile::within(sketch, work)
+                    .map_err(|halt| halt.map_failed(NodeError::from))?;
+                let body = ops::sweep_within(*feature, &profile, path, *radius, work)
+                    .map_err(|halt| halt.map_failed(NodeError::from))?;
+                (body, None)
+            }
+            Self::Loft(feature, sections) => {
+                let sections = sections
+                    .iter()
+                    .map(|section| Ok((section.height, Profile::within(&section.sketch, work)?)))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|halt: Halt<ProfileError, Ended>| halt.map_failed(NodeError::from))?;
+                let body = ops::loft_within(*feature, &sections, work)
                     .map_err(|halt| halt.map_failed(NodeError::from))?;
                 (body, None)
             }

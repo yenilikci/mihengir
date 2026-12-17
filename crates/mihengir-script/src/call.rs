@@ -38,6 +38,9 @@ pub(crate) enum Argument {
     /// In millimetres.
     Point([f64; 2]),
     Path(Vec<Step>),
+    /// In millimetres.
+    Points(Vec<[f64; 3]>),
+    Sections(Vec<(Arc<Sketch>, Length)>),
     Any,
 }
 
@@ -94,6 +97,8 @@ impl<'v> Call<'_, 'v> {
         sketch, optional_sketch, Sketch, Arc<Sketch>;
         point, optional_point, Point, [f64; 2];
         path, optional_path, Path, Vec<Step>;
+        points, optional_points, Points, Vec<[f64; 3]>;
+        sections, optional_sections, Sections, Vec<(Arc<Sketch>, Length)>;
     }
 
     /// An argument as the script gives it.
@@ -300,6 +305,7 @@ fn bind<'v>(
 }
 
 /// Reads one argument; `None` if it has [`Failed`] and that decides the call.
+#[expect(clippy::too_many_lines, reason = "one arm per kind")]
 fn read(parameter: &Parameter, value: Value<'_>) -> Result<Option<Argument>, Diagnostic> {
     let name = parameter.name;
     // `expect` has to know that it got one.
@@ -383,48 +389,110 @@ fn read(parameter: &Parameter, value: Value<'_>) -> Result<Option<Argument>, Dia
             let Some(items) = items(value) else {
                 return Err(expects("a list of points and arcs"));
             };
-            let mut steps = Vec::with_capacity(items.len());
-            let mut failed = false;
-            for (index, item) in items.into_iter().enumerate() {
-                if let Some(arc) = ArcTo::from_value(item) {
-                    steps.push(Step::Arc(*arc));
-                    continue;
-                }
-                match point(&format!("{name}[{index}]"), item)? {
-                    Some(point) => steps.push(Step::Point(point)),
-                    None => failed = true,
-                }
+            let step = |name: &str, item| match ArcTo::from_value(item) {
+                Some(arc) => Ok(Some(Step::Arc(*arc))),
+                None => Ok(point(name, item)?.map(Step::Point)),
+            };
+            match each(name, items, step)? {
+                Some(steps) => Argument::Path(steps),
+                None => return Ok(None),
             }
-            if failed {
-                return Ok(None);
+        }
+        Kind::Points => {
+            let Some(items) = items(value) else {
+                return Err(expects("a list of points `(x, y, z)`"));
+            };
+            match each(name, items, point)? {
+                Some(points) => Argument::Points(points),
+                None => return Ok(None),
             }
-            Argument::Path(steps)
+        }
+        Kind::Sections => {
+            let Some(items) = items(value) else {
+                return Err(expects("a list of pairs `(sketch, z)`"));
+            };
+            match each(name, items, section)? {
+                Some(sections) => Argument::Sections(sections),
+                None => return Ok(None),
+            }
         }
         Kind::Any => Argument::Any,
     }))
 }
 
-/// Reads a point `(x, y)`; `None` if it or a coordinate has failed.
-fn point(name: &str, value: Value<'_>) -> Result<Option<[f64; 2]>, Diagnostic> {
+/// Reads every item of the list `name`; `None` if one of them has failed.
+fn each<'v, T>(
+    name: &str,
+    items: Vec<Value<'v>>,
+    read: impl Fn(&str, Value<'v>) -> Result<Option<T>, Diagnostic>,
+) -> Result<Option<Vec<T>>, Diagnostic> {
+    let mut found = Vec::with_capacity(items.len());
+    let mut failed = false;
+    for (index, item) in items.into_iter().enumerate() {
+        match read(&format!("{name}[{index}]"), item)? {
+            Some(item) => found.push(item),
+            None => failed = true,
+        }
+    }
+    Ok((!failed).then_some(found))
+}
+
+/// Reads a point of a sketch, `(x, y)`, or of space, `(x, y, z)`; `None` if it
+/// or a coordinate has failed.
+fn point<const N: usize>(name: &str, value: Value<'_>) -> Result<Option<[f64; N]>, Diagnostic> {
+    if Failed::from_value(value).is_some() {
+        return Ok(None);
+    }
+    let wrong = |what: String| {
+        let form = if N == 2 { "(x, y)" } else { "(x, y, z)" };
+        Diagnostic::error(
+            codes::TYPE,
+            format_args!("`{name}` expects a point `{form}`, not {what}"),
+        )
+    };
+    let Some(items) = items(value) else {
+        return Err(wrong(format!("a value of type {}", value.get_type())));
+    };
+    if items.len() != N {
+        return Err(wrong(format!("{} values", items.len())));
+    }
+    if items.iter().any(|item| Failed::from_value(*item).is_some()) {
+        return Ok(None);
+    }
+    let mut point = [0.0; N];
+    for (coordinate, item) in point.iter_mut().zip(items) {
+        *coordinate = args::length(name, item)?.mm();
+    }
+    Ok(Some(point))
+}
+
+/// Reads a section of a loft, `(sketch, z)`; `None` if a part of it has failed.
+fn section(name: &str, value: Value<'_>) -> Result<Option<(Arc<Sketch>, Length)>, Diagnostic> {
     if Failed::from_value(value).is_some() {
         return Ok(None);
     }
     let wrong = |what: String| {
         Diagnostic::error(
             codes::TYPE,
-            format_args!("`{name}` expects a point `(x, y)`, not {what}"),
+            format_args!("`{name}` expects a pair `(sketch, z)`, not {what}"),
         )
     };
     match items(value).as_deref() {
-        Some([x, y]) => {
-            if [x, y]
+        Some([sketch, z]) => {
+            if [sketch, z]
                 .iter()
                 .any(|value| Failed::from_value(**value).is_some())
             {
                 return Ok(None);
             }
-            let (x, y) = (args::length(name, *x)?, args::length(name, *y)?);
-            Ok(Some([x.mm(), y.mm()]))
+            let Some(drawn) = SketchValue::from_value(*sketch) else {
+                let what = format!(
+                    "a pair that starts with a value of type {}",
+                    sketch.get_type()
+                );
+                return Err(misplaced_solid(wrong(what), *sketch));
+            };
+            Ok(Some((drawn.get()?, args::length(name, *z)?)))
         }
         Some(items) => Err(wrong(format!("{} values", items.len()))),
         None => Err(wrong(format!("a value of type {}", value.get_type()))),

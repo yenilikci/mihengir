@@ -75,7 +75,7 @@ use crate::ops::PrimitiveError;
 use crate::tol;
 use crate::work::{Halt, Work};
 
-use contact::Piece;
+use contact::{Arc, Piece};
 
 /// A point of the plane a sketch is drawn in. Its JSON form is `[x, y]`, in
 /// millimetres.
@@ -761,6 +761,21 @@ impl Profile {
     pub const fn centroid(&self) -> Point2 {
         self.centroid
     }
+
+    /// The radius of the largest disc about the [centroid](Self::centroid)
+    /// that the outer loop holds, holes not counted. None if the centroid lies
+    /// outside it, as for a U.
+    pub(crate) fn inner_radius(&self) -> Option<Length> {
+        let centroid = self.centroid.to_mm();
+        let pieces = self.loops.first()?.edges().iter().map(ProfileEdge::piece);
+        let (turns, distance) = pieces.fold((0, f64::INFINITY), |(turns, distance), piece| {
+            (
+                turns + piece.winding(centroid),
+                distance.min(piece.nearest(centroid).distance(centroid)),
+            )
+        });
+        (turns != 0).then(|| Length::from_mm(distance))
+    }
 }
 
 /// The segments of a loop with their geometry, if each is valid and the loop
@@ -1043,6 +1058,60 @@ fn side_cylinder(centre: Point2, radius: Length) -> Result<Cylinder, PrimitiveEr
 }
 
 impl ProfileEdge {
+    /// The edge in the coordinates of a frame of its plane with this origin
+    /// and x axis, a unit vector.
+    pub(crate) fn seen_from(&self, origin: [f64; 2], x_axis: [f64; 2]) -> Self {
+        let (origin, x) = (DVec2::from(origin), DVec2::from(x_axis));
+        let seen = |point: Point2| -> Point2 {
+            let from = point.to_mm() - origin;
+            DVec2::new(x.dot(from), x.perp_dot(from)).into()
+        };
+        Self {
+            start: seen(self.start),
+            end: seen(self.end),
+            curve: match self.curve {
+                ProfileCurve::Line => ProfileCurve::Line,
+                ProfileCurve::Arc {
+                    centre,
+                    radius,
+                    turn,
+                    start_angle,
+                    sweep,
+                } => ProfileCurve::Arc {
+                    centre: seen(centre),
+                    radius,
+                    turn,
+                    start_angle: Angle::from_radians(turned(start_angle.radians() - angle_of(x))),
+                    sweep,
+                },
+            },
+            index: self.index,
+        }
+    }
+
+    fn piece(&self) -> Piece {
+        Piece {
+            from: self.start.to_mm(),
+            to: self.end.to_mm(),
+            arc: match self.curve {
+                ProfileCurve::Line => None,
+                ProfileCurve::Arc {
+                    centre,
+                    radius,
+                    turn,
+                    start_angle,
+                    sweep,
+                } => Some(Arc {
+                    centre: centre.to_mm(),
+                    radius: radius.mm(),
+                    turn,
+                    start_angle: start_angle.radians(),
+                    sweep: sweep.radians(),
+                }),
+            },
+        }
+    }
+
     /// The surface that moving the edge along z sweeps, and the sense in
     /// which its normal points out of the material.
     pub(crate) fn wall(&self) -> Result<(Surface, Sense), PrimitiveError> {

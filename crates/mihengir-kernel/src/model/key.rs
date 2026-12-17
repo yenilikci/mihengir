@@ -39,13 +39,16 @@ const DOMAIN: &[u8; 13] = b"mihengir node";
 /// | 16 | transform | input, the 3 × 4 matrix by rows |
 /// | 17 | mirror | input |
 /// | 18 | copy | input, index |
+/// | 19 | sweep | feature, radius, path, sketch |
+/// | 20 | loft | feature, the number of sections, and the height and the sketch of each |
 /// | 32 | union | first, second |
 /// | 33 | difference | first, second |
 /// | 34 | intersection | first, second |
 ///
 /// A feature id and an index are a `u64` and a number an IEEE 754 `f64`, both
 /// little-endian; lengths are in millimetres and angles in radians; an input is the 32 bytes of
-/// its key. A sketch is the number of its loops, a `u64`, and then each loop,
+/// its key. The number of sections is a `u64`. A path is the number of its points, a `u64`, and the x, y and z of
+/// each. A sketch is the number of its loops, a `u64`, and then each loop,
 /// the outer one first:
 ///
 /// - a circle: the byte 0, the centre, the radius;
@@ -75,6 +78,7 @@ impl NodeKey {
     }
 
     /// The key of `operation`, whose numbers are already canonical.
+    #[expect(clippy::too_many_lines, reason = "one arm per operation")]
     pub(super) fn of(operation: &Operation) -> Self {
         let mut encoder = Encoder(blake3::Hasher::new());
         encoder.bytes(DOMAIN);
@@ -100,6 +104,33 @@ impl NodeKey {
                     .feature(feature)
                     .bytes(&angle.radians().to_le_bytes())
                     .sketch(sketch);
+            }
+            Operation::Sweep {
+                feature,
+                ref sketch,
+                ref path,
+                radius,
+            } => {
+                encoder
+                    .tag(19)
+                    .feature(feature)
+                    .lengths(&[radius])
+                    .count(path.len());
+                for point in path.iter() {
+                    for value in point.to_mm_dvec3().to_array() {
+                        encoder.bytes(&value.to_le_bytes());
+                    }
+                }
+                encoder.sketch(sketch);
+            }
+            Operation::Loft {
+                feature,
+                ref sections,
+            } => {
+                encoder.tag(20).feature(feature).count(sections.len());
+                for section in sections.iter() {
+                    encoder.lengths(&[section.height]).sketch(&section.sketch);
+                }
             }
             Operation::Cuboid { feature, x, y, z } => {
                 encoder.tag(1).feature(feature).lengths(&[x, y, z]);
@@ -246,10 +277,12 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    use crate::math::{Angle, RigidTransform, Vector3};
+    use crate::math::{Angle, Point3, RigidTransform, Vector3};
+    use crate::model::LoftSection;
     use crate::topo::FeatureId;
 
     /// Every operation, with parameters that differ from each other.
+    #[expect(clippy::too_many_lines, reason = "one arm per operation")]
     fn operations() -> Vec<Operation> {
         let mm = Length::from_mm;
         let feature = FeatureId::new(0x0102_0304_0506_0708);
@@ -334,6 +367,35 @@ mod tests {
             input: first,
             index: 258,
         });
+        let disc = |radius| Sketch {
+            outer: SketchLoop::Circle {
+                centre: Point2::from_mm(2.0, 1.0),
+                radius: mm(radius),
+            },
+            holes: Vec::new(),
+        };
+        all.push(Operation::Sweep {
+            feature,
+            sketch: Arc::new(disc(1.5)),
+            path: Arc::new(vec![
+                Point3::from_mm(0.0, 0.0, 1.0),
+                Point3::from_mm(3.0, 2.0, 0.1),
+            ]),
+            radius: mm(2.0),
+        });
+        all.push(Operation::Loft {
+            feature,
+            sections: Arc::new(vec![
+                LoftSection {
+                    height: mm(0.0),
+                    sketch: disc(1.5),
+                },
+                LoftSection {
+                    height: mm(3.0),
+                    sketch: disc(0.1),
+                },
+            ]),
+        });
         all
     }
 
@@ -403,6 +465,33 @@ mod tests {
             ),
             documented(17, &[&a]),
             documented(18, &[&a, &[2, 1, 0, 0, 0, 0, 0, 0]]),
+            documented(
+                19,
+                &[
+                    &feature,
+                    &two,
+                    &[2, 0, 0, 0, 0, 0, 0, 0],
+                    &[zero, zero, one, three, two, tenth].concat(),
+                    &[1, 0, 0, 0, 0, 0, 0, 0],
+                    &[0],
+                    &[two, one, half].concat(),
+                ],
+            ),
+            documented(
+                20,
+                &[
+                    &feature,
+                    &[2, 0, 0, 0, 0, 0, 0, 0],
+                    &zero,
+                    &[1, 0, 0, 0, 0, 0, 0, 0],
+                    &[0],
+                    &[two, one, half].concat(),
+                    &three,
+                    &[1, 0, 0, 0, 0, 0, 0, 0],
+                    &[0],
+                    &[two, one, tenth].concat(),
+                ],
+            ),
         ];
         assert_eq!(keys, expected);
     }

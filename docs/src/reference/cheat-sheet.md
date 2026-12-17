@@ -23,9 +23,9 @@ expect(bracket.volume, approx(20*mm * t * (width + 25*mm - t) - holes_volume, re
 - Do not name a variable like a builtin: after `box = …`, `box(…)` no longer works.
 - `a + b` unites solids, `a - b` cuts, `a & b` intersects. `a + [b, c]` and `a - [b, c]` take a list, faster than a loop.
 - Solids never change: `s.move(…)` returns a new one. Below, `s` is any solid. `rotate` turns about the world axes through the origin, so rotate first, then move: `cylinder(h=9*mm, d=3*mm).rotate("x", 90*deg).move(z=5*mm)`.
-- There is no fillet, chamfer, sweep, scale or face selection yet, and no `sum` or `round`.
-- Every primitive is centred on the origin: `box(10, 10, 4)` reaches from z = -2 to z = 2. So is an extrusion in z; in x and y it lies where its sketch does. A revolved solid and a `hole` are not centred.
-- A sketch is flat and no solid: only `extrude` and `revolve` take it. `sketch - hole` and `sketch - [a, b]` cut sketches out of it, which must lie inside without touching an edge or each other. Sketches cannot be added: draw one outline, or add the solids.
+- There is no fillet, chamfer, scale or face selection yet, and no `sum` or `round`.
+- Every primitive is centred on the origin: `box(10, 10, 4)` reaches from z = -2 to z = 2. So is an extrusion in z; in x and y it lies where its sketch does. `revolve`, `sweep`, `loft` and `hole` are not centred.
+- A sketch is flat and no solid: only `extrude`, `revolve`, `sweep` and `loft` take it. `sketch - hole` and `sketch - [a, b]` cut sketches out of it, which must lie inside without touching an edge or each other. Sketches cannot be added: draw one outline, or add the solids.
 - Place solids with `next_to` and `align`, not by arithmetic, and before you cut them: both measure their solids, which takes time for complex ones.
 - A cutting tool should reach past the faces it goes through, by 1 mm for example. Only the opening of a `hole` may be flush.
 - End with at least one `part`. Names of parts and of parameters must be unique. A failed `expect` is reported and the script goes on. Expect only values that you can calculate.
@@ -46,6 +46,8 @@ expect(bracket.volume, approx(20*mm * t * (width + 25*mm - t) - holes_volume, re
 - `slot(x, y)`: A slot of this overall size, with half circles as its short ends. `slot(20*mm, 5*mm)`
 - `extrude(sketch, h)`: The solid with this section and height `h` along z, centred on z = 0. `extrude(rectangle(40*mm, 20*mm) - circle(d=8*mm), 4*mm)`
 - `revolve(sketch, angle=360)`: The solid that the sketch sweeps around the z axis. Its x is the distance from the axis, never negative, and its y is the height z. A smaller `angle` starts at +x and goes counterclockwise. `revolve(circle(d=4*mm).move(x=9*mm), 90*deg)`
+- `sweep(sketch, path, r=None)`: The sketch moved along straight lines from point to point, with a bend of radius `r` around every corner; a straight path needs no `r`. The origin of the sketch runs on the path, its y points up (to +y where the path starts vertically). The inside of a bend needs room: `r` is measured to the path. `sweep(circle(d=8*mm) - circle(d=6*mm), [(0, 0, 0), (0, 0, 30*mm), (40*mm, 0, 30*mm)], r=10*mm)`
+- `loft(sections)`: Joins sketches at rising heights by straight lines: pairs `(sketch, z)`. All need the same sides in the same order; matching lines must be parallel, matching arcs concentric with the same angles. So a circle joins to a circle, not to a square. `loft([(rectangle(30, 20), 0), (rectangle(20, 10), 15*mm)])`
 - `hole(h, d, counterbore_d=None, counterbore_h=None, countersink_d=None, countersink_angle=None)`: A tool that cuts a hole from the origin down to z = -h. Move it to the face; a larger `h` goes through. `countersink_angle` is 90 if left out. `s - hole(h=12*mm, d=5*mm, countersink_d=9*mm).align(s, z="max")`
 - `union(solids)`: One solid from a list with at least one. `union([s, sphere(r=12*mm)])`
 - `param(name, default, min=None, max=None)`: A value that can be set from outside by name. The default fixes the unit; a whole number stays whole. `n = param("holes", 4, min=2, max=12)`
