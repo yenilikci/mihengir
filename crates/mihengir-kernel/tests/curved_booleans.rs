@@ -268,6 +268,51 @@ fn a_cone_tip_is_cut_off() -> Fallible<()> {
     Ok(())
 }
 
+/// A rod that lies on the base of half a cone and is tangent to its cut side.
+/// A face of the result has a strip about 1e-9 mm wide along the base, whose
+/// triangles fold over by rounding. The mesh of the validity check cut the
+/// same edges there again and again, and the union did not end.
+#[test]
+fn a_rod_on_the_base_of_half_a_cone() -> Fallible<()> {
+    let whole = cone(FeatureId::new(1), MM(8.0), MM(0.0), MM(12.0))?;
+    let cut = block(
+        2,
+        DVec3::new(-20.0, -20.0, -20.0),
+        DVec3::new(40.0, 19.5, 40.0),
+    )?;
+    let half = boolean(&whole, &cut, BooleanOp::Difference)?.into_body();
+    let rod = moved(&rod(3, 1.0, 60.0)?, DVec3::new(0.0, 0.0, -30.0))
+        .transformed(turn(DVec3::Z, FRAC_PI_2)?)
+        .transformed(turn(DVec3::Y, FRAC_PI_2)?);
+    let rod = moved(&rod, DVec3::new(0.0, 0.5, 1.0));
+    // The length of the cone along x over the disc of the rod, by the rules
+    // of Simpson and, around the disc, of the trapezium.
+    let (rings, turns) = (200_u32, 64_u32);
+    let mut both = 0.0;
+    for k in 0..=rings {
+        let weight = match k {
+            k if k == 0 || k == rings => 1.0,
+            k if k % 2 == 1 => 4.0,
+            _ => 2.0,
+        };
+        let rho = f64::from(k) / f64::from(rings);
+        for t in 0..turns {
+            let angle = 2.0 * PI * f64::from(t) / f64::from(turns);
+            let (y, z) = (0.5 + rho * libm::cos(angle), 1.0 + rho * libm::sin(angle));
+            let radius = 8.0 - z * 8.0 / 12.0;
+            both += weight * rho * 2.0 * (radius * radius - y * y).sqrt();
+        }
+    }
+    both *= 2.0 * PI / f64::from(turns) / f64::from(rings) / 3.0;
+    let (half_volume, rod_volume) = (volume(&half)?, volume(&rod)?);
+    for (a, b, rest) in [(&half, &rod, half_volume), (&rod, &half, rod_volume)] {
+        check(a, b, BooleanOp::Union, half_volume + rod_volume - both)?;
+        check(a, b, BooleanOp::Intersection, both)?;
+        check(a, b, BooleanOp::Difference, rest - both)?;
+    }
+    Ok(())
+}
+
 #[test]
 fn coaxial_cylinders_of_one_radius_merge() -> Fallible<()> {
     let a = rod(1, 2.0, 5.0)?;
