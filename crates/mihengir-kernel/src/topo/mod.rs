@@ -46,7 +46,9 @@
 //!
 //! [`BodyBuilder`] adds entities top down (solids, shells, faces, loops)
 //! together with the vertices and edges the loops use, then checks the whole
-//! body before handing it out. [`Body::transformed`] moves a body rigidly.
+//! body before handing it out. [`Body::transformed`] moves a body rigidly,
+//! [`Body::mirrored`] reflects it, and [`Body::numbered`] makes it a copy whose
+//! faces have names of their own.
 //!
 //! # Validity
 //!
@@ -158,6 +160,10 @@ pub enum TopoError {
     /// An arena that already holds as many entities as its id can number.
     #[error("the body holds too many entities of one kind")]
     TooManyEntities,
+    /// A copy whose faces cannot be numbered apart from those of the other
+    /// copies.
+    #[error("copies of copies of one face need more numbers than there are")]
+    OrdinalsExhausted,
     /// A geometric operation failed.
     #[error("geometry: {0}")]
     Geometry(#[from] GeomError),
@@ -433,6 +439,7 @@ impl TopoError {
             Self::InvalidRange { .. } => "E_INVALID_RANGE",
             Self::EmptyLoop { .. } => "E_EMPTY_LOOP",
             Self::TooManyEntities => "E_TOO_MANY_ENTITIES",
+            Self::OrdinalsExhausted => "E_ORDINALS_EXHAUSTED",
             Self::Geometry(error) => error.code(),
             Self::EmptySolid { .. } => "E_EMPTY_SOLID",
             Self::EmptyShell { .. } => "E_EMPTY_SHELL",

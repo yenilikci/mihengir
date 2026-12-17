@@ -1,6 +1,8 @@
 //! The arenas of a body and the entities they hold.
 
-use super::FaceOrigin;
+use std::collections::BTreeMap;
+
+use super::{FaceOrigin, TopoError};
 use crate::geom::{Curve, ParametricCurve, Sense, SurfaceId, SurfaceRegistry};
 use crate::math::{Point3, RigidTransform};
 
@@ -348,6 +350,95 @@ impl Body {
                 })
                 .collect(),
         }
+    }
+
+    /// The mirror image of this body at the plane x = 0.
+    ///
+    /// No motion does this: a left hand becomes a right one. An image at
+    /// another plane is this one, moved. Ids, the senses of the faces and face
+    /// origins are unchanged, and every curve keeps its parametrization, so edge
+    /// ranges still hold. A loop that ran counter-clockwise around its normal
+    /// runs clockwise around the image of it, so every loop is reversed: its
+    /// coedges run the other way, in the opposite order.
+    ///
+    /// The image is exact, and so the image of the image compares equal to this
+    /// body; only the sign of a zero can differ. The image of a body that passes [`check`](Self::check) passes it.
+    #[must_use]
+    pub fn mirrored(&self) -> Self {
+        Self {
+            surfaces: self.surfaces.mirrored(),
+            solids: self.solids.clone(),
+            shells: self.shells.clone(),
+            faces: self.faces.clone(),
+            loops: self
+                .loops
+                .iter()
+                .map(|boundary| Loop {
+                    face: boundary.face,
+                    coedges: boundary.coedges.iter().rev().copied().collect(),
+                })
+                .collect(),
+            coedges: self
+                .coedges
+                .iter()
+                .map(|coedge| Coedge {
+                    sense: coedge.sense.then(Sense::Opposite),
+                    ..coedge.clone()
+                })
+                .collect(),
+            edges: self
+                .edges
+                .iter()
+                .map(|edge| Edge {
+                    curve: edge.curve.mirrored(),
+                    ..edge.clone()
+                })
+                .collect(),
+            vertices: self
+                .vertices
+                .iter()
+                .map(|vertex| Vertex {
+                    point: vertex.point.mirrored(),
+                })
+                .collect(),
+        }
+    }
+
+    /// This body as copy number `index` of itself: the same solid, whose faces
+    /// have ordinals of their own, so that the faces of different copies have
+    /// different origins. Copy 0 is the body itself.
+    ///
+    /// For each feature and role, let *n* be one more than the largest ordinal
+    /// in this body. A face with the ordinal *o* then gets *o* + `index` · *n*.
+    /// So the name of a face tells its copy, and does not depend on how many
+    /// copies there are or where they are put. After a union this holds only
+    /// for copies whose faces the union neither splits nor merges: it gives the
+    /// pieces of a split face free ordinals, which can be those that a later
+    /// copy would have.
+    ///
+    /// # Errors
+    ///
+    /// [`TopoError::OrdinalsExhausted`] if an ordinal does not fit in a `u32`.
+    pub fn numbered(&self, index: u32) -> Result<Self, TopoError> {
+        let mut largest = BTreeMap::new();
+        for FaceOrigin {
+            feature,
+            role,
+            ordinal,
+        } in self.faces.iter().map(|face| face.origin)
+        {
+            let most = largest.entry((feature, role)).or_insert(ordinal);
+            *most = ordinal.max(*most);
+        }
+        let mut copy = self.clone();
+        for origin in copy.faces.iter_mut().map(|face| &mut face.origin) {
+            origin.ordinal = largest[&(origin.feature, origin.role)]
+                .checked_add(1)
+                .and_then(|count| count.checked_mul(index))
+                .and_then(|first| first.checked_add(origin.ordinal))
+                .ok_or(TopoError::OrdinalsExhausted)?;
+        }
+        Ok(copy)
     }
 
     /// The vertices `coedge` runs from and to.

@@ -108,7 +108,9 @@ impl<'de> Visitor<'de> for Fields {
                     continue;
                 }
                 "op" => Field::Text(map.next_value()?),
-                "feature" | "input" | "first" | "second" => Field::Count(map.next_value()?),
+                "feature" | "input" | "index" | "first" | "second" => {
+                    Field::Count(map.next_value()?)
+                }
                 "matrix" => Field::Matrix(map.next_value()?),
                 _ => Field::Number(map.next_value()?),
             };
@@ -201,6 +203,13 @@ enum Node {
         input: usize,
         matrix: [[f64; 4]; 3],
     },
+    Mirror {
+        input: usize,
+    },
+    Copy {
+        input: usize,
+        index: u32,
+    },
     Union {
         first: usize,
         second: usize,
@@ -239,8 +248,8 @@ impl Graph {
     /// ```
     ///
     /// The operations are `cuboid`, `cylinder`, `cone`, `sphere`, `torus`,
-    /// `extrude`, `revolve`, `transform`, `union`, `difference` and
-    /// `intersection`, with the fields of [`Operation`]; `matrix` is [`RigidTransform::to_rows`].
+    /// `extrude`, `revolve`, `transform`, `mirror`, `copy`, `union`,
+    /// `difference` and `intersection`, with the fields of [`Operation`]; `matrix` is [`RigidTransform::to_rows`].
     /// Lengths are in millimetres and angles in radians. `input`, `first` and `second` are
     /// positions in `nodes`, from zero, of earlier nodes. Node *i* of the
     /// document is node *i* of [`Graph::nodes`].
@@ -401,6 +410,13 @@ impl Node {
                 input: position(input),
                 matrix: transform.to_rows(),
             },
+            Operation::Mirror { input } => Self::Mirror {
+                input: position(input),
+            },
+            Operation::Copy { input, index } => Self::Copy {
+                input: position(input),
+                index,
+            },
             Operation::Boolean { op, first, second } => {
                 let (first, second) = (position(first), position(second));
                 match op {
@@ -487,6 +503,11 @@ impl Node {
             Self::Transform { input, matrix } => Operation::Transform {
                 input: key(input)?,
                 transform: RigidTransform::from_rows(matrix)?,
+            },
+            Self::Mirror { input } => Operation::Mirror { input: key(input)? },
+            Self::Copy { input, index } => Operation::Copy {
+                input: key(input)?,
+                index,
             },
             Self::Union { first, second } => boolean(BooleanOp::Union, first, second)?,
             Self::Difference { first, second } => boolean(BooleanOp::Difference, first, second)?,

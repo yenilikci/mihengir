@@ -324,6 +324,18 @@ impl ParametricCurve for IntersectionCurve {
             sagitta: self.sagitta,
         }
     }
+
+    fn mirrored(&self) -> Self {
+        Self {
+            surfaces: Box::new([
+                super::ParametricSurface::mirrored(&self.surfaces[0]),
+                super::ParametricSurface::mirrored(&self.surfaces[1]),
+            ]),
+            points: self.points.iter().map(|&p| p.mirrored()).collect(),
+            closed: self.closed,
+            sagitta: self.sagitta,
+        }
+    }
 }
 
 impl IntersectionCurve {

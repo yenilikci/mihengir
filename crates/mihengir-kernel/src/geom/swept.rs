@@ -191,6 +191,15 @@ impl ParametricSurface for Extrusion {
             direction: transform.transform_direction(self.direction),
         }
     }
+
+    /// *v* becomes −*v*: the direction is reversed, so that the normal, the
+    /// tangent of the generatrix crossed with the direction, is the image.
+    fn mirrored(&self) -> Self {
+        Self {
+            generatrix: self.generatrix.mirrored(),
+            direction: -self.direction.mirrored(),
+        }
+    }
 }
 
 /// Samples per smooth piece of the generatrix when projecting onto a
@@ -618,6 +627,15 @@ impl ParametricSurface for Revolution {
         Self {
             generatrix: self.generatrix.transformed(transform),
             axis: self.axis.transformed(transform),
+        }
+    }
+
+    /// *u* becomes −*u*, as the image of a turn about the axis is the opposite
+    /// turn about its image.
+    fn mirrored(&self) -> Self {
+        Self {
+            generatrix: self.generatrix.mirrored(),
+            axis: self.axis.mirrored(),
         }
     }
 }

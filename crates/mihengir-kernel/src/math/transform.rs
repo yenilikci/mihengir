@@ -269,6 +269,31 @@ impl Frame {
             z: transform.transform_direction(self.z),
         }
     }
+
+    /// The mirror image at the plane x = 0 with its z axis reversed. The image
+    /// of a right-handed frame is left-handed, so one axis has to turn round.
+    /// What lies in the xy plane, such as a circle, keeps its coordinates.
+    #[must_use]
+    pub(crate) fn mirrored_in_plane(self) -> Self {
+        Self {
+            origin: self.origin.mirrored(),
+            x: self.x.mirrored(),
+            y: self.y.mirrored(),
+            z: -self.z.mirrored(),
+        }
+    }
+
+    /// As [`mirrored_in_plane`](Self::mirrored_in_plane), but with the y axis
+    /// reversed and the z axis kept: for a surface, whose normal or axis z is.
+    #[must_use]
+    pub(crate) fn mirrored_about_axis(self) -> Self {
+        Self {
+            origin: self.origin.mirrored(),
+            x: self.x.mirrored(),
+            y: -self.y.mirrored(),
+            z: self.z.mirrored(),
+        }
+    }
 }
 
 #[cfg(test)]

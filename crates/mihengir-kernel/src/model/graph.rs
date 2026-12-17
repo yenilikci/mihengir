@@ -93,6 +93,21 @@ pub enum Operation {
         /// The motion.
         transform: RigidTransform,
     },
+    /// [`Body::mirrored`](crate::topo::Body::mirrored): the mirror image at
+    /// the plane x = 0. With a [`Transform`](Self::Transform) after it, the
+    /// image at any plane.
+    Mirror {
+        /// The node to reflect.
+        input: NodeKey,
+    },
+    /// [`Body::numbered`](crate::topo::Body::numbered): the same solid as one
+    /// of several copies, whose faces have ordinals of their own.
+    Copy {
+        /// The node to copy.
+        input: NodeKey,
+        /// The number of the copy; the original is 0.
+        index: u32,
+    },
     /// [`boolean`](crate::boolean::boolean) of two nodes.
     Boolean {
         /// The operation.
@@ -108,7 +123,9 @@ impl Operation {
     /// The keys of the nodes this one is computed from, in order.
     pub fn inputs(&self) -> impl Iterator<Item = NodeKey> + use<> {
         match *self {
-            Self::Transform { input, .. } => [Some(input), None],
+            Self::Transform { input, .. } | Self::Mirror { input } | Self::Copy { input, .. } => {
+                [Some(input), None]
+            }
             Self::Boolean { first, second, .. } => [Some(first), Some(second)],
             _ => [None, None],
         }
@@ -127,7 +144,10 @@ impl Operation {
             | Self::Torus { feature, .. }
             | Self::Extrude { feature, .. }
             | Self::Revolve { feature, .. } => Some(feature),
-            Self::Transform { .. } | Self::Boolean { .. } => None,
+            Self::Transform { .. }
+            | Self::Mirror { .. }
+            | Self::Copy { .. }
+            | Self::Boolean { .. } => None,
         }
     }
 
@@ -182,7 +202,7 @@ impl Operation {
                 }
                 *transform = RigidTransform::from_rows(rows)?;
             }
-            Self::Boolean { .. } => {}
+            Self::Mirror { .. } | Self::Copy { .. } | Self::Boolean { .. } => {}
         }
         Ok(self)
     }

@@ -128,6 +128,16 @@ impl SurfaceRegistry {
                 .collect(),
         }
     }
+
+    /// This registry with the mirror image of every surface at the plane
+    /// x = 0, under the same ids and in the same order. Two images coincide,
+    /// with the same sense, just where the surfaces do.
+    #[must_use]
+    pub fn mirrored(&self) -> Self {
+        Self {
+            surfaces: self.surfaces.iter().map(Surface::mirrored).collect(),
+        }
+    }
 }
 
 /// Whether two lengths agree within [`tol::SURFACE_COINCIDENCE`].
