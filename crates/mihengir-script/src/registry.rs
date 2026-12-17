@@ -39,6 +39,10 @@ pub enum Kind {
     Point,
     /// A list of points and arcs.
     Path,
+    /// A list of points in space: `(x, y, z)`.
+    Points,
+    /// A list of sketches, each with its height: `(sketch, z)`.
+    Sections,
     /// Any value.
     Any,
 }
@@ -280,6 +284,28 @@ pub static BUILTINS: &[Builtin] = &[
         description: "The solid that the sketch sweeps around the z axis. Its x is the distance from the axis, never negative, and its y is the height z. A smaller `angle` starts at +x and goes counterclockwise.",
         example: "revolve(circle(d=4*mm).move(x=9*mm), 90*deg)",
         run: sketch::revolve,
+    },
+    Builtin {
+        name: "sweep",
+        form: Form::Function,
+        parameters: &[
+            required("sketch", Kind::Sketch),
+            required("path", Kind::Points),
+            optional("r", Kind::Size),
+        ],
+        returns: "solid",
+        description: "The sketch moved along straight lines from point to point, with a bend of radius `r` around every corner; a straight path needs no `r`. The origin of the sketch runs on the path, its y points up (to +y where the path starts vertically). The inside of a bend needs room: `r` is measured to the path.",
+        example: "sweep(circle(d=8*mm) - circle(d=6*mm), [(0, 0, 0), (0, 0, 30*mm), (40*mm, 0, 30*mm)], r=10*mm)",
+        run: sketch::sweep,
+    },
+    Builtin {
+        name: "loft",
+        form: Form::Function,
+        parameters: &[required("sections", Kind::Sections)],
+        returns: "solid",
+        description: "Joins sketches at rising heights by straight lines: pairs `(sketch, z)`. All need the same sides in the same order; matching lines must be parallel, matching arcs concentric with the same angles. So a circle joins to a circle, not to a square.",
+        example: "loft([(rectangle(30, 20), 0), (rectangle(20, 10), 15*mm)])",
+        run: sketch::loft,
     },
     Builtin {
         name: "hole",
@@ -556,6 +582,11 @@ pub(crate) static GUESSES: &[(&str, Form, &str)] = &[
     ),
     ("lathe", Form::Function, "use `revolve(sketch, angle)`"),
     ("turn", Form::Function, "use `revolve(sketch, angle)`"),
+    (
+        "hull",
+        Form::Function,
+        "use `loft([(sketch, z), …])` between sketches with the same sides",
+    ),
     ("ball", Form::Function, "use `sphere(r)`"),
     (
         "ring",
@@ -565,12 +596,12 @@ pub(crate) static GUESSES: &[(&str, Form, &str)] = &[
     (
         "tube",
         Form::Function,
-        "cut a smaller `cylinder` out of a larger one",
+        "cut a smaller `cylinder` out of a larger one, or bend one with `sweep`",
     ),
     (
         "pipe",
         Form::Function,
-        "cut a smaller `cylinder` out of a larger one",
+        "cut a smaller `cylinder` out of a larger one, or bend one with `sweep`",
     ),
     ("difference", Form::Function, "use `a - b`"),
     ("subtract", Form::Function, "use `a - b`"),

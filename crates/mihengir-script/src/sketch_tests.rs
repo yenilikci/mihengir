@@ -383,7 +383,7 @@ circle(1) - (circle(0.5) - circle(0.2))
 
 #[test]
 fn guessed_names_lead_to_a_sketch() {
-    assert_snapshot!(problems("polygon([(0, 0), (1, 0), (0, 1)])\nrect(5, 5)\nlinear_extrude(1)\nrotate_extrude(1)"), @r"
+    assert_snapshot!(problems("polygon([(0, 0), (1, 0), (0, 1)])\nrect(5, 5)\nlinear_extrude(1)\nrotate_extrude(1)\nhull(1)\npipe(1)"), @r"
     error[E_UNDEFINED_NAME]: `polygon` is not defined
      --> part.star:1:1
       hint: use `outline([(x, y), …])`
@@ -396,6 +396,12 @@ fn guessed_names_lead_to_a_sketch() {
     error[E_UNDEFINED_NAME]: `rotate_extrude` is not defined
      --> part.star:4:1
       hint: use `revolve(sketch, angle)`
+    error[E_UNDEFINED_NAME]: `hull` is not defined
+     --> part.star:5:1
+      hint: use `loft([(sketch, z), …])` between sketches with the same sides
+    error[E_UNDEFINED_NAME]: `pipe` is not defined
+     --> part.star:6:1
+      hint: cut a smaller `cylinder` out of a larger one, or bend one with `sweep`
     ");
 }
 
@@ -634,4 +640,205 @@ circle(1).volume
      --> part.star:9:1
       hint: a sketch is flat; make a solid of it first with `extrude(sketch, h)` or `revolve(sketch)`
     ");
+}
+
+#[test]
+fn a_sweep_bends_round_the_corners_of_its_path() {
+    // Pappus: the area times the length of the path of its centre.
+    let pipe = "sweep(circle(d=8) - circle(d=6), [(0, 0, 0), (0, 0, 30*mm), (4*cm, 0, 30)], r=10)";
+    let run = 20.0 + 30.0 + 5.0 * PI;
+    assert_close(&format!("{pipe}.volume"), &[7.0 * PI * run]);
+    assert_close(&format!("{pipe}.area"), &[14.0 * PI * run + 2.0 * 7.0 * PI]);
+    for (attribute, value) in [
+        ("bbox.min.x", -4.0),
+        ("bbox.max.x", 40.0),
+        ("bbox.min.z", 0.0),
+        ("bbox.max.z", 34.0),
+        ("bbox.center.y", 0.0),
+    ] {
+        assert_close(&format!("{pipe}.{attribute}"), &[value]);
+    }
+    // Without a corner there is no need for a radius, and it changes nothing.
+    for radius in ["", ", None", ", r=3*mm"] {
+        let bar = format!("sweep(rectangle(4, 2), [(0, 0, 5), (10, 0, 5)]{radius})");
+        assert_close(&format!("{bar}.volume"), &[80.0]);
+        // The y of the sketch points up.
+        assert_close(&format!("{bar}.bbox.size.y"), &[4.0]);
+        assert_close(&format!("{bar}.bbox.min.z"), &[4.0]);
+    }
+}
+
+#[test]
+fn a_loft_joins_its_sections_at_their_heights() {
+    let hopper = "loft([(rectangle(30, 20), 1*cm), (rectangle(20, 10), 25)])";
+    // The prismatoid formula.
+    assert_close(
+        &format!("{hopper}.volume"),
+        &[15.0 / 6.0 * (600.0 + 4.0 * 375.0 + 200.0)],
+    );
+    for (attribute, value) in [
+        ("bbox.min.z", 10.0),
+        ("bbox.max.z", 25.0),
+        ("bbox.size.x", 30.0),
+        ("bbox.center.y", 0.0),
+    ] {
+        assert_close(&format!("{hopper}.{attribute}"), &[value]);
+    }
+    let funnel = "loft(((circle(9) - circle(8), 0), (circle(3) - circle(2), 12), (circle(3) - circle(2), 20)))";
+    let frustum = |a: f64, b: f64| PI * 12.0 / 3.0 * (a * a + a * b + b * b);
+    assert_close(
+        &format!("{funnel}.volume"),
+        &[frustum(9.0, 3.0) - frustum(8.0, 2.0) + 40.0 * PI],
+    );
+}
+
+#[test]
+fn what_cannot_be_swept_is_explained() {
+    assert_snapshot!(problems("
+up = [(0, 0, 0), (0, 0, 20), (20, 0, 20)]
+part('corner', sweep(circle(2), up))
+part('tight', sweep(circle(5), up, r=4))
+part('short', sweep(circle(2), [(0, 0, 0), (0, 0, 5), (20, 0, 5)], r=8))
+part('one', sweep(circle(2), [(0, 0, 0)]))
+part('none', sweep(circle(2), []))
+part('twice', sweep(circle(2), [(0, 0, 0), (0, 0, 0), (0, 0, 9)]))
+part('back', sweep(circle(2), [(0, 0, 0), (0, 0, 9), (0, 0, 3)], r=1))
+part('frame', sweep(circle(1), [(0, 0, 0), (30, 0, 0), (30, 30, 0), (0, 30, 0), (0, 0, 0)], r=5))
+part('slanted', sweep(outline([(0, 0), (3, 0), (3.0001, 2), (0, 2)]), [(0, 0, 0), (30, 0, 0), (30, 30, 0)], r=9))
+part('loop', sweep(circle(2), [(0, 0, 0), (40, 0, 0), (40, 20, 0), (20, 20, 0), (20, -20, 0)], r=6))
+"), @r"
+    error[E_SWEEP_SHARP_CORNER]: the path has a corner at point 1, but no radius to bend by
+     --> part.star:3:16
+      hint: give the radius of the bends, measured to the path: `sweep(sketch, path, r=…)`
+    error[E_SWEEP_BEND_TOO_TIGHT]: the profile reaches 5 mm from the path towards the inside of the bend at point 1, whose radius is only 4 mm
+     --> part.star:4:15
+      hint: make `r` larger than this, or draw the sketch around its origin, which runs on the path
+    error[E_SWEEP_SHORT_SEGMENT]: the path is 5 mm long from point 0 to point 1, but the bends there take 7.999999999999999 mm of it
+     --> part.star:5:15
+    error[E_SWEEP_PATH]: a path needs at least two points, not 1
+     --> part.star:6:13
+    error[E_SWEEP_PATH]: a path needs at least two points, not 0
+     --> part.star:7:14
+    error[E_SWEEP_PATH]: point 1 of the path is the same as the one before it
+     --> part.star:8:15
+    error[E_SWEEP_PATH]: point 1 of the path is where the path turns straight back
+     --> part.star:9:14
+    error[E_SWEEP_CLOSED]: the path ends where it starts, or runs along itself
+     --> part.star:10:15
+    error[E_INVALID_HALF_ANGLE]: side[1] of the profile, from (3 mm, 0 mm) to (3.0001 mm, 2 mm), is almost, but not quite, parallel or at right angles to the axis of the bend at point 1
+     --> part.star:11:17
+    error[E_SWEEP_CROSSING]: the path runs through itself: its straights from point 0 and from point 3 pass each other at 0 mm, but the profile needs at least 4 mm there
+     --> part.star:12:14
+    ");
+}
+
+#[test]
+fn what_cannot_be_lofted_is_explained() {
+    assert_snapshot!(problems("
+part('one', loft([(circle(2), 0)]))
+part('none', loft([]))
+part('flat', loft([(circle(2), 0), (circle(3), 0)]))
+part('down', loft([(circle(2), 0), (circle(3), 5), (circle(2), 4)]))
+part('round', loft([(circle(2), 0), (rectangle(3, 3), 5)]))
+part('corners', loft([(rectangle(9, 9, r=2), 0), (rectangle(5, 5), 5)]))
+part('holes', loft([(circle(5) - circle(2), 0), (circle(4), 5)]))
+part('beside', loft([(circle(5), 0), (circle(4).move(x=1), 5)]))
+part('radius', loft([(rectangle(9, 9, r=2), 0), (rectangle(5, 5, r=2), 5)]))
+part('turned', loft([(regular_polygon(4, 5), 0), (rectangle(5, 5), 5)]))
+"), @r"
+    error[E_LOFT_SECTIONS]: a loft needs at least two sections, not 1
+     --> part.star:2:13
+    error[E_LOFT_SECTIONS]: a loft needs at least two sections, not 0
+     --> part.star:3:14
+    error[E_LOFT_SECTIONS]: section 1 is at the height 0 mm, which is not above 0 mm, the height of the one before it
+     --> part.star:4:14
+    error[E_LOFT_SECTIONS]: section 2 is at the height 4 mm, which is not above 5 mm, the height of the one before it
+     --> part.star:5:14
+    error[E_LOFT_SECTIONS_DIFFER]: section 1 does not have the loops and sides of section 0: sides [0, 2, 4, 6], not sides [0]
+     --> part.star:6:15
+    error[E_LOFT_SECTIONS_DIFFER]: section 1 does not have the loops and sides of section 0: sides [0, 2, 4, 6], not sides [0, 1, 2, 3, 4, 5, 6, 7]
+     --> part.star:7:17
+    error[E_LOFT_SECTIONS_DIFFER]: section 1 does not have the loops and sides of section 0: sides [0], not sides [0] and [1]
+     --> part.star:8:15
+    error[E_LOFT_SIDE]: side[0] of section 0 cannot be joined to the same side of the next section: the two arcs have different centres
+     --> part.star:9:16
+    error[E_LOFT_SIDE]: side[1] of section 0 cannot be joined to the same side of the next section: the two arcs have different centres
+     --> part.star:10:16
+    error[E_LOFT_SECTIONS_DIFFER]: section 1 does not have the loops and sides of section 0: sides [0, 2, 4, 6], not sides [0, 1, 2, 3]
+     --> part.star:11:16
+    ");
+}
+
+#[test]
+fn wrong_calls_of_sweep_and_loft_are_reported() {
+    assert_snapshot!(problems("
+sweep(circle(1))
+sweep(sphere(1), [(0, 0, 0), (0, 0, 9)])
+sweep(circle(1), [(0, 0), (0, 9)])
+sweep(circle(1), [(0, 0, 0), 9])
+sweep(circle(1), (0, 0, 9))
+sweep(circle(1), 9)
+sweep(circle(1), [(0, 0, 0), (0, 0, 9*deg)])
+sweep(circle(1), [(0, 0, 0), (0, 0, 9)], r=0)
+loft()
+loft([circle(1), circle(2)])
+loft([(0, circle(1)), (5, circle(2))])
+loft([(sphere(1), 0), (circle(2), 5)])
+loft([(circle(1), 0, 0)])
+loft(circle(1))
+loft([(circle(1), 0), (circle(2), 45*deg)])
+"), @r"
+    error[E_CALL_ARGUMENTS]: `sweep` needs `path`
+     --> part.star:2:1
+      hint: the signature is `sweep(sketch, path, r=None)`
+    error[E_TYPE]: `sketch` expects a sketch, not a value of type solid
+     --> part.star:3:1
+      hint: a sketch is flat, as `circle`, `rectangle` and `outline` draw it
+    error[E_TYPE]: `path[0]` expects a point `(x, y, z)`, not 2 values
+     --> part.star:4:1
+    error[E_TYPE]: `path[1]` expects a point `(x, y, z)`, not a value of type int
+     --> part.star:5:1
+    error[E_TYPE]: `path[0]` expects a point `(x, y, z)`, not a value of type int
+     --> part.star:6:1
+    error[E_TYPE]: `path` expects a list of points `(x, y, z)`, not a value of type int
+     --> part.star:7:1
+    error[E_DIMENSION_MISMATCH]: `path[1]` expects a length, not an angle
+     --> part.star:8:1
+      path[1] = 9 deg
+    error[E_INVALID_DIMENSION]: `r` must be greater than zero
+     --> part.star:9:1
+      r = 0 mm
+    error[E_CALL_ARGUMENTS]: `loft` needs `sections`
+     --> part.star:10:1
+      hint: the signature is `loft(sections)`
+    error[E_TYPE]: `sections[0]` expects a pair `(sketch, z)`, not a value of type sketch
+     --> part.star:11:1
+    error[E_TYPE]: `sections[0]` expects a pair `(sketch, z)`, not a pair that starts with a value of type int
+     --> part.star:12:1
+    error[E_TYPE]: `sections[0]` expects a pair `(sketch, z)`, not a pair that starts with a value of type solid
+     --> part.star:13:1
+      hint: a sketch is flat, as `circle`, `rectangle` and `outline` draw it
+    error[E_TYPE]: `sections[0]` expects a pair `(sketch, z)`, not 3 values
+     --> part.star:14:1
+    error[E_TYPE]: `sections` expects a list of pairs `(sketch, z)`, not a value of type sketch
+     --> part.star:15:1
+    error[E_DIMENSION_MISMATCH]: `sections[1]` expects a length, not an angle
+     --> part.star:16:1
+      sections[1] = 45 deg
+    ");
+}
+
+#[test]
+fn a_failed_part_of_a_path_or_a_section_is_reported_once() {
+    for call in [
+        "sweep(circle(1), [(0, 0, 0), (0, c, 9)])",
+        "sweep(circle(1), [c, (0, 0, 9)])",
+        "sweep(c, [(0, 0, 0), (0, 0, 9)])",
+        "loft([(c, 0), (circle(1), 5)])",
+        "loft([(circle(1), 0), (circle(1), c)])",
+        "loft([c, (circle(1), 5)])",
+    ] {
+        let evaluation = run(&format!("c = circle()\npart('a', {call})"));
+        assert_eq!(code(&evaluation), codes::CALL_ARGUMENTS, "{call}");
+    }
 }

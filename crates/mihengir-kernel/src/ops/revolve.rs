@@ -382,7 +382,7 @@ fn merged(mut strips: Vec<Strip>) -> Vec<Strip> {
 }
 
 /// The point of an edge with the lowest x, and its highest x.
-fn reach(edge: &ProfileEdge) -> ([f64; 2], f64) {
+pub(super) fn reach(edge: &ProfileEdge) -> ([f64; 2], f64) {
     let ends = [edge.start(), edge.end()].map(|point| [point.x.mm(), point.y.mm()]);
     let mut lowest = if ends[1][0] < ends[0][0] {
         ends[1]
@@ -417,7 +417,7 @@ fn reach(edge: &ProfileEdge) -> ([f64; 2], f64) {
 
 /// What the part of `curve` from `start` to `end` sweeps, and the sense in
 /// which that faces to the right of the curve, out of the material.
-fn surface(
+pub(super) fn surface(
     start: [f64; 2],
     end: [f64; 2],
     curve: &ProfileCurve,

@@ -177,6 +177,32 @@ The solid that the sketch sweeps around the z axis. Its x is the distance from t
 revolve(circle(d=4*mm).move(x=9*mm), 90*deg)
 ```
 
+## `sweep(sketch, path, r=None)`
+
+The sketch moved along straight lines from point to point, with a bend of radius `r` around every corner; a straight path needs no `r`. The origin of the sketch runs on the path, its y points up (to +y where the path starts vertically). The inside of a bend needs room: `r` is measured to the path. Returns: solid.
+
+| Parameter | Takes | Default |
+|---|---|---|
+| `sketch` | sketch | required |
+| `path` | list of points `(x, y, z)` | required |
+| `r` | length > 0 | none |
+
+```python
+sweep(circle(d=8*mm) - circle(d=6*mm), [(0, 0, 0), (0, 0, 30*mm), (40*mm, 0, 30*mm)], r=10*mm)
+```
+
+## `loft(sections)`
+
+Joins sketches at rising heights by straight lines: pairs `(sketch, z)`. All need the same sides in the same order; matching lines must be parallel, matching arcs concentric with the same angles. So a circle joins to a circle, not to a square. Returns: solid.
+
+| Parameter | Takes | Default |
+|---|---|---|
+| `sections` | list of pairs `(sketch, z)` | required |
+
+```python
+loft([(rectangle(30, 20), 0), (rectangle(20, 10), 15*mm)])
+```
+
 ## `hole(h, d, counterbore_d=None, counterbore_h=None, countersink_d=None, countersink_angle=None)`
 
 A tool that cuts a hole from the origin down to z = -h. Move it to the face; a larger `h` goes through. `countersink_angle` is 90 if left out. Returns: solid.

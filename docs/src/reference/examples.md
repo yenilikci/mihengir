@@ -10,6 +10,7 @@ Scripts of ordinary parts, in the directory [`examples/`](https://github.com/yen
 | [`ball_knob.star`](https://github.com/yenilikci/mihengir/blob/main/examples/ball_knob.star) | A ball knob with a neck and a blind hole for a stud. |
 | [`bearing_block.star`](https://github.com/yenilikci/mihengir/blob/main/examples/bearing_block.star) | A bearing block with a seat, a shoulder for the bearing, and four bolt holes. |
 | [`bracket.star`](https://github.com/yenilikci/mihengir/blob/main/examples/bracket.star) | An angle bracket with two screw holes. |
+| [`cabinet_handle.star`](https://github.com/yenilikci/mihengir/blob/main/examples/cabinet_handle.star) | A cabinet handle: a bent rod on two feet that narrow upwards, with blind |
 | [`countersunk_plate.star`](https://github.com/yenilikci/mihengir/blob/main/examples/countersunk_plate.star) | A mounting plate with a countersunk screw hole in each corner. |
 | [`enclosure.star`](https://github.com/yenilikci/mihengir/blob/main/examples/enclosure.star) | An enclosure with a lid whose lip fits inside the walls. |
 | [`flange.star`](https://github.com/yenilikci/mihengir/blob/main/examples/flange.star) | A pipe flange with a hub and a bolt circle. |

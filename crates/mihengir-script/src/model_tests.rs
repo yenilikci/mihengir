@@ -1219,8 +1219,8 @@ fn the_documentation_is_current() {
 #[test]
 fn the_script_in_the_cheat_sheet_runs() {
     let sheet = crate::cheat_sheet();
-    // About 2,700 tokens (ADR 0036).
-    assert!(sheet.chars().count() <= 8000);
+    // About 3,400 tokens (ADR 0041).
+    assert!(sheet.chars().count() <= 10_000);
     let script = sheet
         .split("```")
         .nth(1)

@@ -162,7 +162,7 @@ impl Piece {
     }
 
     /// The point of the piece nearest to `point`.
-    fn nearest(&self, point: DVec2) -> DVec2 {
+    pub(super) fn nearest(&self, point: DVec2) -> DVec2 {
         match self.arc {
             None => {
                 let along = self.to - self.from;
@@ -221,7 +221,7 @@ impl Piece {
     /// How often the piece goes round `point`, counted where it passes to the
     /// right of it. The sum over a loop is the winding number, for a point
     /// farther from the loop than the resolution.
-    fn winding(&self, point: DVec2) -> i32 {
+    pub(super) fn winding(&self, point: DVec2) -> i32 {
         let along = self.to - self.from;
         // A point on the chord counts as moved a little to +x, and by much
         // less to +y, for both questions below alike.

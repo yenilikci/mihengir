@@ -1,0 +1,13 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: report
+---
+ok  build #1  0 ms  (12 nodes evaluated, 0 cached)
+source cabinet_handle.star from build #1, with default parameters
+param length = 96 mm  (default 96, min 60, max 200)
+param reach = 32 mm  (default 32, min 28, max 60)
+param rod = 8 mm  (default 8, min 6, max 10)
+handle (aluminium_6061)  solid valid  bbox 122 × 20 × 36 mm  vol 13.0606 ±2.3e-6 cm³  mass 35.3 g
+  from (-61, -10, 0) to (61, 10, 36) mm
+  faces 29: 8 cone, 5 cylinder, 14 plane, 2 torus   edges 69
+checks 2/2 pass

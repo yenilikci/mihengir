@@ -25,13 +25,13 @@ pub const ROLE_SIDE: Role = Role::new("side");
 /// The role of the only face of a sphere or torus.
 pub const ROLE_SURFACE: Role = Role::new("surface");
 
-/// The role of the profile where a turn of less than 360° starts.
+/// The role of the profile where a turn of less than 360° or a path starts.
 pub const ROLE_START: Role = Role::new("start");
 
-/// The role of the profile where a turn of less than 360° ends.
+/// The role of the profile where a turn of less than 360° or a path ends.
 pub const ROLE_END: Role = Role::new("end");
 
-/// Invalid parameters for a primitive, an extrusion or a revolved profile.
+/// Invalid parameters for a primitive or for a solid made of profiles.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum PrimitiveError {
@@ -109,6 +109,131 @@ pub enum PrimitiveError {
         /// Whether it is almost parallel to the axis.
         upright: bool,
     },
+    /// A path with fewer than two points.
+    #[error("a path needs at least two points, not {points}")]
+    ShortPath {
+        /// The number of points.
+        points: usize,
+    },
+    /// A point at which the path of a sweep cannot go on.
+    #[error("point {point} of the path {problem}")]
+    InvalidPath {
+        /// The position of the point in the path, from zero.
+        point: usize,
+        /// What is wrong with it.
+        problem: &'static str,
+    },
+    /// A corner of a path without a radius to bend by.
+    #[error("the path has a corner at point {point}, but no radius to bend by")]
+    SharpCorner {
+        /// The position of the point in the path, from zero.
+        point: usize,
+    },
+    /// Two neighbouring points of a path that are closer than the bends at
+    /// them need.
+    #[error(
+        "the path is {length} long from point {from} to point {to}, but the bends there take {needed} of it"
+    )]
+    ShortSegment {
+        /// The position of the first point in the path, from zero.
+        from: usize,
+        /// The position of the second one.
+        to: usize,
+        /// Their distance.
+        length: Length,
+        /// What the bends take of it.
+        needed: Length,
+    },
+    /// A bend whose axis the profile reaches, so that it would fold there.
+    #[error(
+        "the profile reaches {reach} from the path towards the inside of the bend at point {point}, whose radius is only {radius}"
+    )]
+    BendTooTight {
+        /// The position of the point in the path, from zero.
+        point: usize,
+        /// The radius of the bend.
+        radius: Length,
+        /// How far the profile reaches from the path towards the axis.
+        reach: Length,
+    },
+    /// A line of a profile that is almost, but not quite, parallel or at right
+    /// angles to the axis of a bend, so that [`Cone::new`] refuses what it
+    /// sweeps.
+    #[error(
+        "side[{index}] of the profile, from {start} to {end}, is almost, but not quite, parallel or at right angles to the axis of the bend at point {point}"
+    )]
+    SlantedInBend {
+        /// The [index](crate::profile::ProfileEdge::index) of the line.
+        index: u32,
+        /// Where it starts.
+        start: Point2,
+        /// Where it ends.
+        end: Point2,
+        /// The position of the point in the path, from zero.
+        point: usize,
+    },
+    /// A path that ends where it starts, or runs a second time along itself.
+    #[error("the path ends where it starts, or runs along itself")]
+    ClosedPath,
+    /// Two straights of a path that pass each other with less room than the
+    /// profile needs, so that the solid would run through itself.
+    #[error(
+        "the path runs through itself: its straights from point {first} and from point {second} pass each other at {gap}, but the profile needs at least {needed} there"
+    )]
+    CrossingPath {
+        /// The position of the point where the first one starts, from zero.
+        first: usize,
+        /// The position of the point where the second one starts.
+        second: usize,
+        /// The distance of their lines, measured for the centroid of the
+        /// profile.
+        gap: Length,
+        /// The width of the profile about its centroid.
+        needed: Length,
+    },
+    /// A loft with fewer than two sections.
+    #[error("a loft needs at least two sections, not {sections}")]
+    TooFewSections {
+        /// The number of sections.
+        sections: usize,
+    },
+    /// A section of a loft that is not above the one before it.
+    #[error(
+        "section {section} is at the height {height}, which is not above {below}, the height of the one before it"
+    )]
+    SectionOrder {
+        /// The position of the section, from zero.
+        section: usize,
+        /// Its height.
+        height: Length,
+        /// The height of the section before it.
+        below: Length,
+    },
+    /// Sections of a loft with different loops or sides.
+    #[error(
+        "section {section} does not have the loops and sides of section 0: {found}, not {expected}"
+    )]
+    SectionsDiffer {
+        /// The position of the section, from zero.
+        section: usize,
+        /// The sides of its loops.
+        found: String,
+        /// The sides of the loops of the first section.
+        expected: String,
+    },
+    /// A side of two neighbouring sections between which the kernel has no
+    /// exact surface.
+    #[error(
+        "side[{index}] of section {section} cannot be joined to the same side of the next section: {problem}"
+    )]
+    UnmatchedSides {
+        /// The [index](crate::profile::ProfileEdge::index) of the side.
+        index: u32,
+        /// The position of the lower section, from zero.
+        section: usize,
+        /// What does not fit.
+        problem: &'static str,
+    },
     /// The geometry rejected the parameters, as a torus that is not a ring
     /// torus or a cone too steep or too flat for [`Cone::new`].
     #[error(transparent)]
@@ -140,7 +265,16 @@ impl PrimitiveError {
             Self::EndsMeet { .. } => "E_REVOLVE_ENDS_MEET",
             Self::CrossesAxis { .. } => "E_REVOLVE_CROSSES_AXIS",
             Self::TouchesAxis { .. } => "E_REVOLVE_TOUCHES_AXIS",
-            Self::SlantedSide { .. } => "E_INVALID_HALF_ANGLE",
+            Self::SlantedSide { .. } | Self::SlantedInBend { .. } => "E_INVALID_HALF_ANGLE",
+            Self::ShortPath { .. } | Self::InvalidPath { .. } => "E_SWEEP_PATH",
+            Self::SharpCorner { .. } => "E_SWEEP_SHARP_CORNER",
+            Self::ShortSegment { .. } => "E_SWEEP_SHORT_SEGMENT",
+            Self::BendTooTight { .. } => "E_SWEEP_BEND_TOO_TIGHT",
+            Self::ClosedPath => "E_SWEEP_CLOSED",
+            Self::CrossingPath { .. } => "E_SWEEP_CROSSING",
+            Self::TooFewSections { .. } | Self::SectionOrder { .. } => "E_LOFT_SECTIONS",
+            Self::SectionsDiffer { .. } => "E_LOFT_SECTIONS_DIFFER",
+            Self::UnmatchedSides { .. } => "E_LOFT_SIDE",
             Self::Geometry(error) => error.code(),
             Self::Topology(error) => error.code(),
             Self::Math(error) => error.code(),

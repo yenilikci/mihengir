@@ -41,6 +41,12 @@ pub(super) fn swept_bytes(sketch: &Sketch) -> u64 {
         + SHELL_BYTES
 }
 
+/// The estimated memory of `sketch` swept along a path of `points` points: at
+/// most as many solids like an extrusion as it has straights and bends.
+pub(super) fn path_bytes(sketch: &Sketch, points: usize) -> u64 {
+    swept_bytes(sketch).saturating_mul(2 * points as u64)
+}
+
 /// The estimated memory of `body`.
 pub(super) fn body_bytes(body: &Body) -> u64 {
     let count = |n: usize| n as u64;

@@ -491,6 +491,11 @@ pub(crate) fn failures(
                 NodeError::Primitive(PrimitiveError::TouchesAxis { .. }) => diagnostic.with_hint(
                     "draw a line along the axis x = 0 where the solid is full, or keep the sketch away from it",
                 ),
+                NodeError::Primitive(PrimitiveError::SharpCorner { .. }) => diagnostic
+                    .with_hint("give the radius of the bends, measured to the path: `sweep(sketch, path, r=…)`"),
+                NodeError::Primitive(PrimitiveError::BendTooTight { .. }) => diagnostic.with_hint(
+                    "make `r` larger than this, or draw the sketch around its origin, which runs on the path",
+                ),
                 _ => diagnostic,
             };
             match spans.get(&failure.node) {

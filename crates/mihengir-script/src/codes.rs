@@ -530,6 +530,24 @@ pub static CODES: &[CodeInfo] = &[
         "Remove the `load` and put the definitions into the script itself. The builtins are always available.",
     ),
     entry(
+        "E_LOFT_SECTIONS",
+        "too few sections or not rising",
+        "A loft needs two or more sections, each higher than the one before it.",
+        "List the sections from the bottom to the top, as in `loft([(circle(r=9*mm), 0), (circle(r=5*mm), 12*mm)])`. For one sketch use `extrude`.",
+    ),
+    entry(
+        "E_LOFT_SECTIONS_DIFFER",
+        "sections with different sides",
+        "A loft joins each side of a sketch to the same side of the next one, counted from the start of the drawing. One of these sketches has more loops or sides, or a line where the other has an arc.",
+        "Draw all sections with the same calls in the same order: a circle joins to a circle, a rectangle to a rectangle, and one with round corners to one with round corners. Between a circle and a square there is no exact surface yet.",
+    ),
+    entry(
+        "E_LOFT_SIDE",
+        "sides that cannot be joined",
+        "Two matching sides of neighbouring sections would be joined by a freeform surface, which the kernel does not have. Matching lines must run in the same direction, and matching arcs must have the same centre and cover the same angles. Circles must lie above each other.",
+        "Do not turn one sketch against the other. For round corners, let the corner radius shrink as much as the sides move in, so that the centres stay: `rectangle(30, 20, r=6)` joins to `rectangle(24, 14, r=3)`.",
+    ),
+    entry(
         "E_LOOP_WINDS_AROUND_SURFACE",
         "face boundary goes round its surface",
         "A boundary loop goes round a cylinder, cone or other closed surface instead of enclosing a region.",
@@ -900,6 +918,42 @@ pub static CODES: &[CodeInfo] = &[
         "step limit exceeded",
         "The script makes more loop iterations and function calls than its limit allows, or asks for a `range` that is too long.",
         "Use fewer or shorter loops. The program that runs the engine can raise the step limit, but not the length of a `range`.",
+    ),
+    entry(
+        "E_SWEEP_BEND_TOO_TIGHT",
+        "bend smaller than the sketch",
+        "The sketch reaches from the path to the axis of a bend or past it, so the solid would fold into itself on the inside of the bend.",
+        "Make `r` larger than the distance that the message gives, or draw the sketch around its origin: that is the point that runs on the path.",
+    ),
+    entry(
+        "E_SWEEP_CLOSED",
+        "path that meets itself",
+        "The path ends where it starts, or runs a second time over itself. A sweep has two free ends.",
+        "Leave a gap, or make the ring in another way: `revolve` or `torus` for a round one, `extrude` of a sketch with a hole for a frame.",
+    ),
+    entry(
+        "E_SWEEP_CROSSING",
+        "path that runs through itself",
+        "Two straight pieces of the path cross, or pass each other with less room than the sketch is wide, so the solid would run through itself.",
+        "Lift one of the two pieces, or move it, by more than the width in the message.",
+    ),
+    entry(
+        "E_SWEEP_PATH",
+        "path that cannot be followed",
+        "A path needs two or more points, each away from the one before it, and it cannot turn straight back.",
+        "Print the points to find the one that the message names; the first point has the index 0.",
+    ),
+    entry(
+        "E_SWEEP_SHARP_CORNER",
+        "corner without a radius",
+        "A sweep goes around a corner of its path in a bend. This path has a corner, but the call gives no radius.",
+        "Give the radius, measured to the path: `sweep(sketch, path, r=10*mm)`. A mitred corner can be made of two extrusions.",
+    ),
+    entry(
+        "E_SWEEP_SHORT_SEGMENT",
+        "no room for the bends",
+        "A bend takes a piece of the straight line on both sides of its corner: the radius at a right angle, less at a flatter one. The line between these two points is shorter than its bends need.",
+        "Move the points apart or make `r` smaller.",
     ),
     entry(
         "E_SYNTAX",

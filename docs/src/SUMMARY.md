@@ -65,3 +65,4 @@
   - [0038 Revolve](adr/0038-revolve.md)
   - [0039 Closed tangent edges](adr/0039-closed-tangent-edges.md)
   - [0040 Mirror, patterns and ready-made holes](adr/0040-mirror-patterns-and-holes.md)
+  - [0041 Sweep and loft](adr/0041-sweep-and-loft.md)
