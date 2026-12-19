@@ -75,19 +75,19 @@ impl ParametricCurve for Helix {
     }
     fn project(&self, point: Point3) -> CurveProjection {
         let local = to_local(self.frame, point);
-        let phase = libm::atan2(local.y, local.x);
         let height_angle = local.z / self.rise;
-        let start = nearest_turn(phase, height_angle);
         // For a given angular distance from the ray, take the side
         // nearer the target height. Beyond that height both distances
         // increase. On this arc of at most π the derivative is a positive
         // multiple of sin plus a rising line, concave with one upcrossing.
-        let span = height_angle - start;
+        let span = ray_offset(local, height_angle);
         let amplitude = self.radius * libm::hypot(local.x, local.y);
-        let offset = bisect(0., span.abs(), |angle| {
+        let [lo, hi] = bisect(0., span.abs(), |angle| {
             amplitude * libm::sin(angle) + self.rise * self.rise * (angle - span.abs())
         });
-        let t = start + offset.copysign(span);
+        // Keep the small angles together until the final rounding.
+        let remaining = span.abs() - f64::midpoint(lo, hi);
+        let t = height_angle + remaining.copysign(span);
         CurveProjection {
             t,
             point: self.point(t),
@@ -160,13 +160,18 @@ impl ParametricSurface for Screw {
     }
 }
 
-fn nearest_turn(phase: f64, centre: f64) -> f64 {
-    phase + TAU * libm::round((centre - phase) / TAU)
+/// Signed angle from the ray at the estimated height to the target ray.
+/// Let sin and cos reduce the unwrapped angle. Reconstructing it as
+/// phase + turns × 2π loses a step of the angle after many turns, which
+/// can move the projected point by more than the linear resolution.
+fn ray_offset(point: DVec3, centre: f64) -> f64 {
+    let (sin, cos) = (libm::sin(centre), libm::cos(centre));
+    libm::atan2(point.y * cos - point.x * sin, point.x * cos + point.y * sin)
 }
 
-/// The zero of a derivative crossing from negative to positive. The
+/// Bracket a derivative crossing from negative to positive. The
 /// initial span is at most a little over one turn.
-fn bisect(mut left: f64, mut right: f64, derivative: impl Fn(f64) -> f64) -> f64 {
+fn bisect(mut left: f64, mut right: f64, derivative: impl Fn(f64) -> f64) -> [f64; 2] {
     for _ in 0..64 {
         let mid = f64::midpoint(left, right);
         if mid <= left || mid >= right {
@@ -178,7 +183,7 @@ fn bisect(mut left: f64, mut right: f64, derivative: impl Fn(f64) -> f64) -> f64
             right = mid;
         }
     }
-    f64::midpoint(left, right)
+    [left, right]
 }
 
 struct Foot {
@@ -260,9 +265,8 @@ impl Screw {
             return None;
         }
         let radial = libm::hypot(point.x, point.y).clamp(self.root, self.outer);
-        let phase = libm::atan2(point.y, point.x);
         let centre = (point.z - self.slope * (radial - self.root)) / self.rise;
-        let mut best = self.foot(point, nearest_turn(phase, centre));
+        let mut best = self.foot(point, centre + ray_offset(point, centre));
         if !best.squared.is_finite() {
             return None;
         }
@@ -289,7 +293,12 @@ impl Screw {
             }
             if second.lo() > 0. {
                 if derivative(left) <= 0. && derivative(right) >= 0. {
-                    consider(self.foot(point, bisect(left, right, derivative)));
+                    // Adjacent representable angles can be far apart
+                    // in millimetres. Their rounded midpoint need not
+                    // be the nearer of the two.
+                    for angle in bisect(left, right, derivative) {
+                        consider(self.foot(point, angle));
+                    }
                 }
                 continue;
             }

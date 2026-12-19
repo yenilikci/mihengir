@@ -281,3 +281,70 @@ fn a_quarter_turn_requires_a_quarter_pitch_of_advance() {
         assert_eq!(c.coincidence(&c.mirrored()), None);
     }
 }
+
+/// These supports are unbounded even though the trimmed tooth is one turn.
+/// At 36,000 mm a single step between adjacent angles moves the point
+/// farther than the kernel's linear resolution.
+#[test]
+fn large_angles_round_trip_on_helices_and_flanks() {
+    use mihengir_kernel::geom::Surface;
+    use mihengir_kernel::math::{Angle, RigidTransform, UnitVector3};
+    let shaft = thread(ID, MM(100.), MM(0.001), MM(1.), 1).unwrap();
+    let angle = 226_194_671.058_465_1_f64;
+    let tilted = shaft.transformed(RigidTransform::rotation(
+        UnitVector3::Y,
+        Angle::from_degrees(37.),
+    ));
+    for body in [tilted, shaft.mirrored(), shaft] {
+        for t in [
+            angle,
+            -angle,
+            angle.next_down(),
+            angle.next_up(),
+            angle + 1.,
+            -2. * angle,
+        ] {
+            for (_, edge) in body.edges() {
+                if let Curve::Helix(helix) = edge.curve() {
+                    let p = helix.point(t);
+                    let foot = helix.project(p);
+                    assert_eq!(foot.point, helix.point(foot.t));
+                    let error = p.distance(foot.point);
+                    assert!(error <= tol::CLOSED_FORM_ACCURACY, "helix at {t}: {error}");
+                }
+            }
+            for (_, surface) in body.surfaces().iter() {
+                if let Surface::Screw(flank) = surface {
+                    for radius in [49., 49.5, 50.] {
+                        let p = flank.point(t, radius);
+                        let foot = flank.project(p).unwrap();
+                        assert_eq!(foot.point, flank.point(foot.u, foot.v));
+                        let error = p.distance(foot.point);
+                        assert!(
+                            error <= tol::CLOSED_FORM_ACCURACY,
+                            "flank at ({t}, {radius}): {error}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_radial_probe_projects_back_to_the_root_at_large_angles() {
+    use mihengir_kernel::geom::Surface;
+    let body = thread(ID, MM(100.), MM(0.001), MM(1.), 1).unwrap();
+    let angle = 226_194_671.058_465_1_f64;
+    // A point strictly inside the root radius has a unique closest
+    // point on each flank at this height and azimuth.
+    for (_, surface) in body.surfaces().iter() {
+        if let Surface::Screw(flank) = surface {
+            let expected = flank.point(angle, 49.);
+            let at = expected.to_mm_dvec3();
+            let probe = Point3::from_mm(at.x / 2., at.y / 2., at.z);
+            let foot = flank.project(probe).unwrap();
+            assert!(foot.point.distance(expected) <= tol::CLOSED_FORM_ACCURACY);
+        }
+    }
+}
