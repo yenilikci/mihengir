@@ -158,6 +158,10 @@ fn primitives_are_centred_on_the_origin() {
         ("cylinder(10, d=4)", 40.0 * pi),
         ("cylinder(d=4*mm, h=10*mm)", 40.0 * pi),
         ("sphere(d=4)", 32.0 / 3.0 * pi),
+        (
+            "thread(d=10, pitch=2*mm, depth=1, turns=2)",
+            (96. + 40. / 3.) * pi,
+        ),
         ("torus(10, 2)", 80.0 * pi * pi),
     ] {
         assert_close(&format!("{solid}.volume"), &[volume]);
@@ -1245,5 +1249,18 @@ fn the_example_of_the_cheat_sheet_holds_for_all_its_parameters() {
         let evaluation = run_with(example, &options);
         assert!(evaluation.is_ok(), "{:?}", evaluation.diagnostics);
         assert_eq!(evaluation.checks[0].passed, Some(true));
+    }
+}
+
+#[test]
+fn thread_arguments_and_unsupported_booleans_are_reported() {
+    for (expression, code) in [
+        ("thread(10,2,1,1.5)", "E_CALL_ARGUMENTS"),
+        ("thread(10,2,5,1)", "E_THREAD_PROFILE"),
+        ("thread(10,2,1,257)", "E_THREAD_TURNS"),
+        ("thread(10,2,1,2) - sphere(2)", "E_BOOLEAN_UNVERIFIED"),
+    ] {
+        let (_, errors) = checks(&format!("part('shaft', {expression})"));
+        assert_eq!(errors, [code], "{expression}");
     }
 }

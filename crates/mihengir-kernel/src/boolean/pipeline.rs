@@ -306,6 +306,7 @@ pub(crate) fn boolean_within<E>(
         (true, _, _) | (_, true, _) => return exact(Body::default()),
         _ => {}
     }
+    check_surfaces(first, second)?;
     if !planar {
         return super::curved::boolean(first, second, op, work);
     }
@@ -506,4 +507,18 @@ pub(super) fn turned(
             message: e.to_string(),
         }
     })
+}
+
+/// Shared by the evaluator's estimate and the actual operation, after
+/// handling empty operands. A refusal needs no proxies.
+pub(super) fn check_surfaces(first: &Body, second: &Body) -> Result<(), BooleanError> {
+    // Ray classification has no certified roots for screw surfaces.
+    if [first, second].iter().any(|body| {
+        body.surfaces()
+            .iter()
+            .any(|(_, surface)| matches!(surface, crate::geom::Surface::Screw(_)))
+    }) {
+        return Err(BooleanError::ThreadUnsupported);
+    }
+    Ok(())
 }

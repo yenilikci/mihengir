@@ -190,7 +190,9 @@ fn surface_peaks<E>(
     };
     Ok(match surface {
         // Constant along a line through every point that could be one.
-        Surface::Plane(_) | Surface::Cylinder(_) | Surface::Extrusion(_) => Vec::new(),
+        Surface::Screw(_) | Surface::Plane(_) | Surface::Cylinder(_) | Surface::Extrusion(_) => {
+            Vec::new()
+        }
         Surface::Cone(_) => apexes(),
         Surface::Sphere(sphere) => {
             let centre = sphere.frame().origin().to_mm_dvec3();
@@ -290,6 +292,11 @@ fn curve_reach<E>(
     };
     match curve {
         Curve::Line(_) => {}
+        Curve::Helix(h) => {
+            for t in h.peaks(direction, start, end) {
+                reach.add(along(t));
+            }
+        }
         Curve::Circle(circle) => {
             let frame = circle.frame();
             turn(

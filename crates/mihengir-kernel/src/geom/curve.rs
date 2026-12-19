@@ -507,6 +507,8 @@ pub enum Curve {
     Circle(Circle),
     /// An ellipse.
     Ellipse(Ellipse),
+    /// Screw motion of a point.
+    Helix(super::Helix),
     /// A chain of straight segments.
     Polyline(Polyline),
     /// Where two surfaces meet, refined by Newton iteration.
@@ -520,6 +522,7 @@ macro_rules! each_curve {
             Curve::Line($inner) => $body,
             Curve::Circle($inner) => $body,
             Curve::Ellipse($inner) => $body,
+            Curve::Helix($inner) => $body,
             Curve::Polyline($inner) => $body,
             Curve::Intersection($inner) => $body,
         }
@@ -552,6 +555,7 @@ impl ParametricCurve for Curve {
             Self::Line(c) => Self::Line(c.transformed(transform)),
             Self::Circle(c) => Self::Circle(c.transformed(transform)),
             Self::Ellipse(c) => Self::Ellipse(c.transformed(transform)),
+            Self::Helix(c) => Self::Helix(c.transformed(transform)),
             Self::Polyline(c) => Self::Polyline(c.transformed(transform)),
             Self::Intersection(c) => Self::Intersection(c.transformed(transform)),
         }
@@ -562,6 +566,7 @@ impl ParametricCurve for Curve {
             Self::Line(c) => Self::Line(c.mirrored()),
             Self::Circle(c) => Self::Circle(c.mirrored()),
             Self::Ellipse(c) => Self::Ellipse(c.mirrored()),
+            Self::Helix(c) => Self::Helix(c.mirrored()),
             Self::Polyline(c) => Self::Polyline(c.mirrored()),
             Self::Intersection(c) => Self::Intersection(c.mirrored()),
         }

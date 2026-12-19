@@ -49,7 +49,7 @@ impl Surface {
         let (_, dv) = self.derivatives(u, 0.0);
         match self {
             Self::Plane(_) => None,
-            Self::Cylinder(_) | Self::Cone(_) | Self::Extrusion(_) => {
+            Self::Screw(_) | Self::Cylinder(_) | Self::Cone(_) | Self::Extrusion(_) => {
                 straight(self.point(u, 0.0), dv.to_mm_dvec3())
             }
             Self::Sphere(s) => {
@@ -94,6 +94,16 @@ impl Surface {
     pub(crate) fn iso_v(&self, v: f64) -> Option<Iso> {
         match self {
             Self::Plane(_) => None,
+            Self::Screw(s) => Some(Iso {
+                curve: Curve::Helix(super::Helix {
+                    frame: s.frame.transformed(RigidTransform::translation(
+                        s.frame.z_axis() * Length::from_mm(s.slope * (v - s.root)),
+                    )),
+                    radius: v,
+                    rise: s.rise,
+                }),
+                scale: 1.,
+            }),
             Self::Extrusion(e) => Some(Iso {
                 curve: e.generatrix().transformed(RigidTransform::translation(
                     e.direction() * Length::from_mm(v),
@@ -127,7 +137,7 @@ impl Surface {
                 r.axis().origin().to_mm_dvec3(),
                 r.axis().direction().to_dvec3(),
             )),
-            Self::Plane(_) | Self::Extrusion(_) => None,
+            Self::Screw(_) | Self::Plane(_) | Self::Extrusion(_) => None,
         }
     }
 

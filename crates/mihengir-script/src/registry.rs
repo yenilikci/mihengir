@@ -194,6 +194,20 @@ pub static BUILTINS: &[Builtin] = &[
         run: builtins::torus,
     },
     Builtin {
+        name: "thread",
+        form: Form::Function,
+        parameters: &[
+            required("d", Kind::Size),
+            required("pitch", Kind::Size),
+            required("depth", Kind::Size),
+            required("turns", Kind::Number),
+        ],
+        returns: "solid",
+        description: "A centred shaft about z with a right-handed trapezoidal ridge. `d` measures across the crests and `depth` is radial. Height is `(turns + 1) * pitch` for 1 to 256 whole turns. The crest is a quarter pitch wide and the root of the tooth half a pitch. Use `.mirror('x')` for a left-hand thread. Booleans with another nonempty solid return `E_BOOLEAN_UNVERIFIED`.",
+        example: "thread(d=10*mm, pitch=1.5*mm, depth=0.8*mm, turns=6)",
+        run: builtins::thread,
+    },
+    Builtin {
         name: "outline",
         form: Form::Function,
         parameters: &[required("path", Kind::Path)],

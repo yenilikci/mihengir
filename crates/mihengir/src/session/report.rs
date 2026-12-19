@@ -331,6 +331,7 @@ fn kind(body: &Body, surface: mihengir_kernel::geom::SurfaceId) -> &'static str 
         Some(Surface::Sphere(_)) => "sphere",
         Some(Surface::Torus(_)) => "torus",
         Some(Surface::Extrusion(_)) => "extrusion",
+        Some(Surface::Screw(_)) => "screw",
         Some(Surface::Revolution(_)) => "revolution",
         _ => "other",
     }

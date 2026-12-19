@@ -89,8 +89,40 @@ fn polyline() -> impl Strategy<Value = Polyline> {
     )
 }
 
+// Exercise the public geometry as it occurs on a solid.
+#[expect(
+    clippy::expect_used,
+    reason = "a missing rail or flank is a test failure"
+)]
+fn thread_geometry() -> &'static (Curve, Surface) {
+    static PAIR: std::sync::OnceLock<(Curve, Surface)> = std::sync::OnceLock::new();
+    PAIR.get_or_init(|| {
+        let body = mihengir_kernel::ops::thread(
+            mihengir_kernel::topo::FeatureId::new(1),
+            mm(10.),
+            mm(2.),
+            mm(1.),
+            1,
+        )
+        .expect("valid thread");
+        let helix = body
+            .edges()
+            .map(|(_, e)| e.curve())
+            .find(|c| matches!(c, Curve::Helix(_)))
+            .expect("helix");
+        let flank = body
+            .surfaces()
+            .iter()
+            .map(|(_, s)| s)
+            .find(|s| matches!(s, Surface::Screw(_)))
+            .expect("flank");
+        (helix.clone(), flank.clone())
+    })
+}
+
 fn curve() -> impl Strategy<Value = Curve> {
     prop_oneof![
+        Just(thread_geometry().0.clone()),
         line().prop_map(Curve::Line),
         circle().prop_map(Curve::Circle),
         ellipse().prop_map(Curve::Ellipse),
@@ -147,6 +179,7 @@ fn revolution() -> impl Strategy<Value = Revolution> {
 fn surface() -> impl Strategy<Value = Surface> {
     prop_oneof![
         3 => analytic_surface(),
+        1 => Just(thread_geometry().1.clone()),
         1 => extrusion().prop_map(Surface::Extrusion),
         1 => revolution().prop_map(Surface::Revolution),
     ]

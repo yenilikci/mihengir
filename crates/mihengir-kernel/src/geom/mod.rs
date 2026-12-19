@@ -52,7 +52,8 @@
 //!
 //! Evaluation, derivatives, normals and projections are accurate to within
 //! [`tol::CLOSED_FORM_ACCURACY`] across the model extent. Every projection is
-//! closed form except the one onto a [`Revolution`], which searches the
+//! closed form except for [`Helix`] and [`Screw`], which search the nearest
+//! turns, and [`Revolution`], which searches the
 //! generatrix and bisects to the last bit; see [`Revolution`] for what that
 //! search can miss.
 
@@ -63,7 +64,9 @@ mod intersection;
 mod intersection_tests;
 pub(crate) mod iso;
 pub(crate) mod meet;
+mod screw;
 mod section;
+pub use screw::{Helix, Screw};
 mod surface;
 mod swept;
 #[cfg(test)]
@@ -409,9 +412,9 @@ pub enum GeomError {
         /// Why the iteration stopped.
         reason: crate::math::NewtonFailureReason,
     },
-    /// A swept surface whose generatrix is a procedural intersection curve,
+    /// A swept surface whose generatrix is a helix or a procedural intersection curve,
     /// which extrusions and revolutions do not take.
-    #[error("a swept surface cannot take an intersection curve as its generatrix")]
+    #[error("a swept surface cannot take a helix or an intersection curve as its generatrix")]
     ProceduralGeneratrix,
 }
 

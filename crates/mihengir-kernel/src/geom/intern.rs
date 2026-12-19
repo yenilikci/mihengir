@@ -213,6 +213,7 @@ impl Surface {
                 (close && radii).then_some(Sense::Same)
             }
             (Self::Extrusion(a), Self::Extrusion(b)) => extrusion_coincidence(a, b),
+            (Self::Screw(a), Self::Screw(b)) if a == b => Some(Sense::Same),
             (Self::Revolution(a), Self::Revolution(b)) => revolution_coincidence(a, b),
             _ => None,
         }
@@ -289,6 +290,7 @@ impl Curve {
                 (near(fa.origin(), fb.origin()) && same_curve_length(a.radius(), b.radius()))
                     .then_some(sense)
             }
+            (Self::Helix(a), Self::Helix(b)) if a == b => Some(Sense::Same),
             (Self::Ellipse(a), Self::Ellipse(b)) => {
                 let (fa, fb) = (a.frame(), b.frame());
                 let sense = parallel(fa.z_axis(), fb.z_axis(), tol::ANGULAR_RESOLUTION)?;

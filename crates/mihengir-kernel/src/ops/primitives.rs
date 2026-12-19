@@ -35,6 +35,15 @@ pub const ROLE_END: Role = Role::new("end");
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum PrimitiveError {
+    /// A thread without a resolved core or tooth.
+    #[error("thread needs a positive core radius and a resolved tooth and gap")]
+    ThreadProfile,
+    /// A turn count outside the construction budget.
+    #[error("thread needs between 1 and {limit} whole turns")]
+    ThreadTurns {
+        /// Maximum supported number of turns.
+        limit: u32,
+    },
     /// A length that is not finite, not longer than
     /// [`tol::LINEAR_RESOLUTION`] or longer than [`tol::MAX_MODEL_EXTENT`].
     /// A cone radius may also be exactly zero.
@@ -259,6 +268,8 @@ impl PrimitiveError {
     #[must_use]
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::ThreadProfile => "E_THREAD_PROFILE",
+            Self::ThreadTurns { .. } => "E_THREAD_TURNS",
             Self::InvalidDimension { .. } => "E_INVALID_DIMENSION",
             Self::DegenerateCone => "E_DEGENERATE_CONE",
             Self::InvalidAngle { .. } => "E_REVOLVE_ANGLE",

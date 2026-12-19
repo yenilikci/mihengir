@@ -498,6 +498,21 @@ fn facts(example: &str, value: &dyn Fn(&str) -> f64) -> Vec<Fact> {
                 ),
             ]
         }
+        "threaded_shaft" => {
+            let radius = value("diameter") / 2.;
+            let core = radius - 0.8;
+            let height = value("pitch") * 7.;
+            // Integrate the squared radius of the trapezoidal profile
+            // along the axis. Each turn has two linear ramps.
+            let ramps = (core * core + core * radius + radius * radius) / 3.;
+            let volume = PI * value("pitch") * (4. * core * core + 1.5 * (radius * radius + ramps));
+            vec![fact(
+                "shaft",
+                volume,
+                (radius, radius, (-height / 2., height / 2.)),
+                &[("cylinder", 13), ("plane", 4), ("screw", 12)],
+            )]
+        }
         "v_belt_pulley" => {
             let (rim, bore) = (value("rim_d") / 2.0, value("bore") / 2.0);
             let (grooves, root) = (value("grooves"), rim - 8.0);
@@ -640,6 +655,7 @@ examples! {
     spoked_wheel
     stepped_shaft
     table
+    threaded_shaft
     v_belt_pulley
 }
 

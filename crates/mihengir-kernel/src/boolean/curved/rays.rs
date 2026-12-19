@@ -35,6 +35,7 @@ pub(super) fn hits(
     reach: f64,
 ) -> Result<Vec<f64>, Unreliable> {
     let mut roots = match surface {
+        Surface::Screw(_) => return Err(Unreliable),
         Surface::Plane(p) => {
             let (o, d) = local(p.frame(), origin, direction);
             if d.z == 0.0 {

@@ -394,10 +394,20 @@ fn tessellate_at<E: From<TessellationError>>(
         tags: Vec::new(),
         normals: Vec::new(),
     };
+    // Both rails of a ruled flank need the same angular bound. A coarse
+    // root chord cannot be refined once its neighbouring faces share it.
+    let screw_radius = body
+        .surfaces()
+        .iter()
+        .filter_map(|(_, s)| match s {
+            Surface::Screw(flank) => Some(flank.outer),
+            _ => None,
+        })
+        .fold(0.0, f64::max);
     let mut edge_samples = Vec::new();
     for (id, edge) in body.edges() {
         if cuts.len() <= id.get() as usize {
-            cuts.push(out.edge_cuts(edge)?);
+            cuts.push(out.edge_cuts(edge, screw_radius)?);
         }
         let samples = out.sample_edge(edge, &cuts[id.get() as usize])?;
         edge_samples.push(samples);
@@ -603,12 +613,21 @@ impl<E: From<TessellationError>> Output<'_, E> {
     }
 
     /// The parameters at which the settings cut `edge`, with both ends.
-    fn edge_cuts(&self, edge: &Edge) -> Result<Vec<f64>, TessellationError> {
+    fn edge_cuts(&self, edge: &Edge, screw_radius: f64) -> Result<Vec<f64>, TessellationError> {
         let range = edge.range();
         let (start, end) = (range.start, range.end);
         let span = end - start;
         let closed = edge.start() == edge.end();
         Ok(match edge.curve() {
+            Curve::Helix(h) => {
+                let angle =
+                    libm::sqrt(4. * self.settings.chord.length().mm() / h.radius.max(screw_radius))
+                        .min(TAU / f64::from(MIN_SEGMENTS_PER_TURN));
+                let steps = self
+                    .steps(span / angle)?
+                    .max(self.line_steps(span * libm::hypot(h.radius, h.rise))?);
+                uniform(start, end, steps)
+            }
             Curve::Line(_) => uniform(start, end, self.line_steps(span)?),
             Curve::Circle(circle) => {
                 let r = circle.radius().mm();
@@ -1107,7 +1126,16 @@ impl<E: From<TessellationError>> Output<'_, E> {
     ) -> Result<u32, TessellationError> {
         let (pa, pb) = (self.point(a.index), self.point(b.index));
         let chord_mid = Point3::from_mm_dvec3(0.5 * (pa.to_mm_dvec3() + pb.to_mm_dvec3()));
-        let gap = surface.project(chord_mid)?.point.distance(chord_mid).mm();
+        let gap = if let Surface::Screw(screw) = surface {
+            // Taylor remainder in barycentric coordinates. Each vertex
+            // pair contributes at most R du²/2 + |du dv| times the product
+            // of its weights. The three products sum to at most 1/3.
+            let du = (a.uv[0] - b.uv[0]).abs();
+            let dv = (a.uv[1] - b.uv[1]).abs();
+            (screw.outer * du * du / 2. + du * dv) / 3.
+        } else {
+            surface.project(chord_mid)?.point.distance(chord_mid).mm()
+        };
         let length = pa.distance(pb).mm();
         // No edge spans more than a segment's share of a period, so none
         // joins two copies of one seam vertex or wraps the long way around.

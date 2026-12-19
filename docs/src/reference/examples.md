@@ -29,4 +29,5 @@ Scripts of ordinary parts, in the directory [`examples/`](https://github.com/yen
 | [`spoked_wheel.star`](https://github.com/yenilikci/mihengir/blob/main/examples/spoked_wheel.star) | A spoked wheel with a flat rim, flat spokes, and a hub. |
 | [`stepped_shaft.star`](https://github.com/yenilikci/mihengir/blob/main/examples/stepped_shaft.star) | A shaft with three diameters and a keyway at one end. |
 | [`table.star`](https://github.com/yenilikci/mihengir/blob/main/examples/table.star) | A small table in inches: a top, a frame of rails, and four legs. |
+| [`threaded_shaft.star`](https://github.com/yenilikci/mihengir/blob/main/examples/threaded_shaft.star) | A trapezoidal ridge on a solid shaft. All dimensions are in millimetres. |
 | [`v_belt_pulley.star`](https://github.com/yenilikci/mihengir/blob/main/examples/v_belt_pulley.star) | A pulley for V-belts: one half of its section, revolved, with a keyway in the bore. |

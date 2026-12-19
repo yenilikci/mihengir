@@ -70,6 +70,21 @@ A centred ring about z. `minor_radius` is the one of its tube, the smaller. Retu
 torus(20*mm, 3*mm)
 ```
 
+## `thread(d, pitch, depth, turns)`
+
+A centred shaft about z with a right-handed trapezoidal ridge. `d` measures across the crests and `depth` is radial. Height is `(turns + 1) * pitch` for 1 to 256 whole turns. The crest is a quarter pitch wide and the root of the tooth half a pitch. Use `.mirror('x')` for a left-hand thread. Booleans with another nonempty solid return `E_BOOLEAN_UNVERIFIED`. Returns: solid.
+
+| Parameter | Takes | Default |
+|---|---|---|
+| `d` | length > 0 | required |
+| `pitch` | length > 0 | required |
+| `depth` | length > 0 | required |
+| `turns` | number | required |
+
+```python
+thread(d=10*mm, pitch=1.5*mm, depth=0.8*mm, turns=6)
+```
+
 ## `outline(path)`
 
 Straight lines from point `(x, y)` to point and back to the first. An `arc` in the list is round. Returns: sketch.

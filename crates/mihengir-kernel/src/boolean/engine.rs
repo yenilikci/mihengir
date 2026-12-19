@@ -426,6 +426,9 @@ pub enum BooleanError {
         /// The integration's error.
         error: PropsError,
     },
+    /// The classifier cannot certify an intersection with a screw surface.
+    #[error("a boolean with a threaded shaft cannot be verified")]
+    ThreadUnsupported,
     /// Every attempt within the retry budget was rejected by verification.
     /// The attempts carry the check that rejected each, with its
     /// measurements.
@@ -472,7 +475,7 @@ impl BooleanError {
             Self::Untraceable { .. } => "E_BOOLEAN_UNTRACEABLE",
             Self::Tessellation { error, .. } => error.code(),
             Self::Unmeasurable { error, .. } => error.code(),
-            Self::Unverified { .. } => "E_BOOLEAN_UNVERIFIED",
+            Self::ThreadUnsupported | Self::Unverified { .. } => "E_BOOLEAN_UNVERIFIED",
         }
     }
 }

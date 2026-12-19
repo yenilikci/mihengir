@@ -62,6 +62,19 @@ pub enum Operation {
         /// The radius.
         radius: Length,
     },
+    /// [`ops::thread`](crate::ops::thread).
+    Thread {
+        /// The origin of the shaft and ridge faces.
+        feature: FeatureId,
+        /// Major diameter.
+        diameter: Length,
+        /// Axial advance per turn.
+        pitch: Length,
+        /// Radial tooth height.
+        depth: Length,
+        /// Number of complete turns.
+        turns: u32,
+    },
     /// [`ops::torus`](crate::ops::torus).
     Torus {
         /// The feature its faces name as their origin.
@@ -170,6 +183,7 @@ impl Operation {
             | Self::Cylinder { feature, .. }
             | Self::Cone { feature, .. }
             | Self::Sphere { feature, .. }
+            | Self::Thread { feature, .. }
             | Self::Torus { feature, .. }
             | Self::Extrude { feature, .. }
             | Self::Revolve { feature, .. }
@@ -210,6 +224,16 @@ impl Operation {
                 check("height", height)?;
             }
             Self::Sphere { radius, .. } => check("radius", radius)?,
+            Self::Thread {
+                diameter,
+                pitch,
+                depth,
+                ..
+            } => {
+                check("diameter", diameter)?;
+                check("pitch", pitch)?;
+                check("depth", depth)?;
+            }
             Self::Torus {
                 major_radius,
                 minor_radius,

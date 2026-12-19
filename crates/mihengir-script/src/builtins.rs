@@ -89,6 +89,25 @@ pub(crate) fn sphere<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     primitive(call, |feature| Operation::Sphere { feature, radius }, None)
 }
 
+pub(crate) fn thread<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
+    let diameter = call.length("d")?;
+    let pitch = call.length("pitch")?;
+    let depth = call.length("depth")?;
+    let turns = whole(call, "turns", 1)?;
+    let height = (f64::from(turns) + 1.) * pitch.mm();
+    primitive(
+        call,
+        |feature| Operation::Thread {
+            feature,
+            diameter,
+            pitch,
+            depth,
+            turns,
+        },
+        Some([0., 0., -height / 2.]),
+    )
+}
+
 pub(crate) fn torus<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     let major_radius = call.length("major_radius")?;
     let minor_radius = call.length("minor_radius")?;

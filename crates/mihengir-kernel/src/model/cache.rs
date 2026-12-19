@@ -47,6 +47,15 @@ pub(super) fn path_bytes(sketch: &Sketch, points: usize) -> u64 {
     swept_bytes(sketch).saturating_mul(2 * points as u64)
 }
 
+/// Four strips per turn and five closing faces. Each edge has two uses.
+pub(super) fn thread_bytes(turns: u32) -> u64 {
+    let n = u64::from(turns);
+    (SURFACE_BYTES + FACE_BYTES + LOOP_BYTES) * (4 * n + 5)
+        + (EDGE_BYTES + 2 * COEDGE_BYTES) * (8 * n + 9)
+        + VERTEX_BYTES * (4 * n + 6)
+        + SHELL_BYTES
+}
+
 /// The estimated memory of `body`.
 pub(super) fn body_bytes(body: &Body) -> u64 {
     let count = |n: usize| n as u64;
