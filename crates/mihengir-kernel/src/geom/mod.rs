@@ -52,10 +52,10 @@
 //!
 //! Evaluation, derivatives, normals and projections are accurate to within
 //! [`tol::CLOSED_FORM_ACCURACY`] across the model extent. Every projection is
-//! closed form except for [`Helix`] and [`Screw`], which search the nearest
-//! turns, and [`Revolution`], which searches the
-//! generatrix and bisects to the last bit; see [`Revolution`] for what that
-//! search can miss.
+//! closed form except for [`Helix`], which bisects on the nearest turn,
+//! [`Screw`], which isolates minima over the possible turns, and
+//! [`Revolution`], which searches the generatrix. See [`Revolution`] for
+//! what that search can miss.
 
 mod curve;
 mod intern;
@@ -282,8 +282,9 @@ pub trait ParametricSurface {
     /// # Errors
     ///
     /// [`GeomError::ProjectionFailed`] if a searching projection finds no
-    /// closest point. Only [`Revolution`] searches; the others are closed
-    /// form and always succeed.
+    /// closest point. [`Revolution`] searches its generatrix. [`Screw`]
+    /// searches the nearest turns and reports this error if it cannot
+    /// resolve all candidate minima within its subdivision budget.
     fn project(&self, point: Point3) -> Result<SurfaceProjection, GeomError>;
 
     /// The domain of `u` and whether it wraps.

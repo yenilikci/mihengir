@@ -976,8 +976,8 @@ pub static CODES: &[CodeInfo] = &[
     entry(
         "E_THREAD_PROFILE",
         "unresolved thread profile",
-        "The core radius or the rise of a flank is too small to resolve.",
-        "Use a radial depth below half the major diameter and a pitch greater than eight times the linear resolution.",
+        "The core radius, tooth depth or flank rise is too small to resolve.",
+        "Use a radial depth above the linear resolution and below half the major diameter and a pitch greater than eight times the linear resolution.",
     ),
     entry(
         "E_THREAD_TURNS",

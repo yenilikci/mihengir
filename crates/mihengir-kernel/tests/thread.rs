@@ -171,3 +171,113 @@ proptest! {
         prop_assert!((facts.volume.value.mm3() - volume).abs() <= volume * tol::MASS_PROPERTIES_ACCURACY);
     }
 }
+
+#[test]
+fn rounding_cannot_merge_the_root_with_the_crest() {
+    let depth = MM(0.000_001_000_000_000_001);
+    assert!(depth > tol::LINEAR_RESOLUTION);
+    let error = thread(ID, MM(2.02), MM(2.), depth, 1).err().unwrap();
+    assert_eq!(error.code(), "E_THREAD_PROFILE");
+}
+
+#[test]
+fn projection_compares_both_minima_near_half_a_turn() {
+    use mihengir_kernel::geom::Surface;
+    let shaft = thread(ID, MM(4.), MM(TAU), MM(1.), 1).unwrap();
+    let flank = shaft
+        .surfaces()
+        .iter()
+        .find_map(|(_, s)| match s {
+            Surface::Screw(f) if f.point(0., 1.).to_mm_dvec3().z < PI => Some(f),
+            _ => None,
+        })
+        .unwrap();
+    let probe = Point3::from_mm(1.004, 0.0001, 1.5 * PI);
+    for (surface, point) in [(*flank, probe), (flank.mirrored(), probe.mirrored())] {
+        let foot = surface.project(point).unwrap();
+        // At the root the two minima straddle π. A closer point on the
+        // other side disproves a projection even without solving for it.
+        let witness = flank.point(PI - 0.165_821_186_966_521_43, 1.);
+        assert!(point.distance(foot.point) <= probe.distance(witness) + tol::CLOSED_FORM_ACCURACY);
+    }
+}
+
+#[test]
+fn successive_turns_share_their_supports() {
+    use mihengir_kernel::geom::{Sense, Surface};
+    let shaft = thread(ID, MM(10.), MM(2.), MM(1.), 3).unwrap();
+    let flanks = shaft
+        .surfaces()
+        .iter()
+        .filter(|(_, s)| matches!(s, Surface::Screw(_)))
+        .count();
+    assert_eq!(flanks, 2);
+    let rails = shaft
+        .edges()
+        .map(|(_, e)| e.curve())
+        .filter(|c| matches!(c, Curve::Helix(_)))
+        .collect::<Vec<_>>();
+    assert_eq!(rails.len(), 12);
+    for (i, rail) in rails.iter().enumerate() {
+        for (j, other) in rails.iter().enumerate() {
+            assert_eq!(
+                rail.coincidence(other),
+                (i % 4 == j % 4).then_some(Sense::Same)
+            );
+        }
+    }
+}
+
+#[test]
+fn invalid_turn_counts_do_not_reserve_memory_for_impossible_faces() {
+    use mihengir_kernel::model::{Clock, EvalOptions, Evaluator};
+    struct Still;
+    impl Clock for Still {
+        fn now(&self) -> std::time::Duration {
+            std::time::Duration::ZERO
+        }
+    }
+    for turns in [257, 1_000_000, u32::MAX] {
+        let mut graph = Graph::new();
+        let node = graph
+            .add(Operation::Thread {
+                feature: ID,
+                diameter: MM(10.),
+                pitch: MM(1.),
+                depth: MM(1.),
+                turns,
+            })
+            .unwrap();
+        let evaluation = Evaluator::default()
+            .evaluate(&graph, &[node], &EvalOptions::new(&Still))
+            .unwrap();
+        assert_eq!(evaluation.failures()[0].error.code(), "E_THREAD_TURNS");
+    }
+}
+
+#[test]
+fn a_quarter_turn_requires_a_quarter_pitch_of_advance() {
+    use mihengir_kernel::geom::{Sense, Surface};
+    use mihengir_kernel::math::{Angle, RigidTransform, UnitVector3, Vector3};
+    let shaft = thread(ID, MM(10.), MM(2.), MM(1.), 1).unwrap();
+    let rotate = RigidTransform::rotation(UnitVector3::Z, Angle::from_degrees(90.));
+    let motion = RigidTransform::translation(Vector3::from_mm(0., 0., 0.5)) * rotate;
+    for (_, s) in shaft
+        .surfaces()
+        .iter()
+        .filter(|(_, s)| matches!(s, Surface::Screw(_)))
+    {
+        assert_eq!(s.coincidence(&s.transformed(motion)), Some(Sense::Same));
+        assert_eq!(s.coincidence(&s.transformed(rotate)), None);
+        assert_eq!(s.coincidence(&s.mirrored()), None);
+    }
+    for c in shaft
+        .edges()
+        .map(|(_, e)| e.curve())
+        .filter(|c| matches!(c, Curve::Helix(_)))
+    {
+        assert_eq!(c.coincidence(&c.transformed(motion)), Some(Sense::Same));
+        assert_eq!(c.coincidence(&c.transformed(rotate)), None);
+        assert_eq!(c.coincidence(&c.mirrored()), None);
+    }
+}

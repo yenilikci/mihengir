@@ -49,6 +49,10 @@ pub(super) fn path_bytes(sketch: &Sketch, points: usize) -> u64 {
 
 /// Four strips per turn and five closing faces. Each edge has two uses.
 pub(super) fn thread_bytes(turns: u32) -> u64 {
+    // The operation rejects these counts before allocating a body.
+    if !crate::ops::valid_thread_turns(turns) {
+        return 0;
+    }
     let n = u64::from(turns);
     (SURFACE_BYTES + FACE_BYTES + LOOP_BYTES) * (4 * n + 5)
         + (EDGE_BYTES + 2 * COEDGE_BYTES) * (8 * n + 9)

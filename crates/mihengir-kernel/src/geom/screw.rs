@@ -4,6 +4,7 @@ use super::{
     RigidTransform, SurfaceProjection, UnitVector3, Vector3, direction_of, point_from_local,
     to_local, vector_from_local,
 };
+use crate::math::Interval;
 use core::f64::consts::{PI, TAU};
 use glam::DVec3;
 
@@ -73,13 +74,20 @@ impl ParametricCurve for Helix {
         }
     }
     fn project(&self, point: Point3) -> CurveProjection {
-        let (t, _) = closest(
-            to_local(self.frame, point),
-            self.rise,
-            self.radius,
-            self.radius,
-            0.,
-        );
+        let local = to_local(self.frame, point);
+        let phase = libm::atan2(local.y, local.x);
+        let height_angle = local.z / self.rise;
+        let start = nearest_turn(phase, height_angle);
+        // For a given angular distance from the ray, take the side
+        // nearer the target height. Beyond that height both distances
+        // increase. On this arc of at most π the derivative is a positive
+        // multiple of sin plus a rising line, concave with one upcrossing.
+        let span = height_angle - start;
+        let amplitude = self.radius * libm::hypot(local.x, local.y);
+        let offset = bisect(0., span.abs(), |angle| {
+            amplitude * libm::sin(angle) + self.rise * self.rise * (angle - span.abs())
+        });
+        let t = start + offset.copysign(span);
         CurveProjection {
             t,
             point: self.point(t),
@@ -122,16 +130,9 @@ impl ParametricSurface for Screw {
         Ok(direction_of(du.to_mm_dvec3().cross(dv.to_mm_dvec3())))
     }
     fn project(&self, point: Point3) -> Result<SurfaceProjection, GeomError> {
-        let (u, v) = closest(
-            to_local(self.frame, point),
-            self.rise,
-            self.root,
-            self.outer,
-            self.slope,
-        );
-        if !u.is_finite() || !v.is_finite() {
-            return Err(GeomError::ProjectionFailed { point });
-        }
+        let (u, v) = self
+            .closest(to_local(self.frame, point))
+            .ok_or(GeomError::ProjectionFailed { point })?;
         Ok(SurfaceProjection {
             u,
             v,
@@ -159,61 +160,147 @@ impl ParametricSurface for Screw {
     }
 }
 
-/// At a fixed angle the nearest radius is a projection onto a segment.
-/// At a fixed radius, a nearer turn exists whenever the axial residual
-/// exceeds half the pitch. Search that interval, extended by the flank's
-/// axial width. As for revolution, closely spaced stationary points can
-/// escape the angular search. Points on the surface have a direct inverse.
-fn closest(point: DVec3, rise: f64, root: f64, outer: f64, slope: f64) -> (f64, f64) {
-    let radial = libm::hypot(point.x, point.y).clamp(root, outer);
-    let phase = libm::atan2(point.y, point.x);
-    let centre = (point.z - slope * (radial - root)) / rise;
-    let angle = phase + TAU * libm::round((centre - phase) / TAU);
-    let at = |u: f64| {
-        let (s, c) = (libm::sin(u), libm::cos(u));
-        let z = point.z - rise * u;
-        let v = (root + (point.x * c + point.y * s - root + slope * z) / (1. + slope * slope))
-            .clamp(root, outer);
-        let delta = DVec3::new(v * c - point.x, v * s - point.y, slope * (v - root) - z);
-        (
-            delta.length_squared(),
-            v,
-            delta.dot(DVec3::new(-v * s, v * c, rise)),
-        )
-    };
-    let mut best = at(angle);
-    let mut result = (angle, best.1);
-    let accuracy = super::tol::CLOSED_FORM_ACCURACY.mm();
-    if best.0 <= accuracy * accuracy {
-        return result;
+fn nearest_turn(phase: f64, centre: f64) -> f64 {
+    phase + TAU * libm::round((centre - phase) / TAU)
+}
+
+/// The zero of a derivative crossing from negative to positive. The
+/// initial span is at most a little over one turn.
+fn bisect(mut left: f64, mut right: f64, derivative: impl Fn(f64) -> f64) -> f64 {
+    for _ in 0..64 {
+        let mid = f64::midpoint(left, right);
+        if mid <= left || mid >= right {
+            break;
+        }
+        if derivative(mid) < 0. {
+            left = mid;
+        } else {
+            right = mid;
+        }
     }
-    let lo = (point.z - slope * (outer - root)) / rise;
-    let hi = point.z / rise;
-    let start = lo.min(hi) - PI;
-    let end = lo.max(hi) + PI;
-    let mut left = start;
-    let mut previous = at(left).2;
-    for i in 1..=32 {
-        let right = start + (end - start) * f64::from(i) / 32.;
-        let next = at(right).2;
-        if previous <= 0. && next >= 0. {
-            let (mut a, mut b) = (left, right);
-            for _ in 0..56 {
-                let mid = f64::midpoint(a, b);
-                if at(mid).2 < 0. {
-                    a = mid;
-                } else {
-                    b = mid;
-                }
+    f64::midpoint(left, right)
+}
+
+struct Foot {
+    angle: f64,
+    radius: f64,
+    squared: f64,
+    derivative: f64,
+}
+
+impl Screw {
+    /// Minimize half the squared distance at fixed angle by projecting
+    /// onto the radial segment. The derivative along the segment vanishes
+    /// inside it. At a clamped end the radius is constant.
+    fn foot(&self, point: DVec3, angle: f64) -> Foot {
+        let (sin, cos) = (libm::sin(angle), libm::cos(angle));
+        let axial = point.z - self.rise * angle;
+        let along = point.x * cos + point.y * sin;
+        let radius = (self.root
+            + (along - self.root + self.slope * axial) / (1. + self.slope * self.slope))
+            .clamp(self.root, self.outer);
+        let delta = DVec3::new(
+            radius * cos - point.x,
+            radius * sin - point.y,
+            self.slope * (radius - self.root) - axial,
+        );
+        Foot {
+            angle,
+            radius,
+            squared: delta.length_squared(),
+            derivative: delta.dot(DVec3::new(-radius * sin, radius * cos, self.rise)),
+        }
+    }
+
+    /// Bounds on the first two derivatives after minimizing over radius.
+    /// The radial and transverse components change at most by the distance
+    /// to the axis times the angular step. Include both one-sided second
+    /// derivatives where the closest point can leave an end of the segment.
+    fn derivatives_over(
+        &self,
+        point: DVec3,
+        left: f64,
+        right: f64,
+    ) -> Option<(Interval, Interval)> {
+        let number = |x| Interval::point(x).ok();
+        let mid = f64::midpoint(left, right);
+        let width = libm::hypot(point.x, point.y) * (right - left);
+        let (sin, cos) = (libm::sin(mid), libm::cos(mid));
+        let along = Interval::around(point.x * cos + point.y * sin, width).ok()?;
+        let across = Interval::around(point.x * sin - point.y * cos, width).ok()?;
+        let rise = number(self.rise)?;
+        let slope = number(self.slope)?;
+        let root = number(self.root)?;
+        let axial = number(point.z)? - rise * Interval::new(left, right).ok()?;
+        let divisor = number(1.)? + slope * slope;
+        let free = root + (along - root + slope * axial).checked_div(divisor).ok()?;
+        let clamp = |v: f64| v.clamp(self.root, self.outer);
+        let radius = Interval::new(clamp(free.lo()), clamp(free.hi())).ok()?;
+        let first = radius * across + rise * (slope * (radius - root) - axial);
+        let fixed = radius * along + rise * rise;
+        let second = if free.hi() <= self.root || free.lo() >= self.outer {
+            fixed
+        } else {
+            let mixed = across + slope * rise;
+            let interior = fixed - (mixed * mixed).checked_div(divisor).ok()?;
+            if free.lo() >= self.root && free.hi() <= self.outer {
+                interior
+            } else {
+                interior.hull(fixed)
             }
-            let candidate = at(b);
-            if candidate.0 < best.0 {
-                best = candidate;
-                result = (b, best.1);
+        };
+        Some((first, second))
+    }
+
+    /// At any radius a nearer turn exists if the axial residual exceeds
+    /// half the pitch. Isolate minima over the union of these intervals.
+    /// Refuse an unresolved search instead of returning a local minimum.
+    fn closest(&self, point: DVec3) -> Option<(f64, f64)> {
+        if !point.is_finite() {
+            return None;
+        }
+        let radial = libm::hypot(point.x, point.y).clamp(self.root, self.outer);
+        let phase = libm::atan2(point.y, point.x);
+        let centre = (point.z - self.slope * (radial - self.root)) / self.rise;
+        let mut best = self.foot(point, nearest_turn(phase, centre));
+        if !best.squared.is_finite() {
+            return None;
+        }
+        let accuracy = super::tol::CLOSED_FORM_ACCURACY.mm();
+        if best.squared <= accuracy * accuracy {
+            return Some((best.angle, best.radius));
+        }
+        let outer = (point.z - self.slope * (self.outer - self.root)) / self.rise;
+        let inner = point.z / self.rise;
+        let mut pending = vec![(inner.min(outer) - PI, inner.max(outer) + PI)];
+        let mut consider = |foot: Foot| {
+            if foot.squared < best.squared {
+                best = foot;
+            }
+        };
+        let derivative = |angle| self.foot(point, angle).derivative;
+        for _ in 0..4096 {
+            let Some((left, right)) = pending.pop() else {
+                return Some((best.angle, best.radius));
+            };
+            let (first, second) = self.derivatives_over(point, left, right)?;
+            if !first.contains(0.) || second.hi() < 0. {
+                continue;
+            }
+            if second.lo() > 0. {
+                if derivative(left) <= 0. && derivative(right) >= 0. {
+                    consider(self.foot(point, bisect(left, right, derivative)));
+                }
+                continue;
+            }
+            let mid = f64::midpoint(left, right);
+            if mid <= left || mid >= right {
+                consider(self.foot(point, left));
+                consider(self.foot(point, right));
+            } else {
+                pending.extend([(left, mid), (mid, right)]);
             }
         }
-        previous = next;
-        left = right;
+        None
     }
-    result
 }

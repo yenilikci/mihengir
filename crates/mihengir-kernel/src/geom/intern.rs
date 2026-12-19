@@ -4,7 +4,7 @@ use super::{
     Cone, Curve, Extrusion, GeomError, ParametricSurface, Plane, Revolution, Sense, Surface,
     distance_to_line, parallel,
 };
-use crate::math::{Angle, Length, Point3, RigidTransform, UnitVector3};
+use crate::math::{Angle, Frame, Length, Point3, RigidTransform, UnitVector3};
 use crate::tol;
 
 /// The id of a canonical surface in a [`SurfaceRegistry`]: its position in
@@ -163,6 +163,27 @@ fn same_axis(
     (distance_to_line(other_origin, origin, direction) <= tol::SURFACE_COINCIDENCE).then_some(sense)
 }
 
+/// An unbounded screw motion is unchanged by a whole turn of axial
+/// advance. Measure axial displacement after accounting for the change
+/// of the reference ray. Even a small difference in signed rise would
+/// accumulate without bound, so require the same pitch and hand.
+fn same_motion(a: Frame, rise: f64, b: Frame, other_rise: f64) -> Option<Sense> {
+    if rise.to_bits() != other_rise.to_bits() {
+        return None;
+    }
+    let axis = a.z_axis();
+    let sense = same_axis(a.origin(), axis, b.origin(), b.z_axis())?;
+    let phase = super::signed_angle(
+        a.x_axis().to_dvec3(),
+        b.x_axis().to_dvec3(),
+        axis.to_dvec3(),
+    );
+    let offset = (b.origin() - a.origin()).dot(axis).mm() - rise * phase;
+    let pitch = core::f64::consts::TAU * rise;
+    let error = offset - pitch * libm::round(offset / pitch);
+    (error.abs() <= tol::SURFACE_COINCIDENCE.mm()).then_some(sense)
+}
+
 impl Surface {
     /// Whether `self` and `other` are the same surface within
     /// [`tol::SURFACE_COINCIDENCE`] and [`tol::SURFACE_COINCIDENCE_ANGLE`],
@@ -182,6 +203,8 @@ impl Surface {
     /// - spheres: the centres and radii agree;
     /// - tori: the centres agree, the axes are parallel in either direction,
     ///   and both radii agree;
+    /// - screw flanks: the signed rise, axis, phase, radial interval and
+    ///   axial change across the interval agree after aligning the axes;
     /// - extrusions and revolutions: the directions or axes coincide and the
     ///   generatrices coincide curve for curve, as decided by
     ///   [`Curve::coincidence`]. One swept surface described by two different
@@ -213,7 +236,19 @@ impl Surface {
                 (close && radii).then_some(Sense::Same)
             }
             (Self::Extrusion(a), Self::Extrusion(b)) => extrusion_coincidence(a, b),
-            (Self::Screw(a), Self::Screw(b)) if a == b => Some(Sense::Same),
+            (Self::Screw(a), Self::Screw(b)) => {
+                let sense = same_motion(a.frame, a.rise, b.frame, b.rise)?;
+                let slope = if sense == Sense::Same {
+                    b.slope
+                } else {
+                    -b.slope
+                };
+                let close = |x: f64, y: f64| same_length(Length::from_mm(x), Length::from_mm(y));
+                (close(a.root, b.root)
+                    && close(a.outer, b.outer)
+                    && close(a.slope * (a.outer - a.root), slope * (b.outer - b.root)))
+                .then_some(sense)
+            }
             (Self::Revolution(a), Self::Revolution(b)) => revolution_coincidence(a, b),
             _ => None,
         }
@@ -274,7 +309,8 @@ impl Curve {
     /// Curves of different kinds never coincide. Lines coincide as lines;
     /// circles by centre, plane and radius; ellipses by centre, plane, major
     /// axis line (unless the ellipse is round within the resolution) and
-    /// radii; polylines point by point in the same order.
+    /// radii. Helices compare radius and screw motion, allowing whole
+    /// turns of axial offset. Polylines compare points in order.
     #[must_use]
     pub fn coincidence(&self, other: &Self) -> Option<Sense> {
         let near = |a: Point3, b: Point3| a.distance(b) <= tol::LINEAR_RESOLUTION;
@@ -290,7 +326,11 @@ impl Curve {
                 (near(fa.origin(), fb.origin()) && same_curve_length(a.radius(), b.radius()))
                     .then_some(sense)
             }
-            (Self::Helix(a), Self::Helix(b)) if a == b => Some(Sense::Same),
+            (Self::Helix(a), Self::Helix(b)) => {
+                let sense = same_motion(a.frame, a.rise, b.frame, b.rise)?;
+                same_curve_length(Length::from_mm(a.radius), Length::from_mm(b.radius))
+                    .then_some(sense)
+            }
             (Self::Ellipse(a), Self::Ellipse(b)) => {
                 let (fa, fb) = (a.frame(), b.frame());
                 let sense = parallel(fa.z_axis(), fb.z_axis(), tol::ANGULAR_RESOLUTION)?;

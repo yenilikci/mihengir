@@ -11,6 +11,10 @@ use crate::work::{Halt, Work};
 use core::f64::consts::TAU;
 
 const MAX_TURNS: u32 = 256;
+
+pub(crate) fn valid_thread_turns(turns: u32) -> bool {
+    (1..=MAX_TURNS).contains(&turns)
+}
 const MM: fn(f64) -> Length = Length::from_mm;
 type Corner = (VertexId, Point3);
 type Boundary = (EdgeId, Sense);
@@ -41,7 +45,7 @@ pub(crate) fn thread_within<E>(
     turns: u32,
     work: &Work<'_, E>,
 ) -> Result<Body, Halt<PrimitiveError, E>> {
-    if !(1..=MAX_TURNS).contains(&turns) {
+    if !valid_thread_turns(turns) {
         return Err(PrimitiveError::ThreadTurns { limit: MAX_TURNS }.into());
     }
     let outer = dimension("diameter", diameter)?.mm() / 2.;
@@ -51,7 +55,12 @@ pub(crate) fn thread_within<E>(
     let root = outer - depth;
     // The narrowest axial separation is the crest width, also the
     // distance to either cap. The gap at the root is twice that.
-    if MM(root) <= tol::LINEAR_RESOLUTION || MM(pitch / 8.) <= tol::LINEAR_RESOLUTION {
+    // Subtraction can round a valid input depth down to the distance
+    // at which the registry identifies the two cylinders.
+    if MM(outer - root) <= tol::SURFACE_COINCIDENCE
+        || MM(root) <= tol::LINEAR_RESOLUTION
+        || MM(pitch / 8.) <= tol::LINEAR_RESOLUTION
+    {
         return Err(PrimitiveError::ThreadProfile.into());
     }
     let mut build = Build::new(feature, root, outer, pitch)?;

@@ -71,4 +71,4 @@ pub(crate) use revolve::revolve_within;
 pub use sweep::sweep;
 pub(crate) use sweep::sweep_within;
 pub use thread::thread;
-pub(crate) use thread::thread_within;
+pub(crate) use thread::{thread_within, valid_thread_turns};
