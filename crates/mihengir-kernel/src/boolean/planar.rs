@@ -37,6 +37,7 @@ pub(super) const fn surface_kind(surface: &Surface) -> &'static str {
         Surface::Torus(_) => "torus",
         Surface::Extrusion(_) => "extrusion",
         Surface::Revolution(_) => "revolution",
+        Surface::Screw(_) => "screw",
     }
 }
 

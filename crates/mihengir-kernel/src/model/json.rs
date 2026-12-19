@@ -101,7 +101,7 @@ impl<'de> Visitor<'de> for Fields {
             }
             let field = match name.as_str() {
                 "op" => Field::Text(map.next_value()?),
-                "feature" | "input" | "index" | "first" | "second" => {
+                "feature" | "input" | "index" | "turns" | "first" | "second" => {
                     Field::Count(map.next_value()?)
                 }
                 "matrix" => Field::Matrix(map.next_value()?),
@@ -234,6 +234,13 @@ enum Node {
         feature: u64,
         radius: f64,
     },
+    Thread {
+        feature: u64,
+        diameter: f64,
+        pitch: f64,
+        depth: f64,
+        turns: u32,
+    },
     Torus {
         feature: u64,
         major_radius: f64,
@@ -319,7 +326,7 @@ impl Graph {
     /// }
     /// ```
     ///
-    /// The operations are `cuboid`, `cylinder`, `cone`, `sphere`, `torus`,
+    /// The operations are `cuboid`, `cylinder`, `cone`, `sphere`, `torus`, `thread`,
     /// `extrude`, `revolve`, `sweep`, `loft`, `transform`, `mirror`, `copy`, `union`,
     /// `difference` and `intersection`, with the fields of [`Operation`]; `matrix` is [`RigidTransform::to_rows`].
     /// Lengths are in millimetres and angles in radians. `input`, `first` and `second` are
@@ -502,6 +509,19 @@ impl Node {
                 feature: feature.get(),
                 radius: radius.mm(),
             },
+            Operation::Thread {
+                feature,
+                diameter,
+                pitch,
+                depth,
+                turns,
+            } => Self::Thread {
+                feature: feature.get(),
+                diameter: diameter.mm(),
+                pitch: pitch.mm(),
+                depth: depth.mm(),
+                turns,
+            },
             Operation::Torus {
                 feature,
                 major_radius,
@@ -630,6 +650,19 @@ impl Node {
             Self::Sphere { feature, radius } => Operation::Sphere {
                 feature: FeatureId::new(feature),
                 radius: mm(radius),
+            },
+            Self::Thread {
+                feature,
+                diameter,
+                pitch,
+                depth,
+                turns,
+            } => Operation::Thread {
+                feature: FeatureId::new(feature),
+                diameter: mm(diameter),
+                pitch: mm(pitch),
+                depth: mm(depth),
+                turns,
             },
             Self::Torus {
                 feature,

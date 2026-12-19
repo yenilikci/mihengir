@@ -600,6 +600,8 @@ pub enum Surface {
     Extrusion(Extrusion),
     /// A curve revolved about an axis.
     Revolution(Revolution),
+    /// Screw motion of a radial segment.
+    Screw(super::Screw),
 }
 
 /// Applies `$body` to the surface inside every variant of `$surface`.
@@ -613,6 +615,7 @@ macro_rules! each_surface {
             Surface::Torus($inner) => $body,
             Surface::Extrusion($inner) => $body,
             Surface::Revolution($inner) => $body,
+            Surface::Screw($inner) => $body,
         }
     };
 }
@@ -651,6 +654,7 @@ impl ParametricSurface for Surface {
             Self::Torus(s) => Self::Torus(s.transformed(transform)),
             Self::Extrusion(s) => Self::Extrusion(s.transformed(transform)),
             Self::Revolution(s) => Self::Revolution(s.transformed(transform)),
+            Self::Screw(s) => Self::Screw(s.transformed(transform)),
         }
     }
 
@@ -663,6 +667,7 @@ impl ParametricSurface for Surface {
             Self::Torus(s) => Self::Torus(s.mirrored()),
             Self::Extrusion(s) => Self::Extrusion(s.mirrored()),
             Self::Revolution(s) => Self::Revolution(s.mirrored()),
+            Self::Screw(s) => Self::Screw(s.mirrored()),
         }
     }
 }

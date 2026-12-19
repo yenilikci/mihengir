@@ -214,7 +214,7 @@ pub static CODES: &[CodeInfo] = &[
     entry(
         "E_BOOLEAN_UNVERIFIED",
         "boolean result failed every check",
-        "Each attempt at the operation gave a result that the engine's checks rejected. This happens where the operands nearly touch, and where a round surface runs smoothly into another.",
+        "Booleans on a threaded shaft are unsupported. For other shapes the engine rejected each attempt. This happens where the operands nearly touch, and where a round surface runs smoothly into another.",
         "For a round end on a rod of the same radius, draw the rod and its end as one outline and `revolve` it, instead of joining a ball or half a ball to a cylinder. Otherwise move one operand by a small but clear amount, so that faces either coincide exactly or stay well apart. If it still fails, report it with the input.",
     ),
     entry(
@@ -772,7 +772,7 @@ pub static CODES: &[CodeInfo] = &[
     entry(
         "E_PROCEDURAL_GENERATRIX",
         "profile curve not supported",
-        "An intersection curve cannot be extruded or revolved.",
+        "A helix or intersection curve cannot be extruded or revolved.",
         "Use a line, a circle, an ellipse or a polyline as the profile.",
     ),
     entry(
@@ -972,6 +972,18 @@ pub static CODES: &[CodeInfo] = &[
         "surfaces are tangent",
         "Two surfaces touch without crossing, so their intersection is not well defined.",
         "Move or resize one of them so that they cross clearly or stay apart.",
+    ),
+    entry(
+        "E_THREAD_PROFILE",
+        "unresolved thread profile",
+        "The core radius, tooth depth or flank rise is too small to resolve.",
+        "Use a radial depth above the linear resolution and below half the major diameter and a pitch greater than eight times the linear resolution.",
+    ),
+    entry(
+        "E_THREAD_TURNS",
+        "invalid thread count",
+        "The shaft needs between 1 and 256 complete turns.",
+        "Pass a whole number in this range for `turns`.",
     ),
     entry(
         "E_TIME_BUDGET_EXCEEDED",

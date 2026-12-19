@@ -216,6 +216,10 @@ fn bodies() -> Vec<(&'static str, Body)> {
     );
     let far = block.transformed(shift(30.0, 0.0, 0.0));
     vec![
+        (
+            "thread",
+            mihengir_kernel::ops::thread(FEATURE, MM(10.), MM(2.), MM(1.), 2).unwrap(),
+        ),
         ("box", block.clone()),
         ("cylinder", post.clone()),
         ("cone", cone(FEATURE, MM(4.0), MM(1.0), MM(6.0)).unwrap()),
@@ -370,10 +374,12 @@ fn the_bodies_have_every_kind_of_surface_and_curve() {
             "Cylinder",
             "Ellipse",
             "Extrusion",
+            "Helix",
             "Intersection",
             "Line",
             "Plane",
             "Revolution",
+            "Screw",
             "Sphere",
             "Torus"
         ]

@@ -1,0 +1,12 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: report
+---
+ok  build #1  0 ms  (2 nodes evaluated, 0 cached)
+source threaded_shaft.star from build #1, with default parameters
+param diameter = 10 mm  (default 10, min 6, max 24)
+param pitch = 1.5 mm  (default 1.5, min 1, max 3)
+shaft  solid valid  bbox 10 × 10 × 10.5 mm  vol 0.659169 ±3.1e-8 cm³
+  from (-5, -5, -5.25) to (5, 5, 5.25) mm
+  faces 29: 13 cylinder, 4 plane, 12 screw   edges 57
+checks 1/1 pass

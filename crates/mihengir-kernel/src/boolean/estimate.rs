@@ -48,6 +48,7 @@ fn count<E>(
     if [first, second].iter().any(|b| b.solids().next().is_none()) {
         return Ok(0);
     }
+    super::pipeline::check_surfaces(first, second)?;
     let bodies = [(Operand::First, first), (Operand::Second, second)];
     let failed = |operand, error| Halt::Failed(BooleanError::Tessellation { operand, error });
     let work = Work {

@@ -41,6 +41,7 @@ const DOMAIN: &[u8; 13] = b"mihengir node";
 /// | 18 | copy | input, index |
 /// | 19 | sweep | feature, radius, path, sketch |
 /// | 20 | loft | feature, the number of sections, and the height and the sketch of each |
+/// | 21 | thread | feature, major diameter, pitch, radial depth, whole turns as a `u64` |
 /// | 32 | union | first, second |
 /// | 33 | difference | first, second |
 /// | 34 | intersection | first, second |
@@ -155,6 +156,19 @@ impl NodeKey {
             }
             Operation::Sphere { feature, radius } => {
                 encoder.tag(4).feature(feature).lengths(&[radius]);
+            }
+            Operation::Thread {
+                feature,
+                diameter,
+                pitch,
+                depth,
+                turns,
+            } => {
+                encoder
+                    .tag(21)
+                    .feature(feature)
+                    .lengths(&[diameter, pitch, depth])
+                    .bytes(&u64::from(turns).to_le_bytes());
             }
             Operation::Torus {
                 feature,
@@ -396,6 +410,13 @@ mod tests {
                 },
             ]),
         });
+        all.push(Operation::Thread {
+            feature,
+            diameter: mm(3.),
+            pitch: mm(1.),
+            depth: mm(0.1),
+            turns: 2,
+        });
         all
     }
 
@@ -492,6 +513,7 @@ mod tests {
                     &[two, one, tenth].concat(),
                 ],
             ),
+            documented(21, &[&feature, &three, &one, &tenth, &2_u64.to_le_bytes()]),
         ];
         assert_eq!(keys, expected);
     }

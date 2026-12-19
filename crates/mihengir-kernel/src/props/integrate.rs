@@ -23,7 +23,10 @@
 //! four in *v*, and three Gauss–Legendre points integrate them exactly. On a
 //! sphere, torus or revolution the densities are trigonometric polynomials of
 //! degree at most three in the angle *u*, and seven Gauss points per π/4
-//! integrate them to about 1e-14 of their size. The singular points of every
+//! integrate them to about 1e-14 of their size. On screw flanks the axial
+//! coordinate also grows linearly in the angle. Use the same angular panels
+//! so the non-polynomial flank area density in radius is integrated by the
+//! adaptive outer rule. The singular points of every
 //! surface lie on lines of constant *v*, where d*v* = 0, so a loop that
 //! jumps along such a line adds nothing to ∮ *G* d*v*. On a face whose loop
 //! runs through a cone's apex, the inner integrals start at the apex, where
@@ -334,7 +337,9 @@ impl<'a> Plan<'a> {
                 let tan = libm::tan(cone.half_angle().radians());
                 (Inner::V, Some(-cone.radius().mm() / tan))
             }
-            Surface::Sphere(_) | Surface::Torus(_) | Surface::Revolution(_) => (Inner::U, None),
+            Surface::Sphere(_) | Surface::Torus(_) | Surface::Revolution(_) | Surface::Screw(_) => {
+                (Inner::U, None)
+            }
         };
         let sense = match face.sense() {
             Sense::Same => 1.0,

@@ -38,6 +38,7 @@ expect(bracket.volume, approx(20*mm * t * (width + 25*mm - t) - holes_volume, re
 - `cone(h, r1, r2=0)`: A centred cone along z with radius `r1` at the bottom and `r2` at the top. They must differ; one may be 0. `cone(h=10*mm, r1=8*mm, r2=3*mm)`
 - `sphere(r=None, d=None)`: A centred ball, by its radius `r` or diameter `d`. `sphere(r=8*mm)`
 - `torus(major_radius, minor_radius)`: A centred ring about z. `minor_radius` is the one of its tube, the smaller. `torus(20*mm, 3*mm)`
+- `thread(d, pitch, depth, turns)`: A centred shaft about z with a right-handed trapezoidal ridge. `d` measures across the crests and `depth` is radial. Height is `(turns + 1) * pitch` for 1 to 256 whole turns. The crest is a quarter pitch wide and the root of the tooth half a pitch. Use `.mirror('x')` for a left-hand thread. Booleans with another nonempty solid return `E_BOOLEAN_UNVERIFIED`. `thread(d=10*mm, pitch=1.5*mm, depth=0.8*mm, turns=6)`
 - `outline(path)`: Straight lines from point `(x, y)` to point and back to the first. An `arc` in the list is round. `outline([(0, 0), (20*mm, 0), (0, 10*mm)])`
 - `arc(end, through=None, center=None)`: Only in `outline`: an arc from the point before it to `end`. Give a point on it, `through`, or its `center` if it is less than half a turn. `outline([(-5, 0), (5, 0), arc((-5, 0), through=(0, 5))])`
 - `circle(r=None, d=None)`: A circle, by its radius `r` or diameter `d`. `circle(d=5.5*mm)`

@@ -532,7 +532,11 @@ fn compute_batch(
             matches!(count, Ok(1..))
                 || matches!(
                     job,
-                    Job::Extrude(..) | Job::Revolve(..) | Job::Sweep(..) | Job::Loft(..)
+                    Job::Extrude(..)
+                        | Job::Revolve(..)
+                        | Job::Sweep(..)
+                        | Job::Loft(..)
+                        | Job::Thread(..)
                 )
         })
         .count()
@@ -632,6 +636,7 @@ fn copied_bytes(node: &Node, triangles: u64, nodes: &[Node]) -> u64 {
         Operation::Extrude { sketch, .. } | Operation::Revolve { sketch, .. } => {
             swept_bytes(sketch)
         }
+        Operation::Thread { turns, .. } => super::cache::thread_bytes(*turns),
         Operation::Sweep { sketch, path, .. } => path_bytes(sketch, path.len()),
         Operation::Loft { sections, .. } => sections
             .iter()
@@ -781,6 +786,7 @@ enum Job<'a> {
     Extrude(FeatureId, Arc<Sketch>, Length),
     Revolve(FeatureId, Arc<Sketch>, Angle),
     Sweep(FeatureId, Arc<Sketch>, Arc<Vec<Point3>>, Length),
+    Thread(FeatureId, Length, Length, Length, u32),
     Loft(FeatureId, Arc<Vec<LoftSection>>),
     Transform(&'a Body, RigidTransform),
     Mirror(&'a Body),
@@ -812,6 +818,13 @@ impl<'a> Job<'a> {
                 ref path,
                 radius,
             } => Self::Sweep(feature, Arc::clone(sketch), Arc::clone(path), radius),
+            Operation::Thread {
+                feature,
+                diameter,
+                pitch,
+                depth,
+                turns,
+            } => Self::Thread(feature, diameter, pitch, depth, turns),
             Operation::Loft {
                 feature,
                 ref sections,
@@ -923,6 +936,11 @@ impl<'a> Job<'a> {
                 let profile = Profile::within(sketch, work)
                     .map_err(|halt| halt.map_failed(NodeError::from))?;
                 let body = ops::sweep_within(*feature, &profile, path, *radius, work)
+                    .map_err(|halt| halt.map_failed(NodeError::from))?;
+                (body, None)
+            }
+            Self::Thread(feature, diameter, pitch, depth, turns) => {
+                let body = ops::thread_within(*feature, *diameter, *pitch, *depth, *turns, work)
                     .map_err(|halt| halt.map_failed(NodeError::from))?;
                 (body, None)
             }

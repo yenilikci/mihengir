@@ -72,3 +72,4 @@ What becomes easier or harder, and what follow-up work this creates.
 | [0039](0039-closed-tangent-edges.md) | Closed tangent edges | accepted |
 | [0040](0040-mirror-patterns-and-holes.md) | Mirror, patterns and ready-made holes | accepted |
 | [0041](0041-sweep-and-loft.md) | Sweep and loft | accepted |
+| [0042](0042-threads.md) | Threads | proposed |
