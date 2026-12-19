@@ -1,12 +1,12 @@
 //! Analytic curves and surfaces: the exact geometry that edges and faces lie
 //! on (plan section 3.1).
 //!
-//! - Curves: [`Line`], [`Circle`], [`Ellipse`], [`Polyline`] and the
+//! - Curves: [`Line`], [`Circle`], [`Ellipse`], [`Helix`], [`Polyline`] and the
 //!   procedural [`IntersectionCurve`] of two surfaces, gathered in
 //!   [`Curve`]. Each implements [`ParametricCurve`]: evaluation, derivatives,
 //!   unit tangent, closest-point projection, domain and transform.
 //! - Surfaces: [`Plane`], [`Cylinder`], [`Cone`], [`Sphere`], [`Torus`],
-//!   [`Extrusion`] and [`Revolution`], gathered in [`Surface`]. Each
+//!   [`Extrusion`], [`Revolution`] and [`Screw`], gathered in [`Surface`]. Each
 //!   implements [`ParametricSurface`]: evaluation, first derivatives, exact
 //!   normal, closest-point projection, domains and transform.
 //! - Interning: [`SurfaceRegistry`] unifies surfaces that are equal within
@@ -56,6 +56,12 @@
 //! [`Screw`], which isolates minima over the possible turns, and
 //! [`Revolution`], which searches the generatrix. See [`Revolution`] for
 //! what that search can miss.
+//!
+//! For [`Helix`] and [`Screw`], an unwrapped angle far along the support
+//! can have adjacent `f64` values more than a linear resolution apart in
+//! space. Projection retains the fractional angle when computing the
+//! closest point. Use the returned point for distances. Evaluating the
+//! rounded parameter alone can lose that fraction.
 
 mod curve;
 mod intern;
@@ -193,7 +199,8 @@ impl Sense {
 pub struct CurveProjection {
     /// The parameter of the closest point, in the curve's domain.
     pub t: f64,
-    /// The closest point, the curve evaluated at `t`.
+    /// The closest point. On a [`Helix`] this includes the part of the
+    /// angle lost when rounding `t` to a single `f64`.
     pub point: Point3,
 }
 
@@ -204,7 +211,8 @@ pub struct SurfaceProjection {
     pub u: f64,
     /// The second parameter of the closest point, in the surface's domain.
     pub v: f64,
-    /// The closest point, the surface evaluated at (`u`, `v`).
+    /// The closest point. On a [`Screw`] this includes the part of the
+    /// angle lost when rounding `u` to a single `f64`.
     pub point: Point3,
 }
 

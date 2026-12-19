@@ -87,11 +87,10 @@ impl ParametricCurve for Helix {
         });
         // Keep the small angles together until the final rounding.
         let remaining = span.abs() - f64::midpoint(lo, hi);
-        let t = height_angle + remaining.copysign(span);
-        CurveProjection {
-            t,
-            point: self.point(t),
-        }
+        let offset = remaining.copysign(span);
+        let t = height_angle + offset;
+        let point = projection_point(self.frame, height_angle, offset, self.radius, self.rise, 0.);
+        CurveProjection { t, point }
     }
 }
 
@@ -130,13 +129,40 @@ impl ParametricSurface for Screw {
         Ok(direction_of(du.to_mm_dvec3().cross(dv.to_mm_dvec3())))
     }
     fn project(&self, point: Point3) -> Result<SurfaceProjection, GeomError> {
-        let (u, v) = self
-            .closest(to_local(self.frame, point))
+        let local = to_local(self.frame, point);
+        // Solve in a frame near the query height if adjacent angles
+        // span more than the accuracy of a point. Both the search and
+        // evaluation must retain angles between those two values.
+        let height_angle = local.z / self.rise;
+        let spacing = height_angle.abs().next_up() - height_angle.abs();
+        let (base, query) = if spacing * self.outer > super::tol::CLOSED_FORM_ACCURACY.mm() {
+            let (sin, cos) = (libm::sin(height_angle), libm::cos(height_angle));
+            (
+                height_angle,
+                DVec3::new(
+                    local.x * cos + local.y * sin,
+                    local.y * cos - local.x * sin,
+                    local.z - self.rise * height_angle,
+                ),
+            )
+        } else {
+            (0., local)
+        };
+        let (offset, v) = self
+            .closest(query)
             .ok_or(GeomError::ProjectionFailed { point })?;
-        Ok(SurfaceProjection {
-            u,
+        let point = projection_point(
+            self.frame,
+            base,
+            offset,
             v,
-            point: self.point(u, v),
+            self.rise,
+            self.slope * (v - self.root),
+        );
+        Ok(SurfaceProjection {
+            u: base + offset,
+            v,
+            point,
         })
     }
     fn domain_u(&self) -> Domain {
@@ -158,6 +184,34 @@ impl ParametricSurface for Screw {
             ..*self
         }
     }
+}
+
+/// Evaluate the continuous foot before rounding its unwrapped parameter.
+/// `TwoSum` recovers the part of the small angle lost in the sum. A rotation
+/// through that remainder preserves the azimuth between consecutive f64s.
+/// The axial coordinate already has the resolution of a model length.
+fn projection_point(
+    frame: Frame,
+    base: f64,
+    offset: f64,
+    radius: f64,
+    rise: f64,
+    height: f64,
+) -> Point3 {
+    let angle = base + offset;
+    let taken = angle - base;
+    let remainder = (base - (angle - taken)) + (offset - taken);
+    let (sin, cos) = (libm::sin(angle), libm::cos(angle));
+    let (x, y) = if remainder.abs() * radius > super::tol::CLOSED_FORM_ACCURACY.mm() {
+        let (s, c) = (libm::sin(remainder), libm::cos(remainder));
+        (cos * c - sin * s, sin * c + cos * s)
+    } else {
+        (cos, sin)
+    };
+    point_from_local(
+        frame,
+        DVec3::new(radius * x, radius * y, rise * angle + height),
+    )
 }
 
 /// Signed angle from the ray at the estimated height to the target ray.

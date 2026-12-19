@@ -348,3 +348,83 @@ fn a_radial_probe_projects_back_to_the_root_at_large_angles() {
         }
     }
 }
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "a missing rail or flank is a test failure"
+)]
+fn first_root_and_flank(
+    shaft: &Body,
+) -> (&mihengir_kernel::geom::Helix, &mihengir_kernel::geom::Screw) {
+    use mihengir_kernel::geom::Surface;
+    let rail = shaft
+        .edges()
+        .find_map(|(_, e)| match e.curve() {
+            Curve::Helix(h) => Some(h),
+            _ => None,
+        })
+        .unwrap();
+    let flank = shaft
+        .surfaces()
+        .iter()
+        .find_map(|(_, s)| match s {
+            Surface::Screw(f) => Some(f),
+            _ => None,
+        })
+        .unwrap();
+    (rail, flank)
+}
+
+/// At this height the two enclosing angles on the nearest turn are
+/// farther from the probe than a representable angle on another turn.
+#[test]
+fn a_midpoint_between_large_angles_projects_to_the_nearest_turn() {
+    let pitch = 0.000_01;
+    let shaft = thread(ID, MM(100.), MM(pitch), MM(1.), 1).unwrap();
+    let (rail, flank) = first_root_and_flank(&shaft);
+    let t = 90_000. * TAU / pitch;
+    let a = rail.point(t).to_mm_dvec3();
+    let b = rail.point(t.next_up()).to_mm_dvec3();
+    let probe = Point3::from_mm_dvec3((a + b) / 2.);
+    let witness = probe.distance(rail.point(t + TAU));
+    let helix = rail.project(probe);
+    let surface = flank.project(probe).unwrap();
+    let helix_distance = probe.distance(helix.point);
+    let flank_distance = probe.distance(surface.point);
+    assert!(
+        helix_distance <= witness && flank_distance <= witness,
+        "helix {helix_distance}, flank {flank_distance}, next turn {witness}"
+    );
+}
+
+/// Construct a root point halfway between two representable angles by
+/// rotating the first ray. Its height is linear in the angle. Moving
+/// radially inwards gives a probe with a known unique closest point.
+#[test]
+fn a_fractional_angle_survives_projection_between_turns() {
+    let pitch = 0.000_01;
+    let shaft = thread(ID, MM(100.), MM(pitch), MM(1.), 1).unwrap();
+    let (rail, flank) = first_root_and_flank(&shaft);
+    let angle = 90_000. * TAU / pitch;
+    for t in [angle, -angle, angle + TAU, -angle - TAU] {
+        let start = rail.point(t).to_mm_dvec3();
+        let half = (t.next_up() - t) / 2.;
+        let (sin, cos) = (libm::sin(half), libm::cos(half));
+        let x = start.x * cos - start.y * sin;
+        let y = start.x * sin + start.y * cos;
+        let height = f64::midpoint(start.z, rail.point(t.next_up()).to_mm_dvec3().z);
+        let expected = Point3::from_mm(x, y, height);
+        for scale in [1., 0.5] {
+            let probe = Point3::from_mm(scale * x, scale * y, height);
+            let helix = rail.project(probe);
+            let surface = flank.project(probe).unwrap();
+            for (parameter, point) in [(helix.t, helix.point), (surface.u, surface.point)] {
+                assert!((t..=t.next_up()).contains(&parameter));
+                assert!(
+                    expected.distance(point) <= tol::CLOSED_FORM_ACCURACY,
+                    "at {t}, scale {scale}: {point:?}, expected {expected:?}"
+                );
+            }
+        }
+    }
+}
