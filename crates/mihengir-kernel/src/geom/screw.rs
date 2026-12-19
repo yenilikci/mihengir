@@ -76,6 +76,12 @@ impl ParametricCurve for Helix {
     fn project(&self, point: Point3) -> CurveProjection {
         let local = to_local(self.frame, point);
         let height_angle = local.z / self.rise;
+        if local.x == 0. && local.y == 0. {
+            return CurveProjection {
+                t: height_angle,
+                point: axis_foot(self.frame, local.z, self.radius, self.rise, height_angle),
+            };
+        }
         // For a given angular distance from the ray, take the side
         // nearer the target height. Beyond that height both distances
         // increase. On this arc of at most π the derivative is a positive
@@ -89,7 +95,7 @@ impl ParametricCurve for Helix {
         let remaining = span.abs() - f64::midpoint(lo, hi);
         let offset = remaining.copysign(span);
         let t = height_angle + offset;
-        let point = projection_point(self.frame, height_angle, offset, self.radius, self.rise, 0.);
+        let point = projection_point(self.frame, height_angle, offset, self.radius, self.rise * t);
         CurveProjection { t, point }
     }
 }
@@ -134,6 +140,13 @@ impl ParametricSurface for Screw {
         // span more than the accuracy of a point. Both the search and
         // evaluation must retain angles between those two values.
         let height_angle = local.z / self.rise;
+        if local.x == 0. && local.y == 0. && height_angle.is_finite() {
+            return Ok(SurfaceProjection {
+                u: height_angle,
+                v: self.root,
+                point: axis_foot(self.frame, local.z, self.root, self.rise, height_angle),
+            });
+        }
         let spacing = height_angle.abs().next_up() - height_angle.abs();
         let (base, query) = if spacing * self.outer > super::tol::CLOSED_FORM_ACCURACY.mm() {
             let (sin, cos) = (libm::sin(height_angle), libm::cos(height_angle));
@@ -156,8 +169,7 @@ impl ParametricSurface for Screw {
             base,
             offset,
             v,
-            self.rise,
-            self.slope * (v - self.root),
+            self.rise * (base + offset) + self.slope * (v - self.root),
         );
         Ok(SurfaceProjection {
             u: base + offset,
@@ -186,18 +198,30 @@ impl ParametricSurface for Screw {
     }
 }
 
+/// On the axis the minimum is at the smallest radius and the query
+/// height. Recover the low part of height / rise using Dekker's exact
+/// product split. Rounding rise * angle alone can erase the residual.
+fn axis_foot(frame: Frame, height: f64, radius: f64, rise: f64, angle: f64) -> Point3 {
+    fn split(x: f64) -> (f64, f64) {
+        // 2^27 + 1 splits a 53-bit significand into two shorter parts.
+        let scaled = 134_217_729. * x;
+        let high = scaled - (scaled - x);
+        (high, x - high)
+    }
+    let (rise_hi, rise_lo) = split(rise);
+    let (angle_hi, angle_lo) = split(angle);
+    let product = rise * angle;
+    let error = ((rise_hi * angle_hi - product) + rise_hi * angle_lo + rise_lo * angle_hi)
+        + rise_lo * angle_lo;
+    let offset = ((height - product) - error) / rise;
+    projection_point(frame, angle, offset, radius, height)
+}
+
 /// Evaluate the continuous foot before rounding its unwrapped parameter.
 /// `TwoSum` recovers the part of the small angle lost in the sum. A rotation
 /// through that remainder preserves the azimuth between consecutive f64s.
 /// The axial coordinate already has the resolution of a model length.
-fn projection_point(
-    frame: Frame,
-    base: f64,
-    offset: f64,
-    radius: f64,
-    rise: f64,
-    height: f64,
-) -> Point3 {
+fn projection_point(frame: Frame, base: f64, offset: f64, radius: f64, height: f64) -> Point3 {
     let angle = base + offset;
     let taken = angle - base;
     let remainder = (base - (angle - taken)) + (offset - taken);
@@ -208,10 +232,7 @@ fn projection_point(
     } else {
         (cos, sin)
     };
-    point_from_local(
-        frame,
-        DVec3::new(radius * x, radius * y, rise * angle + height),
-    )
+    point_from_local(frame, DVec3::new(radius * x, radius * y, height))
 }
 
 /// Signed angle from the ray at the estimated height to the target ray.

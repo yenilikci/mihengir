@@ -428,3 +428,26 @@ fn a_fractional_angle_survives_projection_between_turns() {
         }
     }
 }
+
+/// On the axis the closest root point has exactly the query height.
+/// Coordinates computed with high precision from the stored binary rise.
+#[test]
+fn axial_projection_preserves_the_height_division_remainder() {
+    let shaft = thread(ID, MM(100.), MM(1. / 65536.), MM(1.), 1).unwrap();
+    let (rail, flank) = first_root_and_flank(&shaft);
+    // The root starts a quarter pitch above the origin. Divide
+    // (z - pitch / 4) by the stored rise before evaluating the ray.
+    for (z, x) in [
+        (90_000., -0.000_112_264_940_716_627),
+        (-90_000., 0.000_112_264_940_726_144),
+    ] {
+        let probe = Point3::from_mm(0., 0., z);
+        let expected = Point3::from_mm(x, -48.999_999_999_871_39, z);
+        let h = rail.project(probe).point.distance(expected);
+        let s = flank.project(probe).unwrap().point.distance(expected);
+        assert!(
+            h <= tol::CLOSED_FORM_ACCURACY && s <= tol::CLOSED_FORM_ACCURACY,
+            "at {z}, helix {h}, flank {s}"
+        );
+    }
+}
