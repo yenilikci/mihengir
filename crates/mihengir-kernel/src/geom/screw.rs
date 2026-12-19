@@ -77,10 +77,7 @@ impl ParametricCurve for Helix {
         let local = to_local(self.frame, point);
         let height_angle = local.z / self.rise;
         if local.x == 0. && local.y == 0. {
-            return CurveProjection {
-                t: height_angle,
-                point: axis_foot(self.frame, local.z, self.radius, self.rise, height_angle),
-            };
+            return axis_foot(self.frame, point, self.radius, self.rise);
         }
         // For a given angular distance from the ray, take the side
         // nearer the target height. Beyond that height both distances
@@ -141,10 +138,11 @@ impl ParametricSurface for Screw {
         // evaluation must retain angles between those two values.
         let height_angle = local.z / self.rise;
         if local.x == 0. && local.y == 0. && height_angle.is_finite() {
+            let foot = axis_foot(self.frame, point, self.root, self.rise);
             return Ok(SurfaceProjection {
-                u: height_angle,
+                u: foot.t,
                 v: self.root,
-                point: axis_foot(self.frame, local.z, self.root, self.rise, height_angle),
+                point: foot.point,
             });
         }
         let spacing = height_angle.abs().next_up() - height_angle.abs();
@@ -199,22 +197,51 @@ impl ParametricSurface for Screw {
 }
 
 /// On the axis the minimum is at the smallest radius and the query
-/// height. Recover the low part of height / rise using Dekker's exact
-/// product split. Rounding rise * angle alone can erase the residual.
-fn axis_foot(frame: Frame, height: f64, radius: f64, rise: f64, angle: f64) -> Point3 {
+/// height. A small pitch magnifies even the rounding of the translation
+/// into a visible change in azimuth. Carry the residual of the entire
+/// axial dot product through the division by the rise.
+fn axis_foot(frame: Frame, point: Point3, radius: f64, rise: f64) -> CurveProjection {
+    let query = point.to_mm_dvec3();
+    let origin = frame.origin().to_mm_dvec3();
+    let axis = frame.z_axis().to_dvec3();
+    let mut height = 0.;
+    let mut low = 0.;
+    for i in 0..3 {
+        let (delta, translation_error) = two_sum(query[i], -origin[i]);
+        let (term, product_error) = two_product(delta, axis[i]);
+        let (sum, addition_error) = two_sum(height, term);
+        height = sum;
+        low += translation_error * axis[i] + product_error + addition_error;
+    }
+    let angle = height / rise;
+    let (product, error) = two_product(rise, angle);
+    let offset = ((height - product) + (low - error)) / rise;
+    CurveProjection {
+        t: angle + offset,
+        point: projection_point(frame, angle, offset, radius, height + low),
+    }
+}
+
+/// Return the rounded sum and its exact remainder.
+fn two_sum(a: f64, b: f64) -> (f64, f64) {
+    let sum = a + b;
+    let taken = sum - a;
+    (sum, (a - (sum - taken)) + (b - taken))
+}
+
+/// Dekker's product split recovers the remainder without fused arithmetic.
+fn two_product(a: f64, b: f64) -> (f64, f64) {
     fn split(x: f64) -> (f64, f64) {
         // 2^27 + 1 splits a 53-bit significand into two shorter parts.
         let scaled = 134_217_729. * x;
         let high = scaled - (scaled - x);
         (high, x - high)
     }
-    let (rise_hi, rise_lo) = split(rise);
-    let (angle_hi, angle_lo) = split(angle);
-    let product = rise * angle;
-    let error = ((rise_hi * angle_hi - product) + rise_hi * angle_lo + rise_lo * angle_hi)
-        + rise_lo * angle_lo;
-    let offset = ((height - product) - error) / rise;
-    projection_point(frame, angle, offset, radius, height)
+    let (a_hi, a_lo) = split(a);
+    let (b_hi, b_lo) = split(b);
+    let product = a * b;
+    let error = ((a_hi * b_hi - product) + a_hi * b_lo + a_lo * b_hi) + a_lo * b_lo;
+    (product, error)
 }
 
 /// Evaluate the continuous foot before rounding its unwrapped parameter.
@@ -222,9 +249,7 @@ fn axis_foot(frame: Frame, height: f64, radius: f64, rise: f64, angle: f64) -> P
 /// through that remainder preserves the azimuth between consecutive f64s.
 /// The axial coordinate already has the resolution of a model length.
 fn projection_point(frame: Frame, base: f64, offset: f64, radius: f64, height: f64) -> Point3 {
-    let angle = base + offset;
-    let taken = angle - base;
-    let remainder = (base - (angle - taken)) + (offset - taken);
+    let (angle, remainder) = two_sum(base, offset);
     let (sin, cos) = (libm::sin(angle), libm::cos(angle));
     let (x, y) = if remainder.abs() * radius > super::tol::CLOSED_FORM_ACCURACY.mm() {
         let (s, c) = (libm::sin(remainder), libm::cos(remainder));

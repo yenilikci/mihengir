@@ -451,3 +451,37 @@ fn axial_projection_preserves_the_height_division_remainder() {
         );
     }
 }
+
+/// The quarter-pitch translation is smaller than the query height
+/// and its low bits do not survive an ordinary subtraction. Reference
+/// coordinates use the exact difference of the stored binary values.
+#[test]
+fn axial_projection_preserves_the_frame_translation_remainder() {
+    let shaft = thread(ID, MM(100.), MM(0.000_01), MM(1.), 1).unwrap();
+    let (rail, flank) = first_root_and_flank(&shaft);
+    for (z, x, angle) in [
+        (
+            90_000.,
+            -0.000_317_119_345_197_312_4,
+            56_548_667_763.045_48_f64,
+        ),
+        (
+            -90_000.,
+            0.000_317_119_345_202_337_56,
+            -56_548_667_766.187_065,
+        ),
+    ] {
+        let probe = Point3::from_mm(0., 0., z);
+        let expected = Point3::from_mm(x, -48.999_999_998_973_83, z);
+        let helix = rail.project(probe);
+        let surface = flank.project(probe).unwrap();
+        assert_eq!(helix.t.to_bits(), angle.to_bits());
+        assert_eq!(surface.u.to_bits(), angle.to_bits());
+        let h = helix.point.distance(expected);
+        let s = surface.point.distance(expected);
+        assert!(
+            h <= tol::CLOSED_FORM_ACCURACY && s <= tol::CLOSED_FORM_ACCURACY,
+            "at {z}, helix {h}, flank {s}"
+        );
+    }
+}
