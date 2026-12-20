@@ -1249,6 +1249,7 @@ dependencies = [
 name = "mihengir"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "insta",
  "mihengir-io",
  "mihengir-kernel",

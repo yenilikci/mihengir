@@ -25,6 +25,8 @@ Use the same three parameter sets as the example tests. Run each script with its
 
 This gives 21 script builds and 27 part comparisons. Check that every expected key occurs exactly once on both sides and that the resolved inputs agree. Retain the analytic checks for the entire example collection.
 
+Pin the BLAKE3 digest of each complete script at the recorded revision. Verify the exact bytes supplied to the session before building any variant. Moving four holes symmetrically can preserve every measured property even when the script parameters stay the same. A changed digest requires review, including for comments or formatting. Recompute affected measurements independently for geometry changes before updating the fixture. This check detects changed inputs. It cannot detect every misplaced feature produced by a kernel change on unchanged inputs.
+
 ### Independent measurements
 
 Construct the same parts offline from dimensions and public geometry definitions using an OpenCASCADE binary in an isolated environment. Use the original font contours and advances for the lettering. Define the thread from its trapezoidal section, pitch, end clearances and handedness. Never use Mihengir output geometry or its measurements as reference inputs.

@@ -20,6 +20,7 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 struct Reference {
     source: String,
+    script_blake3: BTreeMap<String, String>,
     engine: String,
     binding: String,
     python: String,
@@ -203,6 +204,37 @@ fn reference() -> Reference {
 }
 
 impl Reference {
+    fn compare_script(&self, name: &str, source: &str) -> usize {
+        let digest = blake3::hash(source.as_bytes()).to_hex();
+        assert_eq!(
+            digest.as_str(),
+            self.script_blake3[name],
+            "source mismatch for {name}.star against {}. Revalidate the reference measurements.",
+            self.source
+        );
+        let request = || Request::new(Arc::new(Still)).with_source(format!("{name}.star"), source);
+        let defaults = Session::new().build(&request());
+        self.compare_build(name, "default", &defaults);
+        let mut compared = defaults.parts.len();
+        for variant in ["min", "max"] {
+            let mut input = request();
+            for param in &defaults.params {
+                let value = if variant == "min" {
+                    param.min
+                } else {
+                    param.max
+                }
+                .unwrap();
+                input =
+                    input.with_param(&param.name, Quantity::new(value, param.dimension).unwrap());
+            }
+            let report = Session::new().build(&input);
+            self.compare_build(name, variant, &report);
+            compared += report.parts.len();
+        }
+        compared
+    }
+
     fn compare_build(&self, script: &str, variant: &str, report: &Report) {
         assert!(
             report.is_ok()
@@ -262,6 +294,7 @@ fn m3_reference_parts() {
     let data = reference();
     assert_eq!(data.units, ["mm", "mm2", "mm3"]);
     assert_eq!(data.frame, "world XYZ");
+    assert_eq!(data.script_blake3.len(), 7);
     assert_eq!(data.cases.len(), 27, "missing OpenCASCADE measurements");
     println!(
         "{} via {}, Python {}, fontTools {}, {}, inputs at {}",
@@ -277,26 +310,7 @@ fn m3_reference_parts() {
         example!("threaded_shaft"),
         example!("text_label"),
     ] {
-        let request = || Request::new(Arc::new(Still)).with_source(format!("{name}.star"), source);
-        let defaults = Session::new().build(&request());
-        data.compare_build(name, "default", &defaults);
-        compared += defaults.parts.len();
-        for variant in ["min", "max"] {
-            let mut input = request();
-            for param in &defaults.params {
-                let value = if variant == "min" {
-                    param.min
-                } else {
-                    param.max
-                }
-                .unwrap();
-                input =
-                    input.with_param(&param.name, Quantity::new(value, param.dimension).unwrap());
-            }
-            let report = Session::new().build(&input);
-            data.compare_build(name, variant, &report);
-            compared += report.parts.len();
-        }
+        compared += data.compare_script(name, source);
     }
     assert_eq!(compared, data.cases.len(), "unused measurements");
 }
@@ -331,4 +345,14 @@ fn a_refusal_cannot_reuse_a_previous_success() {
     let mut report = label();
     report.refused = true;
     reference().compare_build("text_label", "default", &report);
+}
+
+#[test]
+#[should_panic(expected = "source mismatch for countersunk_plate")]
+fn moving_symmetric_holes_invalidates_the_reference() {
+    let (name, source) = example!("countersunk_plate");
+    // Changing the margin preserves volume, area, centre and face counts.
+    let moved = source.replace("11*mm, 10*mm", "11*mm, 11*mm");
+    assert_ne!(moved, source);
+    reference().compare_script(name, &moved);
 }

@@ -1,5 +1,14 @@
 {
   "source": "49886f630066bfba069c939bc79cc5a2eb71ee3a",
+  "script_blake3": {
+    "cabinet_handle": "a8f77ee1619f41c26624de361689555028d09aa33f4632f65819a13cbc05e78b",
+    "countersunk_plate": "c29964f914c54787d1670d617f43b26bf0cc6575b90490de38b7144e6b941ee6",
+    "motor_plate": "e0715fd6f827613a4ce723d98d95e6531df5c5e211d5fa8789d4307c19555df7",
+    "pump_cover": "735dd0bf15b5398b32f83ffbc22af88ad1c66176dab0034926fb4eada0ff8e63",
+    "text_label": "ece2005257191b733240b6783ff45ef6c26c65b4682d26dba052e5c8d3205608",
+    "threaded_shaft": "d5e0bffcb1a11d898705a8e80818b309958ec645894d5c562c0abf848841660d",
+    "v_belt_pulley": "1a7c50ba5c4dcb4f9f81d9771e581aaa123efebebe222c0ea639d09e1c162a4d"
+  },
   "engine": "OpenCASCADE 8.0",
   "binding": "cadquery-ocp-novtk 8.0.1.1.0 (OCP 8.0.1.1)",
   "fonttools": "4.69.1",
