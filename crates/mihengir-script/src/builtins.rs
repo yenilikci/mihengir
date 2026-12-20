@@ -31,7 +31,13 @@ pub(crate) fn primitive<'v>(
     let feature = call.model.feature(call.site.clone());
     let node = call.model.add(operation(feature), call.span.as_ref())?;
     let node = match offset {
-        Some([x, y, z]) => translated(call, node, x, y, z)?,
+        Some([x, y, z]) => call.model.add(
+            Operation::Transform {
+                input: node,
+                transform: RigidTransform::translation(Vector3::from_mm(x, y, z)),
+            },
+            call.span.as_ref(),
+        )?,
         None => node,
     };
     Ok(call.alloc_solid(node))
@@ -40,7 +46,11 @@ pub(crate) fn primitive<'v>(
 fn translated(call: &Call<'_, '_>, input: NodeKey, x: f64, y: f64, z: f64) -> Result<NodeKey> {
     let transform = RigidTransform::translation(Vector3::from_mm(x, y, z));
     call.model.add(
-        Operation::Transform { input, transform },
+        Operation::Place {
+            input,
+            transform,
+            site: call.model.feature(call.site.clone()),
+        },
         call.span.as_ref(),
     )
 }
@@ -160,7 +170,11 @@ pub(crate) fn rotate<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     let input = call.this()?;
     let transform = rotation(&call.text("axis")?, call.angle("angle")?)?;
     let node = call.model.add(
-        Operation::Transform { input, transform },
+        Operation::Place {
+            input,
+            transform,
+            site: call.model.feature(call.site.clone()),
+        },
         call.span.as_ref(),
     )?;
     Ok(call.alloc_solid(node))
@@ -194,7 +208,13 @@ pub(crate) fn mirror<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     };
     let transform =
         RigidTransform::from_rows(rows).map_err(|error| Diagnostic::error(error.code(), error))?;
-    Ok(call.alloc_solid(copied(call, image, transform, 1)?))
+    Ok(call.alloc_solid(copied(
+        call,
+        image,
+        transform,
+        call.model.feature(call.site.clone()),
+        1,
+    )?))
 }
 
 /// The copy with this number, whose faces have names of their own.
@@ -202,12 +222,18 @@ fn copied(
     call: &Call<'_, '_>,
     input: NodeKey,
     transform: RigidTransform,
+    site: FeatureId,
     index: u32,
 ) -> Result<NodeKey> {
     let span = call.span.as_ref();
-    let input = call
-        .model
-        .add(Operation::Transform { input, transform }, span)?;
+    let input = call.model.add(
+        Operation::Place {
+            input,
+            transform,
+            site,
+        },
+        span,
+    )?;
     call.model.add(Operation::Copy { input, index }, span)
 }
 
@@ -219,9 +245,17 @@ fn pattern<'v>(
 ) -> Result<Value<'v>> {
     let solid = call.this()?;
     // No capacity for `count`, which the limit of nodes has not checked yet.
-    let mut nodes = vec![solid];
+    let site = call.model.feature(call.site.clone());
+    let mut nodes = vec![call.model.add(
+        Operation::Place {
+            input: solid,
+            site,
+            transform: place(0)?,
+        },
+        call.span.as_ref(),
+    )?];
     for index in 1..count {
-        nodes.push(copied(call, solid, place(index)?, index)?);
+        nodes.push(copied(call, solid, place(index)?, site, index)?);
     }
     let node = call.model.unite(&nodes)?.unwrap_or(solid);
     Ok(call.alloc_solid(node))

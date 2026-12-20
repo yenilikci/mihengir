@@ -2,7 +2,7 @@
 source: crates/mihengir/tests/examples.rs
 expression: report
 ---
-ok  build #1  0 ms  (12 nodes evaluated, 0 cached)
+ok  build #1  0 ms  (14 nodes evaluated, 0 cached)
 source countersunk_plate.star from build #1, with default parameters
 param x = 80 mm  (default 80, min 40, max 200)
 param y = 50 mm  (default 50, min 40, max 200)

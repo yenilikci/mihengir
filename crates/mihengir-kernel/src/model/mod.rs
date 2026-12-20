@@ -66,13 +66,12 @@
 //! One id names one primitive of a graph. Whoever builds the graph issues
 //! the ids and keeps them the same when a parameter changes.
 //!
-//! Moved copies of one node share its origins. A boolean of such copies
-//! keeps feature and role and gives faces that would share an origin
-//! distinct ordinals (ADR 0011), so every face of the result has an origin
-//! of its own and leads back to its primitive. The ordinal does not say
-//! which copy a face comes from. [`Operation::Copy`] numbers the copies, so
-//! that it does as long as the boolean splits and merges none of their faces;
-//! primitives of their own tell the copies apart in every case.
+//! Use [`Operation::Place`] with a stable site per placement and [`Operation::Copy`]
+//! for numbered members of a pattern. [`Operation::Transform`] alone preserves
+//! the input identity. Face ordinals distinguish pieces within one build.
+//! To track a face across builds of the same result, save a handle with
+//! [`Body::face_handle`](crate::topo::Body::face_handle) and resolve it with
+//! [`Body::resolve_face`](crate::topo::Body::resolve_face) (ADR 0045).
 //!
 //! # Determinism
 //!

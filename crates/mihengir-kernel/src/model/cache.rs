@@ -14,7 +14,8 @@ use crate::topo::Body;
 // decides alike on 32-bit and 64-bit platforms; a test keeps them at or
 // above the sizes on 64-bit ones.
 const SURFACE_BYTES: u64 = 512;
-const FACE_BYTES: u64 = 96;
+const FACE_BYTES: u64 = 112;
+const NEW_FACE_BYTES: u64 = FACE_BYTES + crate::topo::Lineage::INITIAL_BYTES;
 const LOOP_BYTES: u64 = 40;
 const COEDGE_BYTES: u64 = 20;
 const EDGE_BYTES: u64 = 176;
@@ -35,7 +36,7 @@ const ATTEMPT_BYTES: u64 = 512;
 pub(super) fn swept_bytes(sketch: &Sketch) -> u64 {
     let sides = sketch.segment_count() as u64;
     let loops = sketch.loops().count() as u64;
-    (SURFACE_BYTES + FACE_BYTES) * (sides + 2)
+    (SURFACE_BYTES + NEW_FACE_BYTES) * (sides + 2)
         + LOOP_BYTES * (sides + 2 * loops)
         + (6 * COEDGE_BYTES + 3 * EDGE_BYTES + 2 * VERTEX_BYTES) * sides
         + SHELL_BYTES
@@ -54,7 +55,7 @@ pub(super) fn thread_bytes(turns: u32) -> u64 {
         return 0;
     }
     let n = u64::from(turns);
-    (SURFACE_BYTES + FACE_BYTES + LOOP_BYTES) * (4 * n + 5)
+    (SURFACE_BYTES + NEW_FACE_BYTES + LOOP_BYTES) * (4 * n + 5)
         + (EDGE_BYTES + 2 * COEDGE_BYTES) * (8 * n + 9)
         + VERTEX_BYTES * (4 * n + 6)
         + SHELL_BYTES
@@ -76,7 +77,10 @@ pub(super) fn body_bytes(body: &Body) -> u64 {
         .filter(|(_, edge)| matches!(edge.curve(), Curve::Intersection(_)))
         .count();
     SURFACE_BYTES * count(body.surfaces().len() + 2 * intersections)
-        + FACE_BYTES * count(body.faces().count())
+        + body
+            .faces()
+            .map(|(_, face)| FACE_BYTES + face.lineage.bytes())
+            .sum::<u64>()
         + LOOP_BYTES * count(body.boundaries().count())
         + COEDGE_BYTES * count(body.coedges().count())
         + EDGE_BYTES * count(body.edges().count())
@@ -98,6 +102,8 @@ pub(super) struct Record {
     pub counted_within: u32,
     /// The estimated memory of its body.
     pub body_bytes: u64,
+    /// Cost of appending one placement or copy to every source path.
+    pub extension_bytes: u64,
     /// The report of its boolean.
     pub report: Option<Arc<BooleanReport>>,
 }
@@ -265,6 +271,7 @@ mod tests {
             triangles: 0,
             counted_within: 0,
             body_bytes,
+            extension_bytes: 0,
             report: None,
         };
         cache.insert(key(id), record, Arc::new(Body::default()));

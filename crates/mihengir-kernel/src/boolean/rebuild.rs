@@ -1611,6 +1611,7 @@ fn build(
                     origins[s][p],
                 )
                 .map_err(Defect::Build)?;
+            b.inherit(face, &prepared.lineages, piece.tags.iter().copied());
             for cycle in &piece.loops {
                 let mut coedges = Vec::with_capacity(cycle.len());
                 for k in 0..cycle.len() {

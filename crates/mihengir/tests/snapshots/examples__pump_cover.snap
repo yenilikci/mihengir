@@ -2,7 +2,7 @@
 source: crates/mihengir/tests/examples.rs
 expression: report
 ---
-ok  build #1  0 ms  (53 nodes evaluated, 0 cached)
+ok  build #1  0 ms  (55 nodes evaluated, 0 cached)
 source pump_cover.star from build #1, with default parameters
 param t = 10 mm  (default 10, min 6, max 20)
 param bolts = 6  (default 6, min 4, max 12)

@@ -110,6 +110,7 @@ pub struct Face {
     pub(super) sense: Sense,
     pub(super) loops: Vec<LoopId>,
     pub(super) origin: FaceOrigin,
+    pub(crate) lineage: super::Lineage,
 }
 
 impl Face {
@@ -438,7 +439,18 @@ impl Body {
                 .and_then(|first| first.checked_add(origin.ordinal))
                 .ok_or(TopoError::OrdinalsExhausted)?;
         }
+        if index != 0 {
+            for face in &mut copy.faces {
+                face.lineage.copy(index);
+            }
+        }
         Ok(copy)
+    }
+
+    pub(crate) fn record_placement(&mut self, site: super::FeatureId) {
+        for face in &mut self.faces {
+            face.lineage.place(site);
+        }
     }
 
     /// The vertices `coedge` runs from and to.

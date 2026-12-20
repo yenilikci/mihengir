@@ -642,7 +642,16 @@ fn copied_bytes(node: &Node, triangles: u64, nodes: &[Node]) -> u64 {
             .iter()
             .map(|section| swept_bytes(&section.sketch))
             .sum(),
-        Operation::Transform { .. } | Operation::Mirror { .. } | Operation::Copy { .. } => first,
+        Operation::Transform { .. }
+        | Operation::Mirror { .. }
+        | Operation::Copy { index: 0, .. } => first,
+        Operation::Place { .. } | Operation::Copy { .. } => {
+            first
+                + node.inputs[0].map_or(0, |input| match &nodes[input].state {
+                    State::Known { record, .. } => record.extension_bytes,
+                    _ => 0,
+                })
+        }
         // Without proxies an operand is empty, and the result is a copy.
         Operation::Boolean { op, .. } if triangles == 0 => match op {
             BooleanOp::Union => first + second,
@@ -788,7 +797,7 @@ enum Job<'a> {
     Sweep(FeatureId, Arc<Sketch>, Arc<Vec<Point3>>, Length),
     Thread(FeatureId, Length, Length, Length, u32),
     Loft(FeatureId, Arc<Vec<LoftSection>>),
-    Transform(&'a Body, RigidTransform),
+    Transform(&'a Body, RigidTransform, Option<FeatureId>),
     Mirror(&'a Body),
     Copy(&'a Body, u32),
     Boolean(BooleanOp, &'a Body, &'a Body),
@@ -829,7 +838,10 @@ impl<'a> Job<'a> {
                 feature,
                 ref sections,
             } => Self::Loft(feature, Arc::clone(sections)),
-            Operation::Transform { transform, .. } => Self::Transform(first?, transform),
+            Operation::Transform { transform, .. } => Self::Transform(first?, transform, None),
+            Operation::Place {
+                site, transform, ..
+            } => Self::Transform(first?, transform, Some(site)),
             Operation::Mirror { .. } => Self::Mirror(first?),
             Operation::Copy { index, .. } => Self::Copy(first?, index),
             Operation::Boolean { op, .. } => Self::Boolean(op, first?, second?),
@@ -954,8 +966,11 @@ impl<'a> Job<'a> {
                     .map_err(|halt| halt.map_failed(NodeError::from))?;
                 (body, None)
             }
-            Self::Transform(body, transform) => {
-                let moved = body.transformed(transform.orthonormalized());
+            Self::Transform(body, transform, site) => {
+                let mut moved = body.transformed(transform.orthonormalized());
+                if let Some(site) = site {
+                    moved.record_placement(*site);
+                }
                 check_extent(&moved, work)?;
                 (moved, None)
             }
@@ -977,6 +992,7 @@ impl<'a> Job<'a> {
             // No proxies, no limit needed.
             counted_within: if triangles == 0 { 0 } else { limit },
             body_bytes: body_bytes(&body),
+            extension_bytes: body.faces().map(|(_, f)| f.lineage.extension_bytes()).sum(),
             report,
         };
         Ok((record, body))

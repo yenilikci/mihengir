@@ -69,3 +69,4 @@
   - [0042 Threads](adr/0042-threads.md)
   - [0043 Text outlines](adr/0043-text-outlines.md)
   - [0044 Reference parts for M3](adr/0044-m3-reference-parts.md)
+  - [0045 Stable face identity across edits](adr/0045-stable-face-identity.md)
