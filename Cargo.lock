@@ -1254,6 +1254,7 @@ dependencies = [
  "mihengir-kernel",
  "mihengir-render",
  "mihengir-script",
+ "serde",
  "serde_json",
 ]
 

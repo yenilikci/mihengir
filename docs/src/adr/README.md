@@ -74,3 +74,4 @@ What becomes easier or harder, and what follow-up work this creates.
 | [0041](0041-sweep-and-loft.md) | Sweep and loft | accepted |
 | [0042](0042-threads.md) | Threads | proposed |
 | [0043](0043-text-outlines.md) | Text outlines | proposed |
+| [0044](0044-m3-reference-parts.md) | Reference parts for M3 | proposed |
