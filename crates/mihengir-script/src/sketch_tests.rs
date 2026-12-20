@@ -868,6 +868,33 @@ fn text_preserves_detached_marks_and_spaces() {
 }
 
 #[test]
+fn slash_backslash_clearance_straddles_the_linear_resolution() {
+    // In the 1000-unit em the backslash tip (465, 700) is one unit
+    // below the slash tip (465, 701). Its perpendicular distance to
+    // the slash edge is 387 / hypot(387, 701) font units.
+    let clearance = |size: f64| size / 1000. * 387. / libm::hypot(387., 701.);
+    let resolution = mihengir_kernel::tol::LINEAR_RESOLUTION.mm();
+    let (below, above) = (0.00206, 0.00207);
+    assert!(clearance(below) < resolution && resolution < clearance(above));
+
+    let label = |size| format!(r#"text_outlines("/\\", size={size}*mm)"#);
+    assert_eq!(code(&run(&label(below))), codes::TEXT_OUTLINE);
+
+    let built = run(&format!(
+        "letters = {}\n\
+         print(len(letters))\n\
+         part('slash', extrude(letters[0], 1*mm))\n\
+         part('backslash', extrude(letters[1], 1*mm))",
+        label(above)
+    ));
+    assert_eq!(built.diagnostics, []);
+    assert_eq!(built.output, "2\n");
+    assert_eq!(built.parts.len(), 2);
+    assert!(built.is_ok());
+    assert_ne!(built.parts[0].node, built.parts[1].node);
+}
+
+#[test]
 fn invalid_labels_never_return_a_partial_list() {
     for (text, expected) in [
         ("", codes::TEXT_LENGTH),
