@@ -13,7 +13,7 @@ impl Kind {
             Self::Angle => "angle".to_owned(),
             Self::Number => "number".to_owned(),
             Self::Quantity => "number or quantity".to_owned(),
-            Self::Text => "string".to_owned(),
+            Self::Text | Self::Label => "string".to_owned(),
             Self::Choice(choices) => choices
                 .iter()
                 .map(|choice| format!("\"{choice}\""))

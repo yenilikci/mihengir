@@ -31,7 +31,7 @@ fn alloc<'v>(model: &Arc<Model>, heap: Heap<'v>, sketch: Sketch) -> Value<'v> {
     }
 }
 
-const fn sketch_bytes(segments: usize) -> usize {
+pub(crate) const fn sketch_bytes(segments: usize) -> usize {
     size_of::<Sketch>().saturating_add(segments.saturating_mul(size_of::<SketchLoop>()))
 }
 

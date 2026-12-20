@@ -339,6 +339,9 @@ fn read(parameter: &Parameter, value: Value<'_>) -> Result<Option<Argument>, Dia
         Kind::Quantity => Argument::Quantity(
             Quantity::read(value)?.ok_or_else(|| expects("a number or a quantity"))?,
         ),
+        Kind::Label => Argument::Text(crate::text::label(
+            value.unpack_str().ok_or_else(|| expects("a string"))?,
+        )?),
         Kind::Text => Argument::Text(
             value
                 .unpack_str()

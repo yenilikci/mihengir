@@ -683,6 +683,13 @@ impl State {
         })
     }
 
+    /// Poll between bounded pieces of work in a builtin.
+    pub(crate) fn interrupted(&self) -> bool {
+        self.limits
+            .as_ref()
+            .is_some_and(|limits| limits.deadline.time_left().is_err())
+    }
+
     /// Counts what a part or a check takes besides its struct. `false` if
     /// there is no room for it; the script is then stopped soon.
     pub(crate) fn store(&mut self, bytes: usize) -> bool {

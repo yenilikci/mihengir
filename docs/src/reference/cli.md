@@ -205,7 +205,7 @@ Print the documentation of the script language
 Usage: mihengir docs [OPTIONS] [PAGE]
 
 Arguments:
-  [PAGE]  The page to print; both if it is left out [possible values: cheat-sheet, reference]
+  [PAGE]  The page to print (defaults to the cheat sheet and reference) [possible values: cheat-sheet, reference, font-licence]
 
 Options:
       --json  Print the pages as JSON

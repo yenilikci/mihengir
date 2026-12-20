@@ -14,6 +14,13 @@ use wasm_bindgen::prelude::wasm_bindgen;
 
 use clock::Now;
 
+/// Copyright and licence of the bundled font.
+#[wasm_bindgen]
+#[must_use]
+pub fn font_licence() -> String {
+    mihengir::script::FONT_LICENCE.to_owned()
+}
+
 /// Version of the engine.
 #[wasm_bindgen]
 #[must_use]

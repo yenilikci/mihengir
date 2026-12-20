@@ -27,6 +27,8 @@ pub enum Kind {
     Quantity,
     /// A string.
     Text,
+    /// A bounded line of lettering.
+    Label,
     /// One of these strings.
     Choice(&'static [&'static str]),
     /// A solid.
@@ -273,6 +275,15 @@ pub static BUILTINS: &[Builtin] = &[
         description: "A slot of this overall size, with half circles as its short ends.",
         example: "slot(20*mm, 5*mm)",
         run: sketch::slot,
+    },
+    Builtin {
+        name: "text_outlines",
+        form: Form::Function,
+        parameters: &[required("text", Kind::Label), required("size", Kind::Size)],
+        returns: "list of sketches",
+        description: "Chakra Petch Regular, one sketch per island with its holes. Baseline at (0, 0), advance along +x, one em = size. Use 1 to 256 printable ASCII or Turkish characters, including spaces. Blank lines and touching outlines fail.",
+        example: "text_outlines(\"O8\", size=10*mm)",
+        run: crate::text::outlines,
     },
     Builtin {
         name: "extrude",

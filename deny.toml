@@ -16,6 +16,8 @@ ignore = [
     { id = "RUSTSEC-2023-0089", reason = "atomic-polyfill: only for targets without atomics, which we do not build" },
 ]
 
+# ADR 0043: SIL OFL 1.1 applies only to ChakraPetch-Regular.ttf.
+# The script crate checks the pinned asset and notice separately.
 [licenses]
 # Permissive licences compatible with MIT OR Apache-2.0. Adding a licence here
 # is a project decision and needs an ADR.

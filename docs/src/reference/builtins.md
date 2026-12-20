@@ -166,6 +166,19 @@ A slot of this overall size, with half circles as its short ends. Returns: sketc
 slot(20*mm, 5*mm)
 ```
 
+## `text_outlines(text, size)`
+
+Chakra Petch Regular, one sketch per island with its holes. Baseline at (0, 0), advance along +x, one em = size. Use 1 to 256 printable ASCII or Turkish characters, including spaces. Blank lines and touching outlines fail. Returns: list of sketches.
+
+| Parameter | Takes | Default |
+|---|---|---|
+| `text` | string | required |
+| `size` | length > 0 | required |
+
+```python
+text_outlines("O8", size=10*mm)
+```
+
 ## `extrude(sketch, h)`
 
 The solid with this section and height `h` along z, centred on z = 0. Returns: solid.

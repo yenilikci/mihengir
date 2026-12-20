@@ -67,3 +67,4 @@
   - [0040 Mirror, patterns and ready-made holes](adr/0040-mirror-patterns-and-holes.md)
   - [0041 Sweep and loft](adr/0041-sweep-and-loft.md)
   - [0042 Threads](adr/0042-threads.md)
+  - [0043 Text outlines](adr/0043-text-outlines.md)

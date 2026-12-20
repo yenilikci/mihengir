@@ -1,0 +1,14 @@
+---
+source: crates/mihengir/tests/examples.rs
+expression: report
+---
+ok  build #1  0 ms  (4 nodes evaluated, 0 cached)
+source text_label.star from build #1, with default parameters
+param size = 10 mm  (default 10, min 5, max 40)
+O  solid valid  bbox 5.36 × 7 × 2 mm  vol 0.0287072 ±1.5e-16 cm³
+  from (0.7, 0, -1) to (6.06, 7, 1) mm
+  faces 18: 18 plane   edges 48
+eight  solid valid  bbox 4.84 × 7 × 2 mm  vol 0.0315276 ±1.9e-16 cm³
+  from (7.41, 0, -1) to (12.25, 7, 1) mm
+  faces 32: 32 plane   edges 90
+checks 1/1 pass

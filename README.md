@@ -79,3 +79,5 @@ Licensed under either of
 at your option.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+
+The bundled Chakra Petch Regular font is copyright 2018 The Chakra Petch Project Authors and distributed under the [SIL Open Font License 1.1](crates/mihengir-script/fonts/OFL.txt). Run `mihengir docs font-licence` for the notice or call `font_licence()` in WebAssembly.

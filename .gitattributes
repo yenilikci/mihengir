@@ -1,6 +1,7 @@
 * text=auto eol=lf
 
 *.png binary
+*.ttf binary
 *.glb binary
 *.3mf binary
 *.stl -text diff
@@ -11,3 +12,6 @@ examples/**/*.golden.* -text
 
 Cargo.lock linguist-generated=false
 CHANGELOG.md linguist-generated=true
+
+# Preserve the upstream licence file byte for byte, including line 21.
+crates/mihengir-script/fonts/OFL.txt -text whitespace=-blank-at-eol

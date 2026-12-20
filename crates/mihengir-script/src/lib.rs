@@ -26,7 +26,11 @@ mod reference;
 pub mod registry;
 mod scan;
 mod sketch;
+mod text;
 mod values;
+
+/// Copyright and licence of the bundled Chakra Petch Regular font.
+pub const FONT_LICENCE: &str = include_str!("../fonts/OFL.txt");
 
 pub use diagnostic::{Diagnostic, Measured, Severity, Span, escaped, is_hidden};
 pub use eval::{
