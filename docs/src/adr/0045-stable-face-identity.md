@@ -23,11 +23,17 @@ Call `Body::face_handle` on the original body and `Body::resolve_face` on the re
 
 The caller must retain the result name and keep the meaning of its features, roles and placement sites stable. The script uses the same call chain and invocation count for placements as for primitives. Editing a dimension or reversing a union of two previously assigned solids keeps their sites. Moving the calls themselves or changing which loop invocation creates a solid can reassign them.
 
+### Contributor coverage
+
+A proxy offset can hide one of two coincident faces. For a planar result, check the original faces on the same oriented plane, including those without surviving proxy triangles. Intersect their polygons with the rebuilt loops. A shared edge alone contributes no area. Store the surviving trapezoids on merged faces and clip them again after each cut. Transform and mirror the coverage along with the body. The handle itself contains only identities.
+
+For a planar face with curved trims, retain interior points certified by both the input and result trim tests. A later cut must retain evidence for the source. A small surviving region can miss every sample and require a new selection. This method does not establish complete coverage of curved surfaces.
+
 ### Graph and cache
 
 `Operation::Place` (JSON `place`, node tag 22) includes the site in its key, so equal matrices at separate sites cannot share the wrong history. A pattern places every member at the same site, including the first at index zero. Later members append their copy index. This adds one graph node for the first member. The existing `Transform` and `Mirror` operations preserve the input history. Graph authors must use distinct sites for independent instances. Existing node encodings stay valid.
 
-The cache charges each face for its contributors and their paths, even when several faces share the same allocation. Large patterns or long sequences of placements can evict cached results sooner.
+The cache charges each face for its contributors, their paths and stored coverage, even when several faces share the same allocation. Large patterns or long sequences of placements can evict cached results sooner.
 
 ## Verification
 

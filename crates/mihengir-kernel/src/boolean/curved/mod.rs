@@ -169,7 +169,7 @@ fn accept<E>(
 ) -> Result<Body, Halt<Rejection, E>> {
     let rebuilt = rebuild::rebuild(output, prepared, op, work)
         .map_err(|halt| halt.map_failed(Rejection::Reconstruction))?;
-    let body = rebuilt
+    let mut body = rebuilt
         .body
         .build_within(work)
         .map_err(|halt| halt.map_failed(Rejection::Validity))?;
@@ -210,7 +210,59 @@ fn accept<E>(
     let membership = verify::verify(op, &solids, work)?;
     attempt.samples = membership.samples;
     attempt.undecided_sites = membership.undecided;
+    trim_lineages(&mut body, &result, &mesh, prepared, op);
     Ok(body)
+}
+
+// For planar faces with curved trims a triangle can propose a witness.
+// Only the exact trims of both input and output can certify it.
+fn trim_lineages(
+    body: &mut Body,
+    result: &ExactSolid,
+    mesh: &TriMesh,
+    prepared: &Prepared,
+    op: BooleanOp,
+) {
+    let first = prepared.solids[0].faces.len();
+    let mut samples = vec![Vec::new(); result.faces.len()];
+    for (corners, tag) in mesh.triangles().iter().zip(mesh.tags()) {
+        let id = tag.get() as usize;
+        if matches!(result.faces[id].surface, crate::geom::Surface::Plane(_)) {
+            samples[id].push(
+                corners
+                    .iter()
+                    .map(|&i| mesh.positions()[i as usize].to_mm_dvec3())
+                    .sum::<DVec3>()
+                    / 3.0,
+            );
+        }
+    }
+    for (id, face) in result.faces.iter().enumerate() {
+        if !matches!(face.surface, crate::geom::Surface::Plane(_)) {
+            continue;
+        }
+        let inputs = prepared
+            .sources
+            .iter()
+            .enumerate()
+            .filter_map(|(tag, source)| {
+                let reversed = op == BooleanOp::Difference && tag >= first;
+                (prepared.surfaces[source.surface] == face.surface
+                    && (source.positive != reversed) != face.flipped)
+                    .then_some((&prepared.lineages[tag], tag))
+            })
+            .collect::<Vec<_>>();
+        let history = crate::topo::Lineage::trimmed(&inputs, &samples[id], |tag, p| {
+            let (operand, index) = if tag < first {
+                (0, tag)
+            } else {
+                (1, tag - first)
+            };
+            prepared.solids[operand].face_holds(index, p) == Some(true)
+                && result.face_holds(id, p) == Some(true)
+        });
+        body.set_lineage(id, history);
+    }
 }
 
 /// `body` as an exact solid, each face boxed by its triangles in `mesh`

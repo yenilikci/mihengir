@@ -1795,8 +1795,10 @@ fn build(draft: &Draft, shells: &[ShellOut], prepared: &Prepared) -> Result<Body
                 .map_err(Defect::Build)?;
             b.inherit(
                 face,
-                &prepared.lineages,
-                region.pieces.iter().map(|p| p.tag),
+                crate::topo::Lineage::merge(
+                    &prepared.lineages,
+                    region.pieces.iter().map(|p| p.tag),
+                ),
             );
             for cycle in &region.loops {
                 let mut coedges = Vec::with_capacity(cycle.len());

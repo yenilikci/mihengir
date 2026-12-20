@@ -206,3 +206,75 @@ fn equal_matrices_at_different_sites_do_not_alias_in_the_cache() {
     let handle = a.face_handle(at(&a, 0, (5., 1.))).unwrap();
     assert_eq!(b.resolve_face(&handle), Err(FaceResolutionError::Missing));
 }
+
+#[test]
+fn merged_top_loses_a_contributor_when_its_region_is_cut_away() {
+    let part = |x, y| {
+        fresh(&format!(
+            "a=box(4,4,2)\nb=box(4,4,2).move(x={x})\nc=box(6,8,6).move(x={y})\npart('p',(a+b)-c)"
+        ))
+    };
+    let old = part(8, -10);
+    let new = part(4, 0);
+    let remaining = at(&new, 2, (1., 1.));
+    assert_eq!(corner(&new, remaining), [3., -2., 1.]);
+    check_top_sources(&old, &new, |x| x < 0.);
+}
+
+fn check_top_sources(old: &Body, new: &Body, removed: impl Fn(f64) -> bool) {
+    let remaining = at(new, 2, (1., 1.));
+    let mut outcomes = Vec::new();
+    for (id, _) in old
+        .faces()
+        .filter(|&(id, _)| plane(old, id, 2) == Some((1., 1.)))
+    {
+        let saved = old.face_handle(id).unwrap();
+        let gone = removed(corner(old, id)[0]);
+        let want = if gone {
+            Err(FaceResolutionError::Missing)
+        } else {
+            Ok(remaining)
+        };
+        assert_eq!(new.resolve_face(&saved), want);
+        outcomes.push(gone);
+    }
+    outcomes.sort_unstable();
+    assert_eq!(outcomes, [false, true]);
+}
+
+#[test]
+fn coincident_boxes_keep_both_sources_in_either_order() {
+    let part = |expr| fresh(&format!("a=box(4,4,2)\nb=box(4,4,2)\npart('p',{expr})"));
+    let forward = part("a+b");
+    let reverse = part("b+a");
+    for original in [part("a"), part("b"), forward.clone(), reverse.clone()] {
+        let saved = original.face_handle(at(&original, 2, (1., 1.))).unwrap();
+        for edited in [&forward, &reverse] {
+            assert_eq!(edited.resolve_face(&saved), Ok(at(edited, 2, (1., 1.))));
+        }
+    }
+}
+
+#[test]
+fn a_hole_removes_the_inner_source_after_mirroring_and_moving() {
+    let make = |x, y| {
+        fresh(&format!(
+            "a=box(2,2,2)\nb=box(10,10,2).move(x={x})\nc=box(4,4,6).move(x={y})\npart('p',(a+b).mirror('x').move(x=8)-c)"
+        ))
+    };
+    let old = make(20, 20);
+    let new = make(0, 8);
+    check_top_sources(&old, &new, |x| x > 0.);
+}
+
+#[test]
+fn a_round_cut_cannot_transfer_a_removed_source_to_its_neighbour() {
+    let make = |x, y| {
+        fresh(&format!(
+            "a=box(2,2,2)\nb=box(10,10,2).move(x={x})\nc=cylinder(6,4).move(x={y})\npart('p',(a+b)-c)"
+        ))
+    };
+    let old = make(20, -10);
+    let new = make(0, 0);
+    check_top_sources(&old, &new, |x| x < 0.);
+}

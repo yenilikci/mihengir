@@ -328,11 +328,15 @@ impl Body {
     /// measurement sat within rounding of a tolerance.
     #[must_use]
     pub fn transformed(&self, transform: RigidTransform) -> Self {
+        let mut faces = self.faces.clone();
+        for face in &mut faces {
+            face.lineage.map_points(|p| transform.transform_point(p));
+        }
         Self {
             surfaces: self.surfaces.transformed(transform),
             solids: self.solids.clone(),
             shells: self.shells.clone(),
-            faces: self.faces.clone(),
+            faces,
             loops: self.loops.clone(),
             coedges: self.coedges.clone(),
             edges: self
@@ -366,11 +370,15 @@ impl Body {
     /// body; only the sign of a zero can differ. The image of a body that passes [`check`](Self::check) passes it.
     #[must_use]
     pub fn mirrored(&self) -> Self {
+        let mut faces = self.faces.clone();
+        for face in &mut faces {
+            face.lineage.map_points(Point3::mirrored);
+        }
         Self {
             surfaces: self.surfaces.mirrored(),
             solids: self.solids.clone(),
             shells: self.shells.clone(),
-            faces: self.faces.clone(),
+            faces,
             loops: self
                 .loops
                 .iter()

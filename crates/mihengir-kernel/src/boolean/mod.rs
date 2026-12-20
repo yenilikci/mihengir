@@ -15,6 +15,7 @@
 //! decision gate recorded in ADR 0004.
 
 mod contracts;
+mod coverage;
 mod curved;
 mod engine;
 mod estimate;

@@ -170,13 +170,8 @@ impl BodyBuilder {
         Ok(id)
     }
 
-    pub(crate) fn inherit(
-        &mut self,
-        face: FaceId,
-        sources: &[super::Lineage],
-        tags: impl Iterator<Item = u32>,
-    ) {
-        self.body.faces[face.index()].lineage = super::Lineage::merge(sources, tags);
+    pub(crate) fn inherit(&mut self, face: FaceId, lineage: super::Lineage) {
+        self.body.faces[face.index()].lineage = lineage;
     }
 
     /// Adds a loop to `face`, running through `coedges` in order: each an
