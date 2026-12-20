@@ -5,7 +5,7 @@
 
 A solid-modelling engine for AI agents, written in Rust. Exact B-rep geometry, verified results, and a scripting surface that language models already know.
 
-> **Status: pre-alpha.** Milestones M0 to M2 are done: the kernel, the scripts, the command-line tool and a first MCP server work when built from source. There is no release yet, and scripts and interfaces may still change. Follow the [roadmap](docs/src/explanation/plan.md#9-roadmap) for progress.
+> **Status: pre-alpha.** The kernel, scripts, command-line tool and a first MCP server work when built from source. The [M3 reference parts](docs/src/adr/0044-m3-reference-parts.md) exercise sketch and profile features. There is no release yet, and scripts and interfaces may still change. Follow the [roadmap](docs/src/explanation/plan.md#9-roadmap) for progress.
 
 The name is Turkish for a *marking gauge*: the workshop tool that scribes exact reference lines on a part before it is cut. A machinist measures and checks against it, which is what this engine does for an agent.
 
