@@ -18,7 +18,7 @@ mihengir-kernel = { path = "crates/mihengir-kernel", version = "0.0.0" }
 mihengir-render = { path = "crates/mihengir-render", version = "0.0.0" }
 mihengir-script = { path = "crates/mihengir-script", version = "0.0.0" }
 
-allocative = "0.3.7"
+allocative = "0.4.0"
 base64 = { version = "0.22.1", default-features = false, features = ["std"] }
 blake3 = { version = "1.8.9", default-features = false, features = ["pure", "std"] }
 boolmesh = { version = "=0.2.3", default-features = false }
