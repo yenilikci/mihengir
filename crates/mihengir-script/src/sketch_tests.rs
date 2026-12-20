@@ -842,3 +842,92 @@ fn a_failed_part_of_a_path_or_a_section_is_reported_once() {
         assert_eq!(code(&evaluation), codes::CALL_ARGUMENTS, "{call}");
     }
 }
+
+#[test]
+fn text_outlines_preserve_counters_and_advance() {
+    // Independent measurements in the 1000-unit em. O has one counter
+    // and 8 has two. O advances 676 units. The centres are at 338 and 676 + 307.
+    for (i, area, x) in [(0, 143_536., 3.38), (1, 157_638., 9.83)] {
+        let solid = format!(r#"extrude(text_outlines("O8", size=10*mm)[{i}], 2*mm)"#);
+        assert_close(&format!("{solid}.volume"), &[area / 10_000. * 2.]);
+        assert_close(&format!("{solid}.bbox.center.x"), &[x]);
+        assert_close(&format!("{solid}.bbox.size.y"), &[7.]);
+    }
+}
+
+#[test]
+fn text_preserves_detached_marks_and_spaces() {
+    assert_eq!(value("len(text_outlines('İ', 10))"), "2");
+    // Space advances 244 units. The dot has area 8146 square units.
+    assert_close("extrude(text_outlines(' İ', 10)[1], 1).volume", &[0.8146]);
+    assert_close(
+        "extrude(text_outlines('O O ', 10)[1], 1).bbox.center.x",
+        &[12.58],
+    );
+    assert_eq!(value("len(text_outlines('ÇçĞğİıÖöŞşÜü', 10))"), "23");
+}
+
+#[test]
+fn invalid_labels_never_return_a_partial_list() {
+    for (text, expected) in [
+        ("", codes::TEXT_LENGTH),
+        ("  ", codes::TEXT_LENGTH),
+        ("a💡", codes::TEXT_CHARACTER),
+        ("I\\u0307", codes::TEXT_CHARACTER),
+        ("a\\nb", codes::TEXT_CHARACTER),
+        ("A__B", codes::TEXT_OUTLINE),
+        ("\\\\/", codes::TEXT_OUTLINE),
+    ] {
+        let e = run(&format!("text_outlines('{text}', 10)"));
+        assert_eq!(code(&e), expected, "{text}: {:?}", e.diagnostics);
+    }
+    for (size, expected) in [
+        ("0", codes::INVALID_DIMENSION),
+        ("0.0001", codes::TEXT_OUTLINE),
+        ("999999", codes::TEXT_OUTLINE),
+    ] {
+        assert_eq!(code(&run(&format!("text_outlines('O', {size})"))), expected);
+    }
+    assert_eq!(
+        code(&run("text_outlines('O' * 257, 10)")),
+        codes::TEXT_LENGTH
+    );
+    assert_eq!(value("len(text_outlines('O' * 256, 10))"), "256");
+}
+
+#[test]
+fn text_layout_respects_the_script_limits() {
+    use crate::tests::{interrupted, run_with};
+    let source = "text_outlines('8' * 256, 10)";
+    let mut limited = options();
+    limited.limits.heap_bytes = 128 * 1024;
+    assert_eq!(
+        code(&run_with(source, &limited)),
+        codes::MEMORY_BUDGET_EXCEEDED
+    );
+    for (cancel, expected) in [
+        (true, codes::CANCELLED),
+        (false, codes::TIME_BUDGET_EXCEEDED),
+    ] {
+        assert_eq!(code(&run_with(source, &interrupted(100, cancel))), expected);
+    }
+}
+
+#[test]
+fn text_replays_as_ordinary_extrusions() {
+    use mihengir_kernel::model::{EvalOptions, Graph, MonotonicClock};
+    let e = run(include_str!("../../../examples/text_label.star"));
+    assert_eq!(e.diagnostics, []);
+    let json = serde_json::to_string(&e.graph).unwrap();
+    let graph = Graph::from_json(&json).unwrap();
+    assert_eq!(graph, e.graph);
+    let all: Vec<_> = graph.nodes().map(|(key, _)| key).collect();
+    let replay = Evaluator::default()
+        .evaluate(&graph, &all, &EvalOptions::new(&MonotonicClock::new()))
+        .unwrap();
+    assert_eq!(replay.failures(), []);
+    assert_eq!(
+        blake3::hash(json.as_bytes()).to_hex().as_str(),
+        "9000fe59fad652b80f66c7820b67e157a6878a7cd035fc5756e836f98b0d0f8e"
+    );
+}

@@ -498,6 +498,26 @@ fn facts(example: &str, value: &dyn Fn(&str) -> f64) -> Vec<Fact> {
                 ),
             ]
         }
+        "text_label" => {
+            let unit = value("size") / 1000.;
+            // Shoelace areas, advances and contour vertex counts in the original font.
+            vec![
+                Fact {
+                    part: "O",
+                    volume: 143_536. * unit * unit * 2.,
+                    min: [70. * unit, 0., -1.],
+                    max: [606. * unit, 700. * unit, 1.],
+                    faces: vec![("plane", 18)],
+                },
+                Fact {
+                    part: "eight",
+                    volume: 157_638. * unit * unit * 2.,
+                    min: [741. * unit, 0., -1.],
+                    max: [1225. * unit, 700. * unit, 1.],
+                    faces: vec![("plane", 32)],
+                },
+            ]
+        }
         "threaded_shaft" => {
             let radius = value("diameter") / 2.;
             let core = radius - 0.8;
@@ -655,6 +675,7 @@ examples! {
     spoked_wheel
     stepped_shaft
     table
+    text_label
     threaded_shaft
     v_belt_pulley
 }

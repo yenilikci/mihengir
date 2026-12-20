@@ -109,7 +109,7 @@ pub(crate) enum Command {
     },
     /// Print the documentation of the script language
     Docs {
-        /// The page to print; both if it is left out
+        /// The page to print (defaults to the cheat sheet and reference)
         #[arg(value_enum)]
         page: Option<Page>,
         /// Print the pages as JSON
@@ -164,6 +164,7 @@ pub(crate) struct TargetArgs {
 pub(crate) enum Page {
     CheatSheet,
     Reference,
+    FontLicence,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]

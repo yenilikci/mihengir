@@ -160,6 +160,9 @@ fn execute(command: Command) -> Result<(), Failure> {
         Command::Docs { page, json } => {
             let pages = match page {
                 Some(Page::CheatSheet) => vec![("cheat_sheet", cheat_sheet())],
+                Some(Page::FontLicence) => {
+                    vec![("font_licence", mihengir::script::FONT_LICENCE.to_owned())]
+                }
                 Some(Page::Reference) => vec![("reference", reference())],
                 None => vec![("cheat_sheet", cheat_sheet()), ("reference", reference())],
             };

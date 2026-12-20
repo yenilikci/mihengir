@@ -35,6 +35,12 @@ pub(crate) const INTERNAL: &str = "E_INTERNAL";
 pub(crate) const DIMENSION_MISMATCH: &str = "E_DIMENSION_MISMATCH";
 /// Quantities: a result that cannot be represented.
 pub(crate) const QUANTITY_OUT_OF_RANGE: &str = "E_QUANTITY_OUT_OF_RANGE";
+/// Lettering outside the supported character set.
+pub(crate) const TEXT_CHARACTER: &str = "E_TEXT_CHARACTER";
+/// Empty or excessively long lettering.
+pub(crate) const TEXT_LENGTH: &str = "E_TEXT_LENGTH";
+/// Unusable contours in lettering.
+pub(crate) const TEXT_OUTLINE: &str = "E_TEXT_OUTLINE";
 /// Builtins: a size that is not positive.
 pub(crate) const INVALID_DIMENSION: &str = "E_INVALID_DIMENSION";
 /// Builtins: a name that a later version will have.
@@ -972,6 +978,24 @@ pub static CODES: &[CodeInfo] = &[
         "surfaces are tangent",
         "Two surfaces touch without crossing, so their intersection is not well defined.",
         "Move or resize one of them so that they cross clearly or stay apart.",
+    ),
+    entry(
+        TEXT_CHARACTER,
+        "character unavailable",
+        "The font or the single-line layout does not support this character.",
+        "Use printable ASCII or precomposed Turkish letters.",
+    ),
+    entry(
+        TEXT_LENGTH,
+        "invalid label length",
+        "The label is blank or longer than 256 characters.",
+        "Give a nonblank line of at most 256 characters.",
+    ),
+    entry(
+        TEXT_OUTLINE,
+        "invalid lettering",
+        "Contours touch, cross, exceed the model extent or cannot form a profile.",
+        "Separate touching letters with a space or change the size.",
     ),
     entry(
         "E_THREAD_PROFILE",

@@ -771,6 +771,9 @@ fn explain_and_docs_print_their_pages() {
     for field in ["code", "title", "cause", "fix"] {
         assert!(page.contains(json[field].as_str().unwrap()), "{field}");
     }
+    let (status, notice, _) = folder.run(&["docs", "font-licence"]);
+    assert_eq!(status, 0);
+    assert_eq!(notice.trim_end(), mihengir::script::FONT_LICENCE.trim_end());
     let (_, sheet, _) = folder.run(&["docs", "cheat-sheet"]);
     let (_, reference, _) = folder.run(&["docs", "reference"]);
     assert_eq!(folder.run(&["docs"]).1, format!("{sheet}\n{reference}"));
