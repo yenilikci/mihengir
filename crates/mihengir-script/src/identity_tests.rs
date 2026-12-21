@@ -353,3 +353,42 @@ fn repeated_self_union_adds_constant_cache_cost() {
         writeln!(code, "u{}=u{i}+u{i}", i + 1).unwrap();
     }
 }
+
+#[test]
+fn narrow_split_keeps_both_sides_with_a_disjoint_cylinder() {
+    let make = |x: f64| {
+        fresh(&format!(
+            "a=box(10,10,2)\nb=box(10,10,2)\nc=cylinder(4,2).move(x=20)\nd=box(1,20,6).move(x={x})\npart('p',((a+b)+c)-d)"
+        ))
+    };
+    let old = make(12.);
+    let top = old.face_handle(at(&old, 2, (1., 1.))).unwrap();
+    let split = make(4.4);
+    let edited = make(-4.4);
+    let Err(FaceResolutionError::Ambiguous { candidates }) = split.resolve_face(&top) else {
+        panic!("both pieces must retain the original top")
+    };
+    assert_eq!(candidates.len(), 2);
+    for id in candidates {
+        let saved = split.face_handle(id).unwrap();
+        let found = edited.resolve_face(&saved).unwrap();
+        assert_eq!(plane(&edited, found, 2), Some((1., 1.)));
+        assert_eq!(corner(&split, id)[0] < -4., corner(&edited, found)[0] < -4.);
+    }
+}
+
+#[test]
+fn a_missing_sample_on_a_split_ring_cannot_prove_uniqueness() {
+    let make = |x: f64| {
+        fresh(&format!(
+            "a=box(10,10,2)\nb=box(10,10,2)\nc=cylinder(4,1)\nd=box(1,20,6).move(x={x})\npart('p',((a+b)-c)-d)"
+        ))
+    };
+    let old = make(12.);
+    let top = old.face_handle(at(&old, 2, (1., 1.))).unwrap();
+    let split = make(4.49);
+    assert!(matches!(
+        split.resolve_face(&top),
+        Err(FaceResolutionError::Ambiguous { .. })
+    ));
+}

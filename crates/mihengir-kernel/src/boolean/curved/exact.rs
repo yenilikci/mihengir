@@ -333,6 +333,30 @@ impl ExactSolid {
         }
     }
 
+    /// Polygon loops in boundary order, only when every edge is straight.
+    pub(super) fn polygon(&self, index: usize) -> Option<Vec<Vec<DVec3>>> {
+        self.faces[index]
+            .loops
+            .iter()
+            .map(|cycle| {
+                cycle
+                    .iter()
+                    .map(|&(id, along)| {
+                        let edge = &self.edges[id];
+                        let Curve::Line(_) = edge.curve else {
+                            return None;
+                        };
+                        Some(
+                            edge.curve
+                                .point(if along { edge.start } else { edge.end })
+                                .to_mm_dvec3(),
+                        )
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     /// A complete cylindrical wall has only two circular rims apart from seams.
     pub(super) fn band(&self, index: usize) -> Option<[DVec3; 2]> {
         let face = &self.faces[index];

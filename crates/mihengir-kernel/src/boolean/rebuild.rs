@@ -1600,14 +1600,7 @@ fn lineage(
         .iter()
         .map(|cycle| cycle.iter().map(|&i| plane.to_2d(points[i])).collect())
         .collect::<Vec<_>>();
-    crate::topo::Lineage::planar(
-        &inputs,
-        |loops| super::coverage::intersection(plane, loops, &output),
-        |point| {
-            let (inside, distance) = contains(&output, plane.to_2d(point));
-            inside && distance > tol::MEMBERSHIP_TOLERANCE.mm()
-        },
-    )
+    super::coverage::lineage(plane, &inputs, &output)
 }
 
 /// Collects the body, not yet checked: one solid per outer shell, with its

@@ -39,7 +39,7 @@ fn crossings(edges: &[Edge], x: f64) -> Vec<Edge> {
 
 // Between consecutive vertices and crossings, the vertical order of the
 // edges is constant. Each shared interval sweeps out one trapezoid.
-pub(super) fn intersection(
+fn intersection(
     plane: &CanonicalPlane,
     loops: &[&[DVec3]],
     output: &[Vec<DVec2>],
@@ -91,4 +91,19 @@ pub(super) fn intersection(
         }
     }
     patches
+}
+
+pub(super) fn lineage(
+    plane: &CanonicalPlane,
+    inputs: &[(&crate::topo::Lineage, &[Vec<DVec3>])],
+    output: &[Vec<DVec2>],
+) -> crate::topo::Lineage {
+    crate::topo::Lineage::planar(
+        inputs,
+        |loops| intersection(plane, loops, output),
+        |point| {
+            let (inside, distance) = super::planar::contains(output, plane.to_2d(point));
+            inside && distance > tol::MEMBERSHIP_TOLERANCE.mm()
+        },
+    )
 }

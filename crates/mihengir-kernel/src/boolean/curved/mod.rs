@@ -214,6 +214,34 @@ fn accept<E>(
     Ok(body)
 }
 
+// A curved face elsewhere in a body does not change polygon coverage.
+fn polygon_history(
+    result: &ExactSolid,
+    id: usize,
+    inputs: &[(&crate::topo::Lineage, usize)],
+    polygon: impl Fn(usize) -> Option<Vec<Vec<DVec3>>>,
+) -> Option<crate::topo::Lineage> {
+    let crate::geom::Surface::Plane(surface) = result.faces[id].surface else {
+        return None;
+    };
+    let plane = super::prepass::CanonicalPlane::new(surface);
+    let output = result
+        .polygon(id)?
+        .iter()
+        .map(|cycle| cycle.iter().map(|&p| plane.to_2d(p)).collect())
+        .collect::<Vec<_>>();
+    let loops = inputs
+        .iter()
+        .map(|&(_, tag)| polygon(tag))
+        .collect::<Option<Vec<_>>>()?;
+    let sources = inputs
+        .iter()
+        .zip(&loops)
+        .map(|(&(history, _), cycles)| (history, cycles.as_slice()))
+        .collect::<Vec<_>>();
+    Some(super::coverage::lineage(&plane, &sources, &output))
+}
+
 // Reconstruct ownership from the original trims. A coincident face can
 // lose every proxy triangle to the offset of the other operand.
 fn trim_lineages(
@@ -238,6 +266,11 @@ fn trim_lineages(
             .iter()
             .enumerate()
             .filter_map(|(tag, source)| {
+                let (solid, index) = input(tag);
+                let original = &solid.faces[index];
+                if original.lo.cmpgt(face.hi).any() || original.hi.cmplt(face.lo).any() {
+                    return None;
+                }
                 let reversed = op == BooleanOp::Difference && tag >= first;
                 (prepared.surfaces[source.surface] == face.surface
                     && (source.positive != reversed) != face.flipped)
@@ -248,6 +281,11 @@ fn trim_lineages(
             && only.is_whole()
         {
             (*only).clone()
+        } else if let Some(history) = polygon_history(result, id, &inputs, |tag| {
+            let (solid, index) = input(tag);
+            solid.polygon(index)
+        }) {
+            history
         } else if let Some(band) = result.band(id)
             && let Some(history) = crate::topo::Lineage::bands(&inputs, band, |tag| {
                 let (solid, index) = input(tag);

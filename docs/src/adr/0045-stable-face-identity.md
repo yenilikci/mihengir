@@ -29,7 +29,9 @@ A proxy offset can hide one of two coincident faces. For a planar result, check 
 
 For a complete cylindrical wall, intersect the axial intervals of the source and result between their circular rims. Keep the surviving interval for each contributor. A shared rim alone contributes no area. Both coincident walls contribute even if only one reaches the proxy. The rim centres move with the body.
 
-For other curved trims, project triangle centres onto the exact surface and retain interior points certified by both the input and result trim tests. A later cut must retain evidence for the source. A small surviving region can miss every sample and require a new selection. This method does not establish complete coverage of curved surfaces.
+Use polygon clipping for straight-edged planar faces even when a different face in the solid is curved. Exclude disjoint input bounds before deciding which trims are relevant.
+
+For other curved trims, project triangle centres onto the exact surface and retain interior points certified by both the input and result trim tests. A later cut must retain evidence for the source. A small surviving region can miss every sample. Keep such a candidate when checking ambiguity, but never accept it as a unique match without positive evidence. This method does not establish complete coverage of curved surfaces.
 
 ### Graph and cache
 

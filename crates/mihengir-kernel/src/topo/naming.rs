@@ -129,6 +129,7 @@ enum Support {
     Whole,
     Patches(Box<[[DVec3; 4]]>),
     Bands(Box<[[DVec3; 2]]>),
+    // An empty set remains a possible contributor but cannot prove a match.
     Points(Box<[DVec3]>),
 }
 
@@ -175,7 +176,10 @@ impl Lineage {
     }
 
     fn sources(&self) -> impl Iterator<Item = &Source> {
-        self.0.iter().map(|c| &c.source)
+        self.0
+            .iter()
+            .filter(|c| !matches!(&c.support,Support::Points(points) if points.is_empty()))
+            .map(|c| &c.source)
     }
 
     // Clip complete cylindrical walls along the output axis. The two rim
@@ -290,7 +294,6 @@ impl Lineage {
 
     fn witnesses(kept: BTreeMap<&Source, Vec<DVec3>>) -> Vec<Contribution> {
         kept.into_iter()
-            .filter(|(_, points)| !points.is_empty())
             .map(|(source, mut points)| {
                 points.sort_unstable_by_key(|p| p.to_array().map(|x| (x + 0.0).to_bits()));
                 points.dedup();
@@ -484,7 +487,7 @@ impl Body {
                 handle
                     .sources
                     .iter()
-                    .all(|source| face.lineage.sources().any(|s| s == source))
+                    .all(|source| face.lineage.0.iter().any(|c| &c.source == source))
             })
             .map(|(id, _)| id)
             .collect()
@@ -501,8 +504,16 @@ impl Body {
             candidates.retain(|&id| self.neighbours(id) == *boundary);
         }
         match candidates.as_slice() {
-            [id] => Ok(*id),
-            [] => Err(FaceResolutionError::Missing),
+            [id] if handle.sources.iter().all(|source| {
+                self.faces[id.index()]
+                    .lineage
+                    .sources()
+                    .any(|s| s == source)
+            }) =>
+            {
+                Ok(*id)
+            }
+            [] | [_] => Err(FaceResolutionError::Missing),
             _ => Err(FaceResolutionError::Ambiguous { candidates }),
         }
     }
