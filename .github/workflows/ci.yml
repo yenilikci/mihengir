@@ -73,18 +73,23 @@ jobs:
           --config 'profile.dev.package.mihengir-kernel.opt-level=0'
           nest stack recursion
 
-  # The full robustness corpus (ADR 0020). It runs only when code or build
+  # The full robustness corpus (ADRs 0020 and 0046). It runs only when code or build
   # inputs change, so documentation-only pull requests do not wait for it.
   corpus-changes:
     name: corpus changes
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - id: plan
+        run: |
+          python3 -B bench/robustness/test_shards.py
+          python3 bench/robustness/shards.py matrix >> "$GITHUB_OUTPUT"
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
@@ -110,15 +115,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # The mesh-engine corpus takes under a minute, so it shares the
-          # gate shard.
-          - shard: gate
-            filters: full_corpus more_seeds_fail_only
-          - shard: seed 1
-            filters: _seed_1_
-          - shard: seed 2
-            filters: _seed_2_
+        shard: ${{ fromJSON(needs.corpus-changes.outputs.matrix) }}
+    outputs:
+      gate_first: ${{ steps.run.outputs.gate_first }}
+      gate_second: ${{ steps.run.outputs.gate_second }}
+      seed_1_first: ${{ steps.run.outputs.seed_1_first }}
+      seed_1_second: ${{ steps.run.outputs.seed_1_second }}
+      seed_2_first: ${{ steps.run.outputs.seed_2_first }}
+      seed_2_second: ${{ steps.run.outputs.seed_2_second }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -129,12 +133,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: corpus
-      - env:
-          FILTERS: ${{ matrix.filters }}
-        # FILTERS is split into words on purpose: each is one test-name filter.
+      - id: run
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
-          read -ra filters <<< "$FILTERS"
-          cargo test --release --locked -p mihengir-bench-robustness --test corpus -- --ignored "${filters[@]}"
+          python3 bench/robustness/shards.py "$SHARD"
+          echo "$SHARD=ok" >> "$GITHUB_OUTPUT"
 
   # The one check that branch protection requires for the corpus: it passes
   # when every shard passed, or when the shards were skipped because no code
@@ -145,12 +149,15 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - env:
           CHANGES: ${{ needs.corpus-changes.result }}
+          CODE: ${{ needs.corpus-changes.outputs.code }}
           SHARDS: ${{ needs.corpus-shard.result }}
-        run: |
-          echo "changes: $CHANGES, shards: $SHARDS"
-          [ "$CHANGES" = success ] && { [ "$SHARDS" = success ] || [ "$SHARDS" = skipped ]; }
+          RESULTS: ${{ toJSON(needs.corpus-shard.outputs) }}
+        run: python3 bench/robustness/shards.py gate
 
   # Also the gate for the Starlark front-end (ADR 0023): `mihengir-wasm`
   # exports it.

@@ -14,7 +14,7 @@
 //! operations that end in a typed error. The curved corpus (ADR 0014) does
 //! the same for bodies with curved faces: a CI subset with a pinned hash and
 //! the full corpus of three seeds, ignored. CI runs the ignored tests on
-//! every change to the code, one job per seed (ADR 0020). Run them all with
+//! every change to the code, two jobs per seed (ADR 0046). Run them all with
 //!
 //! ```text
 //! cargo test --release -p mihengir-bench-robustness --test corpus -- --ignored --nocapture
@@ -110,10 +110,58 @@ fn pipeline_ci_subset_is_exact_with_the_pinned_output() {
 /// operation may end in a wrong body.
 const PIPELINE_KNOWN_ERRORS: &str = include_str!("pipeline_known_errors.txt");
 
+fn partition(total: u64, half: Option<&str>) -> Option<std::ops::Range<u64>> {
+    let cases = match half {
+        None => 0..total,
+        Some("first") => 0..total / 2,
+        Some("second") => total / 2..total,
+        _ => return None,
+    };
+    (!cases.is_empty()).then_some(cases)
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "invalid CI input must fail the corpus test"
+)]
+fn cases(total: u64) -> std::ops::Range<u64> {
+    let half = std::env::var_os("MIHENGIR_CORPUS_HALF");
+    let half = half
+        .as_ref()
+        .map(|s| s.to_str().expect("non-UTF-8 partition"));
+    partition(total, half).expect("expected first or second corpus partition")
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "malformed pinned rows must fail the corpus test"
+)]
+fn expected<'a>(known: &'a str, seed: u64, range: &std::ops::Range<u64>) -> Vec<&'a str> {
+    known
+        .lines()
+        .filter(|line| {
+            let mut fields = line.split(' ');
+            let key = fields
+                .next()
+                .and_then(|s| s.parse::<u64>().ok())
+                .expect("invalid corpus seed or index");
+            let index = fields
+                .next()
+                .and_then(|s| s.parse::<u64>().ok())
+                .expect("invalid corpus seed or index");
+            key == seed && range.contains(&index)
+        })
+        .collect()
+}
+
 /// Runs the full corpus with `seed` through the pipeline and checks it
 /// against [`PIPELINE_KNOWN_ERRORS`].
 fn pipeline_full_corpus(seed: u64) {
-    let summary = pipeline::run(seed, 0..10_000);
+    let range = cases(10_000);
+    println!("Running pipeline seed {seed} {range:?}");
+    let summary = pipeline::run(seed, range.clone());
+    assert_eq!(summary.cases, range);
+    assert_eq!(summary.runs as u64, 3 * (range.end - range.start));
     println!("seed {seed}: {summary}");
     let wrong: Vec<_> = summary
         .misses
@@ -126,10 +174,7 @@ fn pipeline_full_corpus(seed: u64) {
         .iter()
         .map(|m| format!("{seed} {} {:?}", m.index, m.op))
         .collect();
-    let known: Vec<&str> = PIPELINE_KNOWN_ERRORS
-        .lines()
-        .filter(|l| l.split(' ').next() == Some(seed.to_string().as_str()))
-        .collect();
+    let known = expected(PIPELINE_KNOWN_ERRORS, seed, &range);
     assert_eq!(found, known, "seed {seed}: the typed errors changed");
 }
 
@@ -180,7 +225,11 @@ const CURVED_CASES: u64 = 1_000;
 /// Runs the full curved corpus with `seed` and checks it against
 /// [`CURVED_KNOWN_ERRORS`].
 fn curved_full_corpus(seed: u64) {
-    let summary = curved::run(seed, 0..CURVED_CASES);
+    let range = cases(CURVED_CASES);
+    println!("Running curved seed {seed} {range:?}");
+    let summary = curved::run(seed, range.clone());
+    assert_eq!(summary.cases, range);
+    assert_eq!(summary.runs as u64, 3 * (range.end - range.start));
     println!("seed {seed}: {summary}");
     let wrong: Vec<_> = summary
         .misses
@@ -193,10 +242,7 @@ fn curved_full_corpus(seed: u64) {
         .iter()
         .map(|m| format!("{seed} {} {:?}", m.index, m.op))
         .collect();
-    let known: Vec<&str> = CURVED_KNOWN_ERRORS
-        .lines()
-        .filter(|l| l.split(' ').next() == Some(seed.to_string().as_str()))
-        .collect();
+    let known = expected(CURVED_KNOWN_ERRORS, seed, &range);
     assert_eq!(found, known, "seed {seed}: the typed errors changed");
 }
 
@@ -216,4 +262,41 @@ fn curved_seed_1_is_never_wrong_and_fails_only_the_known_operations() {
 #[ignore = "3,000 operations, about 4 min in release; see the module documentation"]
 fn curved_seed_2_is_never_wrong_and_fails_only_the_known_operations() {
     curved_full_corpus(2);
+}
+
+#[test]
+fn partitions_cover_each_case_once() {
+    for total in [10_000, CURVED_CASES] {
+        let full = partition(total, None).unwrap();
+        assert_eq!(full, 0..total);
+        let first = partition(total, Some("first")).unwrap();
+        let second = partition(total, Some("second")).unwrap();
+        assert_eq!(first, 0..total / 2);
+        assert_eq!(second, total / 2..total);
+        assert!(first.chain(second).eq(full));
+    }
+    for invalid in ["", "third", "first,first", "0"] {
+        assert!(partition(1000, Some(invalid)).is_none());
+    }
+    assert!(partition(1, Some("first")).is_none());
+}
+
+#[test]
+fn every_pinned_operation_belongs_to_one_partition() {
+    for (known, total) in [
+        (PIPELINE_KNOWN_ERRORS, 10_000),
+        (CURVED_KNOWN_ERRORS, CURVED_CASES),
+    ] {
+        let mut count = 0;
+        for seed in [SEED, 1, 2] {
+            let mut combined = Vec::new();
+            for half in ["first", "second"] {
+                let range = partition(total, Some(half)).unwrap();
+                combined.extend(expected(known, seed, &range));
+            }
+            assert_eq!(combined, expected(known, seed, &(0..total)));
+            count += combined.len();
+        }
+        assert_eq!(count, known.lines().count());
+    }
 }
