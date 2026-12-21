@@ -1793,13 +1793,6 @@ fn build(draft: &Draft, shells: &[ShellOut], prepared: &Prepared) -> Result<Body
                     origins[&r],
                 )
                 .map_err(Defect::Build)?;
-            b.inherit(
-                face,
-                crate::topo::Lineage::merge(
-                    &prepared.lineages,
-                    region.pieces.iter().map(|p| p.tag),
-                ),
-            );
             for cycle in &region.loops {
                 let mut coedges = Vec::with_capacity(cycle.len());
                 for &(e, along) in cycle {

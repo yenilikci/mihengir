@@ -116,7 +116,7 @@ struct Source {
     path: Vec<Step>,
 }
 
-// On a merged plane each source owns only its surviving part of the face.
+// Each source owns only its surviving part of a merged face.
 // A curved trim can retain only points certified inside every intermediate face.
 #[derive(Clone, Debug, PartialEq)]
 struct Contribution {
@@ -128,6 +128,7 @@ struct Contribution {
 enum Support {
     Whole,
     Patches(Box<[[DVec3; 4]]>),
+    Bands(Box<[[DVec3; 2]]>),
     Points(Box<[DVec3]>),
 }
 
@@ -150,6 +151,13 @@ fn inside_patch(patch: &[DVec3; 4], point: DVec3) -> bool {
         })
 }
 
+// The same patch can arrive through both branches of a shared graph.
+fn unique<const N: usize>(mut regions: Vec<[DVec3; N]>) -> Box<[[DVec3; N]]> {
+    regions.sort_unstable_by_key(|r| r.map(|p| p.to_array().map(|x| (x + 0.0).to_bits())));
+    regions.dedup();
+    regions.into_boxed_slice()
+}
+
 impl Lineage {
     pub(super) fn new(origin: FaceOrigin) -> Self {
         Self(Arc::from([Self::whole(Source {
@@ -170,16 +178,46 @@ impl Lineage {
         self.0.iter().map(|c| &c.source)
     }
 
-    pub(crate) fn merge(sources: &[Self], tags: impl Iterator<Item = u32>) -> Self {
-        let distinct = tags.collect::<BTreeSet<_>>();
-        if let Some(&tag) = distinct.first().filter(|_| distinct.len() == 1) {
-            return sources[tag as usize].clone();
+    // Clip complete cylindrical walls along the output axis. The two rim
+    // centres move with the body, even when its axis is reversed.
+    pub(crate) fn bands(
+        inputs: &[(&Self, usize)],
+        [start, end]: [DVec3; 2],
+        rims: impl Fn(usize) -> Option<[DVec3; 2]>,
+    ) -> Option<Self> {
+        let axis = (end - start).try_normalize()?;
+        let length = start.distance(end);
+        let mut areas = BTreeMap::<&Source, Vec<_>>::new();
+        for &(lineage, tag) in inputs {
+            let whole = rims(tag)?;
+            for c in lineage.0.iter() {
+                let bands = match &c.support {
+                    Support::Whole => std::slice::from_ref(&whole),
+                    Support::Bands(bands) => bands.as_ref(),
+                    _ => return None,
+                };
+                for band in bands {
+                    let [a, b] = band.map(|p| (p - start).dot(axis));
+                    let low = a.min(b).max(0.);
+                    let high = a.max(b).min(length);
+                    if high - low > crate::tol::CLOSED_FORM_ACCURACY.mm() {
+                        areas
+                            .entry(&c.source)
+                            .or_default()
+                            .push([start + axis * low, start + axis * high]);
+                    }
+                }
+            }
         }
-        let unique = distinct
-            .into_iter()
-            .flat_map(|tag| sources[tag as usize].sources())
-            .collect::<BTreeSet<_>>();
-        Self(unique.into_iter().cloned().map(Self::whole).collect())
+        Some(Self(
+            areas
+                .into_iter()
+                .map(|(source, bands)| Contribution {
+                    source: source.clone(),
+                    support: Support::Bands(unique(bands)),
+                })
+                .collect(),
+        ))
     }
 
     pub(crate) fn planar(
@@ -193,7 +231,7 @@ impl Lineage {
             return (*only).clone();
         }
         let mut areas = BTreeMap::<&Source, Vec<_>>::new();
-        let mut kept = Vec::new();
+        let mut kept = BTreeMap::new();
         for &(lineage, loops) in inputs {
             for c in lineage.0.iter() {
                 let area = areas.entry(&c.source).or_default();
@@ -206,6 +244,8 @@ impl Lineage {
                             area.extend(clip(&[patch]));
                         }
                     }
+                    // A cylindrical wall cannot certify a planar selection.
+                    Support::Bands(_) => return Self(Arc::default()),
                     Support::Points(points) => Self::keep(
                         &mut kept,
                         &c.source,
@@ -216,20 +256,21 @@ impl Lineage {
         }
         areas.retain(|_, patches| !patches.is_empty());
         let single = areas.len() == 1 && kept.is_empty();
+        let mut kept = Self::witnesses(kept);
         kept.extend(areas.into_iter().map(|(source, patches)| {
             if single {
                 Self::whole(source.clone())
             } else {
                 Contribution {
                     source: source.clone(),
-                    support: Support::Patches(patches.into_boxed_slice()),
+                    support: Support::Patches(unique(patches)),
                 }
             }
         }));
         Self(kept.into())
     }
 
-    fn is_whole(&self) -> bool {
+    pub(crate) fn is_whole(&self) -> bool {
         matches!(
             &*self.0,
             [Contribution {
@@ -239,14 +280,26 @@ impl Lineage {
         )
     }
 
-    fn keep(kept: &mut Vec<Contribution>, source: &Source, points: impl Iterator<Item = DVec3>) {
-        let points = points.collect::<Box<[_]>>();
-        if !points.is_empty() {
-            kept.push(Contribution {
-                source: source.clone(),
-                support: Support::Points(points),
-            });
-        }
+    fn keep<'a>(
+        kept: &mut BTreeMap<&'a Source, Vec<DVec3>>,
+        source: &'a Source,
+        points: impl Iterator<Item = DVec3>,
+    ) {
+        kept.entry(source).or_default().extend(points);
+    }
+
+    fn witnesses(kept: BTreeMap<&Source, Vec<DVec3>>) -> Vec<Contribution> {
+        kept.into_iter()
+            .filter(|(_, points)| !points.is_empty())
+            .map(|(source, mut points)| {
+                points.sort_unstable_by_key(|p| p.to_array().map(|x| (x + 0.0).to_bits()));
+                points.dedup();
+                Contribution {
+                    source: source.clone(),
+                    support: Support::Points(points.into_boxed_slice()),
+                }
+            })
+            .collect()
     }
 
     pub(crate) fn trimmed(
@@ -254,12 +307,7 @@ impl Lineage {
         samples: &[DVec3],
         holds: impl Fn(usize, DVec3) -> bool,
     ) -> Self {
-        if let [(only, _)] = inputs
-            && only.is_whole()
-        {
-            return (*only).clone();
-        }
-        let mut kept = Vec::new();
+        let mut kept = BTreeMap::new();
         for &(lineage, index) in inputs {
             for c in lineage.0.iter() {
                 let inside = |p: &DVec3| holds(index, *p);
@@ -269,6 +317,15 @@ impl Lineage {
                     }
                     Support::Points(points) => {
                         Self::keep(&mut kept, &c.source, points.iter().copied().filter(inside));
+                    }
+                    Support::Bands(bands) => {
+                        let covered = samples.iter().copied().filter(|p| {
+                            bands.iter().any(|&[a, b]| {
+                                let axis = b - a;
+                                (*p - a).dot(axis) > 0. && (*p - b).dot(axis) < 0.
+                            })
+                        });
+                        Self::keep(&mut kept, &c.source, covered.filter(inside));
                     }
                     Support::Patches(patches) => {
                         let points = patches.iter().flat_map(|patch| {
@@ -285,7 +342,7 @@ impl Lineage {
                 }
             }
         }
-        Self(kept.into())
+        Self(Self::witnesses(kept).into())
     }
 
     pub(super) fn map_points(&mut self, map: impl Fn(Point3) -> Point3) {
@@ -296,6 +353,7 @@ impl Lineage {
             let points = match &mut c.support {
                 Support::Whole => continue,
                 Support::Patches(patches) => patches.as_flattened_mut(),
+                Support::Bands(bands) => bands.as_flattened_mut(),
                 Support::Points(points) => points,
             };
             for point in points {
@@ -338,6 +396,7 @@ impl Lineage {
                 88 + Self::STEP_BYTES * s.source.path.len() as u64
                     + match &s.support {
                         Support::Whole => 0,
+                        Support::Bands(bands) => 48 * bands.len() as u64,
                         Support::Points(points) => 24 * points.len() as u64,
                         Support::Patches(patches) => 96 * patches.len() as u64,
                     }

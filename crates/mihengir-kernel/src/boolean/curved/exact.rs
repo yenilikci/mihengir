@@ -333,6 +333,25 @@ impl ExactSolid {
         }
     }
 
+    /// A complete cylindrical wall has only two circular rims apart from seams.
+    pub(super) fn band(&self, index: usize) -> Option<[DVec3; 2]> {
+        let face = &self.faces[index];
+        let Surface::Cylinder(_) = face.surface else {
+            return None;
+        };
+        let mut rims = face
+            .loops
+            .iter()
+            .flatten()
+            .filter(|(e, _)| !face.seams.contains(e));
+        let centre = |e: usize| match &self.edges[e].curve {
+            Curve::Circle(circle) => Some(circle.frame().origin().to_mm_dvec3()),
+            _ => None,
+        };
+        let ends = [centre(rims.next()?.0)?, centre(rims.next()?.0)?];
+        rims.next().is_none().then_some(ends)
+    }
+
     /// Whether `p`, a point on the surface of the `face`-th face, lies inside
     /// the face: `None` if it lies within the membership tolerance of an edge,
     /// or the face's loops do not tell.

@@ -214,8 +214,8 @@ fn accept<E>(
     Ok(body)
 }
 
-// For planar faces with curved trims a triangle can propose a witness.
-// Only the exact trims of both input and output can certify it.
+// Reconstruct ownership from the original trims. A coincident face can
+// lose every proxy triangle to the offset of the other operand.
 fn trim_lineages(
     body: &mut Body,
     result: &ExactSolid,
@@ -224,23 +224,15 @@ fn trim_lineages(
     op: BooleanOp,
 ) {
     let first = prepared.solids[0].faces.len();
-    let mut samples = vec![Vec::new(); result.faces.len()];
-    for (corners, tag) in mesh.triangles().iter().zip(mesh.tags()) {
-        let id = tag.get() as usize;
-        if matches!(result.faces[id].surface, crate::geom::Surface::Plane(_)) {
-            samples[id].push(
-                corners
-                    .iter()
-                    .map(|&i| mesh.positions()[i as usize].to_mm_dvec3())
-                    .sum::<DVec3>()
-                    / 3.0,
-            );
+    let input = |tag: usize| {
+        if tag < first {
+            (&prepared.solids[0], tag)
+        } else {
+            (&prepared.solids[1], tag - first)
         }
-    }
+    };
+    let triangles = verify::group(mesh, result.faces.len());
     for (id, face) in result.faces.iter().enumerate() {
-        if !matches!(face.surface, crate::geom::Surface::Plane(_)) {
-            continue;
-        }
         let inputs = prepared
             .sources
             .iter()
@@ -252,15 +244,27 @@ fn trim_lineages(
                     .then_some((&prepared.lineages[tag], tag))
             })
             .collect::<Vec<_>>();
-        let history = crate::topo::Lineage::trimmed(&inputs, &samples[id], |tag, p| {
-            let (operand, index) = if tag < first {
-                (0, tag)
-            } else {
-                (1, tag - first)
-            };
-            prepared.solids[operand].face_holds(index, p) == Some(true)
-                && result.face_holds(id, p) == Some(true)
-        });
+        let history = if let [(only, _)] = inputs.as_slice()
+            && only.is_whole()
+        {
+            (*only).clone()
+        } else if let Some(band) = result.band(id)
+            && let Some(history) = crate::topo::Lineage::bands(&inputs, band, |tag| {
+                let (solid, index) = input(tag);
+                solid.band(index)
+            })
+        {
+            history
+        } else {
+            let samples = triangles[id]
+                .iter()
+                .filter_map(|&t| verify::on_face(result, id, mesh, t).map(|(p, _)| p))
+                .collect::<Vec<_>>();
+            crate::topo::Lineage::trimmed(&inputs, &samples, |tag, p| {
+                let (solid, index) = input(tag);
+                solid.face_holds(index, p) == Some(true) && result.face_holds(id, p) == Some(true)
+            })
+        };
         body.set_lineage(id, history);
     }
 }

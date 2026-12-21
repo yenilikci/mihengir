@@ -278,3 +278,78 @@ fn a_round_cut_cannot_transfer_a_removed_source_to_its_neighbour() {
     let new = make(0, 0);
     check_top_sources(&old, &new, |x| x < 0.);
 }
+
+fn cylinder_sides(body: &Body) -> impl Iterator<Item = (FaceId, f64)> + '_ {
+    body.faces().filter_map(|(id, face)| {
+        let Surface::Cylinder(_) = body.surfaces().get(face.surface()).unwrap() else {
+            return None;
+        };
+        // Coaxial walls can share the same surface frame.
+        Some((id, corner(body, id)[2]))
+    })
+}
+
+#[test]
+fn a_cut_after_joining_cylinders_keeps_only_the_surviving_wall() {
+    let make = |x, y| {
+        fresh(&format!(
+            "a=cylinder(3,2)\nb=cylinder(3,2).move(z={x})\nc=box(10,10,6).move(z={y})\npart('p',(a+b)-c)"
+        ))
+    };
+    let old = make(8, -10);
+    let new = make(3, -1);
+    let [(wall, _)] = cylinder_sides(&new).collect::<Vec<_>>()[..] else {
+        panic!("expected one surviving wall")
+    };
+    let mut outcomes = Vec::new();
+    for (id, z) in cylinder_sides(&old) {
+        let saved = old.face_handle(id).unwrap();
+        assert!([-1.5, 6.5].contains(&z));
+        let gone = z < 0.;
+        let want = if gone {
+            Err(FaceResolutionError::Missing)
+        } else {
+            Ok(wall)
+        };
+        assert_eq!(new.resolve_face(&saved), want);
+        outcomes.push(gone);
+    }
+    outcomes.sort_unstable();
+    assert_eq!(outcomes, [false, true]);
+}
+
+#[test]
+fn coincident_cylinders_keep_both_wall_sources_in_either_order() {
+    let part = |expr| {
+        fresh(&format!(
+            "a=cylinder(3,2)\nb=cylinder(3,2)\npart('p',{expr})"
+        ))
+    };
+    let wall = |body: &Body| cylinder_sides(body).next().unwrap().0;
+    let forward = part("a+b");
+    let reverse = part("b+a");
+    for original in [part("a"), part("b"), forward.clone(), reverse.clone()] {
+        let saved = original.face_handle(wall(&original)).unwrap();
+        for edited in [&forward, &reverse] {
+            assert_eq!(edited.resolve_face(&saved), Ok(wall(edited)));
+        }
+    }
+}
+
+#[test]
+fn repeated_self_union_adds_constant_cache_cost() {
+    use std::fmt::Write;
+    let mut code = String::from("a=box(4,4,2)\nb=box(4,4,2)\nu0=a+b\n");
+    let mut cache = Evaluator::default();
+    let mut first = None;
+    for i in 0..=20 {
+        let before = cache.cached_bytes().get();
+        let body = build(&mut cache, &format!("{code}part('p',u{i})"));
+        assert_eq!(body.faces().count(), 6);
+        if i > 0 {
+            let cost = cache.cached_bytes().get() - before;
+            assert_eq!(cost, *first.get_or_insert(cost), "union {i}");
+        }
+        writeln!(code, "u{}=u{i}+u{i}", i + 1).unwrap();
+    }
+}
