@@ -169,7 +169,7 @@ fn accept<E>(
 ) -> Result<Body, Halt<Rejection, E>> {
     let rebuilt = rebuild::rebuild(output, prepared, op, work)
         .map_err(|halt| halt.map_failed(Rejection::Reconstruction))?;
-    let body = rebuilt
+    let mut body = rebuilt
         .body
         .build_within(work)
         .map_err(|halt| halt.map_failed(Rejection::Validity))?;
@@ -210,7 +210,101 @@ fn accept<E>(
     let membership = verify::verify(op, &solids, work)?;
     attempt.samples = membership.samples;
     attempt.undecided_sites = membership.undecided;
+    trim_lineages(&mut body, &result, &mesh, prepared, op);
     Ok(body)
+}
+
+// A curved face elsewhere in a body does not change polygon coverage.
+fn polygon_history(
+    result: &ExactSolid,
+    id: usize,
+    inputs: &[(&crate::topo::Lineage, usize)],
+    polygon: impl Fn(usize) -> Option<Vec<Vec<DVec3>>>,
+) -> Option<crate::topo::Lineage> {
+    let crate::geom::Surface::Plane(surface) = result.faces[id].surface else {
+        return None;
+    };
+    let plane = super::prepass::CanonicalPlane::new(surface);
+    let output = result
+        .polygon(id)?
+        .iter()
+        .map(|cycle| cycle.iter().map(|&p| plane.to_2d(p)).collect())
+        .collect::<Vec<_>>();
+    let loops = inputs
+        .iter()
+        .map(|&(_, tag)| polygon(tag))
+        .collect::<Option<Vec<_>>>()?;
+    let sources = inputs
+        .iter()
+        .zip(&loops)
+        .map(|(&(history, _), cycles)| (history, cycles.as_slice()))
+        .collect::<Vec<_>>();
+    Some(super::coverage::lineage(&plane, &sources, &output))
+}
+
+// Reconstruct ownership from the original trims. A coincident face can
+// lose every proxy triangle to the offset of the other operand.
+fn trim_lineages(
+    body: &mut Body,
+    result: &ExactSolid,
+    mesh: &TriMesh,
+    prepared: &Prepared,
+    op: BooleanOp,
+) {
+    let first = prepared.solids[0].faces.len();
+    let input = |tag: usize| {
+        if tag < first {
+            (&prepared.solids[0], tag)
+        } else {
+            (&prepared.solids[1], tag - first)
+        }
+    };
+    let triangles = verify::group(mesh, result.faces.len());
+    for (id, face) in result.faces.iter().enumerate() {
+        let inputs = prepared
+            .sources
+            .iter()
+            .enumerate()
+            .filter_map(|(tag, source)| {
+                let (solid, index) = input(tag);
+                let original = &solid.faces[index];
+                if original.lo.cmpgt(face.hi).any() || original.hi.cmplt(face.lo).any() {
+                    return None;
+                }
+                let reversed = op == BooleanOp::Difference && tag >= first;
+                (prepared.surfaces[source.surface] == face.surface
+                    && (source.positive != reversed) != face.flipped)
+                    .then_some((&prepared.lineages[tag], tag))
+            })
+            .collect::<Vec<_>>();
+        let history = if let [(only, _)] = inputs.as_slice()
+            && only.is_whole()
+        {
+            (*only).clone()
+        } else if let Some(history) = polygon_history(result, id, &inputs, |tag| {
+            let (solid, index) = input(tag);
+            solid.polygon(index)
+        }) {
+            history
+        } else if let Some(band) = result.band(id)
+            && let Some(history) = crate::topo::Lineage::bands(&inputs, band, |tag| {
+                let (solid, index) = input(tag);
+                solid.band(index)
+            })
+        {
+            history
+        } else {
+            let samples = triangles[id]
+                .iter()
+                .filter_map(|&t| verify::on_face(result, id, mesh, t).map(|(p, _)| p))
+                .collect::<Vec<_>>();
+            crate::topo::Lineage::trimmed(&inputs, &samples, |tag, p| {
+                let (solid, index) = input(tag);
+                solid.face_holds(index, p) == Some(true) && result.face_holds(id, p) == Some(true)
+            })
+        };
+        body.set_lineage(id, history);
+    }
 }
 
 /// `body` as an exact solid, each face boxed by its triangles in `mesh`

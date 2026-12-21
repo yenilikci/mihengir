@@ -43,6 +43,7 @@ pub(super) struct Prepared {
     pub surfaces: Vec<Surface>,
     /// The source of each tag: the first operand's faces, then the second's.
     pub sources: Vec<Source>,
+    pub lineages: Vec<crate::topo::Lineage>,
     /// Both operands as exact solids.
     pub solids: [ExactSolid; 2],
     /// Both operands' unmoved proxies, tagged by face, for sampling.
@@ -132,6 +133,7 @@ pub(super) fn prepare<E>(
     let mut surfaces: Vec<Surface> = Vec::new();
     let mut planes: Vec<Option<CanonicalPlane>> = Vec::new();
     let mut sources = Vec::new();
+    let mut lineages = Vec::new();
     for &(operand, body) in &bodies {
         for (id, face) in body.faces() {
             let surface = body
@@ -139,6 +141,7 @@ pub(super) fn prepare<E>(
                 .get(face.surface())
                 .ok_or(BooleanError::Untraceable { operand, face: id })?;
             let (index, sense) = intern(&mut surfaces, &mut planes, surface, lo, hi);
+            lineages.push(face.lineage.clone());
             sources.push(Source {
                 operand,
                 surface: index,
@@ -218,6 +221,7 @@ pub(super) fn prepare<E>(
     let mut prepared = Prepared {
         surfaces,
         sources,
+        lineages,
         solids,
         tessellations: [a.clone(), b.clone()],
         inherited,

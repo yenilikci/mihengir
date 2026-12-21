@@ -67,6 +67,7 @@ pub(super) struct Prepared {
     pub planes: Vec<CanonicalPlane>,
     /// The source of each tag: the first operand's faces, then the second's.
     pub sources: Vec<Source>,
+    pub lineages: Vec<crate::topo::Lineage>,
     /// Both operands as polygons, faces in id order.
     pub solids: [PlanarSolid; 2],
     /// Both proxies; the second carries the offset.
@@ -120,12 +121,14 @@ pub(super) fn prepare<E>(
     let hi = solids[0].hi.max(solids[1].hi);
     let mut planes: Vec<CanonicalPlane> = Vec::new();
     let mut sources = Vec::new();
+    let mut lineages = Vec::new();
     for (operand, body) in [(Operand::First, first), (Operand::Second, second)] {
         for (id, face) in body.faces() {
             let Some(Surface::Plane(plane)) = body.surfaces().get(face.surface()) else {
                 continue;
             };
             let (index, sense) = intern(&mut planes, plane, lo, hi);
+            lineages.push(face.lineage.clone());
             sources.push(Source {
                 operand,
                 face: id,
@@ -153,6 +156,7 @@ pub(super) fn prepare<E>(
     let mut prepared = Prepared {
         planes,
         sources,
+        lineages,
         solids,
         proxies: [a, TriMesh::empty()],
         offset_faces: 0,

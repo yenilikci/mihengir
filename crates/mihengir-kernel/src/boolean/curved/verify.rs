@@ -130,7 +130,7 @@ fn undecided(mesh: &TriMesh, list: &[usize]) -> Rejection {
 }
 
 /// The triangles of each face, by tag.
-fn group(mesh: &TriMesh, faces: usize) -> Vec<Vec<usize>> {
+pub(super) fn group(mesh: &TriMesh, faces: usize) -> Vec<Vec<usize>> {
     let mut by_face = vec![Vec::new(); faces];
     for (t, tag) in mesh.tags().iter().enumerate() {
         if let Some(list) = by_face.get_mut(tag.get() as usize) {
@@ -142,7 +142,12 @@ fn group(mesh: &TriMesh, faces: usize) -> Vec<Vec<usize>> {
 
 /// The centre of triangle `t` on face `face`'s exact surface, with the
 /// face's outward unit normal there.
-fn on_face(solid: &ExactSolid, face: usize, mesh: &TriMesh, t: usize) -> Option<(DVec3, DVec3)> {
+pub(super) fn on_face(
+    solid: &ExactSolid,
+    face: usize,
+    mesh: &TriMesh,
+    t: usize,
+) -> Option<(DVec3, DVec3)> {
     let [a, b, c] = mesh.triangles()[t].map(|i| mesh.positions()[i as usize].to_mm_dvec3());
     let centre = (a + b + c) / 3.0;
     let exact = &solid.faces[face];

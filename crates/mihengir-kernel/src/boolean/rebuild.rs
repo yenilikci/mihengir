@@ -375,7 +375,7 @@ pub(super) fn rebuild(
     let separated_vertices = separate(&mut pieces, &mut points, prepared);
     pieces.retain(|piece| !piece.loops.is_empty());
     let (shells, dropped) = assemble(&pieces, &points, prepared)?;
-    let body = build(&shells, &points, prepared)?;
+    let body = build(&shells, &points, prepared, op)?;
     Ok(Rebuilt {
         body,
         merged_vertices,
@@ -1572,12 +1572,44 @@ fn origins(
     Ok(result)
 }
 
+// The offset can hide an entire coincident operand from the proxy tags.
+// Use the original polygons on the oriented result plane.
+fn lineage(
+    piece: &Piece,
+    points: &[DVec3],
+    prepared: &Prepared,
+    op: BooleanOp,
+) -> crate::topo::Lineage {
+    let inputs = prepared
+        .sources
+        .iter()
+        .zip(&prepared.lineages)
+        .filter_map(|(source, history)| {
+            let second = source.operand == Operand::Second;
+            let reversed = op == BooleanOp::Difference && second;
+            if source.plane != piece.plane || (source.positive != reversed) != piece.positive {
+                return None;
+            }
+            let polygon = &prepared.solids[usize::from(second)].faces[source.face.get() as usize];
+            Some((history, polygon.loops.as_slice()))
+        })
+        .collect::<Vec<_>>();
+    let plane = &prepared.planes[piece.plane];
+    let output = piece
+        .loops
+        .iter()
+        .map(|cycle| cycle.iter().map(|&i| plane.to_2d(points[i])).collect())
+        .collect::<Vec<_>>();
+    super::coverage::lineage(plane, &inputs, &output)
+}
+
 /// Collects the body, not yet checked: one solid per outer shell, with its
 /// voids.
 fn build(
     shells: &[ShellOut],
     points: &[DVec3],
     prepared: &Prepared,
+    op: BooleanOp,
 ) -> Result<BodyBuilder, Defect> {
     let origins = origins(shells, points, prepared)?;
     let mut b = BodyBuilder::new();
@@ -1611,6 +1643,7 @@ fn build(
                     origins[s][p],
                 )
                 .map_err(Defect::Build)?;
+            b.inherit(face, lineage(piece, points, prepared, op));
             for cycle in &piece.loops {
                 let mut coedges = Vec::with_capacity(cycle.len());
                 for k in 0..cycle.len() {

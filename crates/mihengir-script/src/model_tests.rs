@@ -219,7 +219,7 @@ fn a_list_is_united_in_a_balanced_tree() {
     for (key, operation) in evaluation.graph.nodes() {
         let own = match operation {
             Operation::Boolean { first, second, .. } => 1 + depth[first].max(depth[second]),
-            Operation::Transform { input, .. } => depth[input],
+            Operation::Transform { input, .. } | Operation::Place { input, .. } => depth[input],
             _ => 0,
         };
         depth.insert(key, own);
@@ -257,7 +257,7 @@ fn solids_turn_and_move() {
                 .graph
                 .nodes()
                 .find_map(|(_, operation)| match operation {
-                    Operation::Transform { transform, .. } => Some(transform.to_rows()),
+                    Operation::Place { transform, .. } => Some(transform.to_rows()),
                     _ => None,
                 })
                 .unwrap();

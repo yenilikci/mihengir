@@ -110,6 +110,7 @@ pub struct Face {
     pub(super) sense: Sense,
     pub(super) loops: Vec<LoopId>,
     pub(super) origin: FaceOrigin,
+    pub(crate) lineage: super::Lineage,
 }
 
 impl Face {
@@ -327,11 +328,15 @@ impl Body {
     /// measurement sat within rounding of a tolerance.
     #[must_use]
     pub fn transformed(&self, transform: RigidTransform) -> Self {
+        let mut faces = self.faces.clone();
+        for face in &mut faces {
+            face.lineage.map_points(|p| transform.transform_point(p));
+        }
         Self {
             surfaces: self.surfaces.transformed(transform),
             solids: self.solids.clone(),
             shells: self.shells.clone(),
-            faces: self.faces.clone(),
+            faces,
             loops: self.loops.clone(),
             coedges: self.coedges.clone(),
             edges: self
@@ -365,11 +370,15 @@ impl Body {
     /// body; only the sign of a zero can differ. The image of a body that passes [`check`](Self::check) passes it.
     #[must_use]
     pub fn mirrored(&self) -> Self {
+        let mut faces = self.faces.clone();
+        for face in &mut faces {
+            face.lineage.map_points(Point3::mirrored);
+        }
         Self {
             surfaces: self.surfaces.mirrored(),
             solids: self.solids.clone(),
             shells: self.shells.clone(),
-            faces: self.faces.clone(),
+            faces,
             loops: self
                 .loops
                 .iter()
@@ -438,7 +447,18 @@ impl Body {
                 .and_then(|first| first.checked_add(origin.ordinal))
                 .ok_or(TopoError::OrdinalsExhausted)?;
         }
+        if index != 0 {
+            for face in &mut copy.faces {
+                face.lineage.copy(index);
+            }
+        }
         Ok(copy)
+    }
+
+    pub(crate) fn record_placement(&mut self, site: super::FeatureId) {
+        for face in &mut self.faces {
+            face.lineage.place(site);
+        }
     }
 
     /// The vertices `coedge` runs from and to.

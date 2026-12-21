@@ -214,7 +214,7 @@ pub(crate) struct State {
     failed: BTreeSet<NodeKey>,
     /// Where the opening parentheses of the source are.
     parentheses: Vec<usize>,
-    /// How often each call site has made a primitive.
+    /// How often each call site has made a primitive or placement.
     sites: BTreeMap<Vec<usize>, u64>,
 }
 
@@ -420,10 +420,10 @@ impl Model {
         Ok(level.first().copied())
     }
 
-    /// The feature id for a primitive made at `site`: where each call starts,
+    /// The feature id for a primitive or placement made at `site`: where each call starts,
     /// from the script down to the builtin.
     ///
-    /// It is a hash of that chain and of how many primitives the same chain
+    /// It is a hash of that chain and of how many features the same chain
     /// has made before. A call counts as the number of opening parentheses
     /// before it, which tells calls apart and does not change when a number
     /// in the script gets longer. So the id depends on a value only if that

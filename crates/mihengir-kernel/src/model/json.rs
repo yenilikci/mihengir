@@ -101,7 +101,7 @@ impl<'de> Visitor<'de> for Fields {
             }
             let field = match name.as_str() {
                 "op" => Field::Text(map.next_value()?),
-                "feature" | "input" | "index" | "turns" | "first" | "second" => {
+                "site" | "feature" | "input" | "index" | "turns" | "first" | "second" => {
                     Field::Count(map.next_value()?)
                 }
                 "matrix" => Field::Matrix(map.next_value()?),
@@ -282,6 +282,11 @@ enum Node {
         input: usize,
         matrix: [[f64; 4]; 3],
     },
+    Place {
+        input: usize,
+        site: u64,
+        matrix: [[f64; 4]; 3],
+    },
     Mirror {
         input: usize,
     },
@@ -327,7 +332,7 @@ impl Graph {
     /// ```
     ///
     /// The operations are `cuboid`, `cylinder`, `cone`, `sphere`, `torus`, `thread`,
-    /// `extrude`, `revolve`, `sweep`, `loft`, `transform`, `mirror`, `copy`, `union`,
+    /// `extrude`, `revolve`, `sweep`, `loft`, `transform`, `place`, `mirror`, `copy`, `union`,
     /// `difference` and `intersection`, with the fields of [`Operation`]; `matrix` is [`RigidTransform::to_rows`].
     /// Lengths are in millimetres and angles in radians. `input`, `first` and `second` are
     /// positions in `nodes`, from zero, of earlier nodes. Node *i* of the
@@ -535,6 +540,15 @@ impl Node {
                 input: position(input),
                 matrix: transform.to_rows(),
             },
+            Operation::Place {
+                input,
+                site,
+                transform,
+            } => Self::Place {
+                input: position(input),
+                site: site.get(),
+                matrix: transform.to_rows(),
+            },
             Operation::Mirror { input } => Self::Mirror {
                 input: position(input),
             },
@@ -675,6 +689,15 @@ impl Node {
             },
             Self::Transform { input, matrix } => Operation::Transform {
                 input: key(input)?,
+                transform: RigidTransform::from_rows(matrix)?,
+            },
+            Self::Place {
+                input,
+                site,
+                matrix,
+            } => Operation::Place {
+                input: key(input)?,
+                site: FeatureId::new(site),
                 transform: RigidTransform::from_rows(matrix)?,
             },
             Self::Mirror { input } => Operation::Mirror { input: key(input)? },

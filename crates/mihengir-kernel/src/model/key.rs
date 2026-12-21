@@ -42,6 +42,7 @@ const DOMAIN: &[u8; 13] = b"mihengir node";
 /// | 19 | sweep | feature, radius, path, sketch |
 /// | 20 | loft | feature, the number of sections, and the height and the sketch of each |
 /// | 21 | thread | feature, major diameter, pitch, radial depth, whole turns as a `u64` |
+/// | 22 | place | input, site (feature id), the 3 × 4 matrix by rows |
 /// | 32 | union | first, second |
 /// | 33 | difference | first, second |
 /// | 34 | intersection | first, second |
@@ -182,6 +183,16 @@ impl NodeKey {
             }
             Operation::Transform { input, transform } => {
                 encoder.tag(16).bytes(&input.0);
+                for value in transform.to_rows().as_flattened() {
+                    encoder.bytes(&value.to_le_bytes());
+                }
+            }
+            Operation::Place {
+                input,
+                site,
+                transform,
+            } => {
+                encoder.tag(22).bytes(&input.0).feature(site);
                 for value in transform.to_rows().as_flattened() {
                     encoder.bytes(&value.to_le_bytes());
                 }
@@ -417,6 +428,11 @@ mod tests {
             depth: mm(0.1),
             turns: 2,
         });
+        all.push(Operation::Place {
+            input: first,
+            site: feature,
+            transform: RigidTransform::translation(Vector3::from_mm(1.0, 2.0, 3.0)),
+        });
         all
     }
 
@@ -514,6 +530,13 @@ mod tests {
                 ],
             ),
             documented(21, &[&feature, &three, &one, &tenth, &2_u64.to_le_bytes()]),
+            documented(
+                22,
+                &[
+                    &a, &feature, &one, &zero, &zero, &one, &zero, &one, &zero, &two, &zero, &zero,
+                    &one, &three,
+                ],
+            ),
         ];
         assert_eq!(keys, expected);
     }

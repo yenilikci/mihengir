@@ -96,7 +96,8 @@ pub use body::{
     Solid, SolidId, Vertex, VertexId,
 };
 pub use builder::BodyBuilder;
-pub use naming::{FaceOrigin, FeatureId, Role};
+pub(crate) use naming::Lineage;
+pub use naming::{FaceHandle, FaceOrigin, FaceResolutionError, FeatureId, Role};
 
 use crate::geom::{GeomError, SurfaceId};
 use crate::math::{Length, Volume};

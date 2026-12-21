@@ -163,10 +163,15 @@ impl BodyBuilder {
             sense: interned.sense.then(sense),
             loops: Vec::new(),
             origin,
+            lineage: super::Lineage::new(origin),
         };
         let id = push(&mut self.body.faces, face).map(FaceId)?;
         self.body.shells[shell.index()].faces.push(id);
         Ok(id)
+    }
+
+    pub(crate) fn inherit(&mut self, face: FaceId, lineage: super::Lineage) {
+        self.body.faces[face.index()].lineage = lineage;
     }
 
     /// Adds a loop to `face`, running through `coedges` in order: each an

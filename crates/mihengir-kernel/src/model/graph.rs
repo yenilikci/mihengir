@@ -135,6 +135,16 @@ pub enum Operation {
         /// The motion.
         transform: RigidTransform,
     },
+    /// A rigid placement with an identity that survives a change of matrix.
+    /// Reuse the site for members of a pattern followed by distinct copies.
+    Place {
+        /// The node to place.
+        input: NodeKey,
+        /// Stable id of this placement site, independent of the input feature.
+        site: FeatureId,
+        /// The motion.
+        transform: RigidTransform,
+    },
     /// [`Body::mirrored`](crate::topo::Body::mirrored): the mirror image at
     /// the plane x = 0. With a [`Transform`](Self::Transform) after it, the
     /// image at any plane.
@@ -165,9 +175,10 @@ impl Operation {
     /// The keys of the nodes this one is computed from, in order.
     pub fn inputs(&self) -> impl Iterator<Item = NodeKey> + use<> {
         match *self {
-            Self::Transform { input, .. } | Self::Mirror { input } | Self::Copy { input, .. } => {
-                [Some(input), None]
-            }
+            Self::Transform { input, .. }
+            | Self::Place { input, .. }
+            | Self::Mirror { input }
+            | Self::Copy { input, .. } => [Some(input), None],
             Self::Boolean { first, second, .. } => [Some(first), Some(second)],
             _ => [None, None],
         }
@@ -190,6 +201,7 @@ impl Operation {
             | Self::Sweep { feature, .. }
             | Self::Loft { feature, .. } => Some(feature),
             Self::Transform { .. }
+            | Self::Place { .. }
             | Self::Mirror { .. }
             | Self::Copy { .. }
             | Self::Boolean { .. } => None,
@@ -273,7 +285,7 @@ impl Operation {
                     section.sketch.try_for_each_number(check)?;
                 }
             }
-            Self::Transform { transform, .. } => {
+            Self::Transform { transform, .. } | Self::Place { transform, .. } => {
                 let mut rows = transform.to_rows();
                 for value in rows.as_flattened_mut() {
                     *value = finite("transform", *value)?;

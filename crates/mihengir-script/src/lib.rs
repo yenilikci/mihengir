@@ -43,6 +43,8 @@ pub use reference::{cheat_sheet, reference};
 #[cfg(test)]
 mod copies_tests;
 #[cfg(test)]
+mod identity_tests;
+#[cfg(test)]
 mod model_tests;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod random_tests;
