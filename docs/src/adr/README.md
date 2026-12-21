@@ -77,3 +77,4 @@ What becomes easier or harder, and what follow-up work this creates.
 | [0044](0044-m3-reference-parts.md) | Reference parts for M3 | proposed |
 | [0045](0045-stable-face-identity.md) | Stable face identity across edits | proposed |
 | [0046](0046-parallel-corpus.md) | Parallel case ranges for the robustness corpus | proposed |
+| [0047](0047-stable-edge-identity.md) | Stable edge identity between faces | proposed |

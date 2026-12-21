@@ -71,3 +71,4 @@
   - [0044 Reference parts for M3](adr/0044-m3-reference-parts.md)
   - [0045 Stable face identity across edits](adr/0045-stable-face-identity.md)
   - [0046 Parallel case ranges for the robustness corpus](adr/0046-parallel-corpus.md)
+  - [0047 Stable edge identity between faces](adr/0047-stable-edge-identity.md)

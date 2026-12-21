@@ -97,7 +97,9 @@ pub use body::{
 };
 pub use builder::BodyBuilder;
 pub(crate) use naming::Lineage;
-pub use naming::{FaceHandle, FaceOrigin, FaceResolutionError, FeatureId, Role};
+pub use naming::{
+    EdgeHandle, EdgeResolutionError, FaceHandle, FaceOrigin, FaceResolutionError, FeatureId, Role,
+};
 
 use crate::geom::{GeomError, SurfaceId};
 use crate::math::{Length, Volume};

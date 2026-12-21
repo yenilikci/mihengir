@@ -7,7 +7,7 @@ use glam::DVec3;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use super::{Body, FaceId};
+use super::{Body, EdgeId, FaceId};
 
 /// The feature that created a face: a node of the feature graph (plan
 /// section 3.7).
@@ -436,15 +436,19 @@ impl Body {
         self.faces[face].lineage = history;
     }
 
+    fn face_edges(&self, id: FaceId) -> BTreeSet<EdgeId> {
+        self.faces[id.index()]
+            .loops
+            .iter()
+            .flat_map(|l| &self.loops[l.index()].coedges)
+            .map(|c| self.coedges[c.index()].edge)
+            .collect()
+    }
+
     // Neighbouring feature roles distinguish, for example, the two sides
     // of a slot. Never use the position of a piece as a tie breaker.
     fn neighbours(&self, id: FaceId) -> BTreeSet<Source> {
-        let edges = self
-            .coedges
-            .iter()
-            .filter(|c| self.loops[c.loop_id.index()].face == id)
-            .map(|c| c.edge)
-            .collect::<BTreeSet<_>>();
+        let edges = self.face_edges(id);
         self.coedges
             .iter()
             .filter(|c| edges.contains(&c.edge))
@@ -515,6 +519,90 @@ impl Body {
             }
             [] | [_] => Err(FaceResolutionError::Missing),
             _ => Err(FaceResolutionError::Ambiguous { candidates }),
+        }
+    }
+}
+
+/// The unique edge between two selected faces of the same named result (ADR 0047).
+/// The pair identifies their shared boundary even if an edit replaces the curve.
+#[derive(Clone, Debug)]
+pub struct EdgeHandle([FaceHandle; 2]);
+
+impl PartialEq for EdgeHandle {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0 || (self.0[0] == other.0[1] && self.0[1] == other.0[0])
+    }
+}
+
+impl Eq for EdgeHandle {}
+
+/// Why an edge cannot be selected uniquely.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum EdgeResolutionError {
+    /// An incident face could not be identified.
+    #[error("cannot identify an incident face: {0}")]
+    Face(#[from] FaceResolutionError),
+    /// Unknown edge, or the faces no longer have a common edge.
+    #[error("the selected edge is missing")]
+    Missing,
+    /// The two uses belong to the same face.
+    #[error("a seam cannot be selected by a pair of faces")]
+    Seam,
+    /// The two faces share more than one edge.
+    #[error("ambiguous edge selection: {candidates:?}")]
+    Ambiguous {
+        /// All shared edges in this body.
+        candidates: Vec<EdgeId>,
+    },
+}
+
+impl Body {
+    /// Save the edge shared by two distinct faces for later evaluations.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EdgeResolutionError`] for an unknown edge, a seam, an
+    /// unresolved face or a pair that cannot identify this edge uniquely.
+    pub fn edge_handle(&self, id: EdgeId) -> Result<EdgeHandle, EdgeResolutionError> {
+        let mut uses = self
+            .coedges
+            .iter()
+            .filter(|c| c.edge == id)
+            .map(|c| self.loops[c.loop_id.index()].face);
+        let a = uses.next().ok_or(EdgeResolutionError::Missing)?;
+        let b = uses.next().ok_or(EdgeResolutionError::Missing)?;
+        if a == b {
+            return Err(EdgeResolutionError::Seam);
+        }
+        let handle = EdgeHandle([self.face_handle(a)?, self.face_handle(b)?]);
+        if self.resolve_edge(&handle)? != id {
+            return Err(EdgeResolutionError::Missing);
+        }
+        Ok(handle)
+    }
+
+    /// Resolve the unique edge shared by the saved faces in this result.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EdgeResolutionError`] if either face fails to resolve, the
+    /// faces merge, or their common boundary has zero or several edges.
+    pub fn resolve_edge(&self, handle: &EdgeHandle) -> Result<EdgeId, EdgeResolutionError> {
+        let [first, second] = &handle.0;
+        let a = self.resolve_face(first)?;
+        let b = self.resolve_face(second)?;
+        if a == b {
+            return Err(EdgeResolutionError::Missing);
+        }
+        let candidates = self
+            .face_edges(a)
+            .intersection(&self.face_edges(b))
+            .copied()
+            .collect::<Vec<_>>();
+        match candidates.as_slice() {
+            [] => Err(EdgeResolutionError::Missing),
+            [id] => Ok(*id),
+            _ => Err(EdgeResolutionError::Ambiguous { candidates }),
         }
     }
 }
