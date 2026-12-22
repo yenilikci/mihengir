@@ -425,6 +425,16 @@ pub struct FaceHandle {
 }
 
 impl FaceHandle {
+    /// Whether a face could supply any saved contributor, including a trim
+    /// whose remaining area could not be certified by samples.
+    #[must_use]
+    pub fn overlaps_lineage(&self, face: &Face) -> bool {
+        face.lineage
+            .0
+            .iter()
+            .any(|c| self.sources.contains(&c.source))
+    }
+
     /// Storage charge for the source sets and placement paths.
     #[must_use]
     pub fn storage_bytes(&self) -> usize {

@@ -177,10 +177,32 @@ fn capture(
     }
 }
 
+// Find operands that reuse an ancestor without passing through the selected
+// result. Inspect them where they join its descendants, after their own cuts.
+fn siblings(graph: &Graph, inputs: &BTreeSet<NodeKey>, source: NodeKey) -> BTreeSet<NodeKey> {
+    let mut descendants = BTreeSet::from([source]);
+    let mut parallel = needed(graph, &[source]);
+    parallel.remove(&source);
+    let mut siblings = BTreeSet::new();
+    for (key, op) in graph.nodes() {
+        if !inputs.contains(&key) || key == source {
+            continue;
+        }
+        if op.inputs().any(|n| descendants.contains(&n)) {
+            descendants.insert(key);
+            siblings.extend(op.inputs().filter(|n| parallel.contains(n)));
+        } else if op.inputs().any(|n| parallel.contains(&n)) {
+            parallel.insert(key);
+        }
+    }
+    siblings
+}
+
 // Evaluate under the same limits as measurements. Release the model lock
 // before allocating a failed value, which reports back to the model.
 fn query<'v>(
     call: &Call<'_, 'v>,
+    faces: &[&SourceFace],
     select: impl FnOnce(
         &Body,
         &crate::model::State,
@@ -189,10 +211,31 @@ fn query<'v>(
 ) -> Result<Value<'v>, Diagnostic> {
     let node = call.this()?;
     let mut state = call.model.lock();
-    if let Some(result) = state.evaluate(&[node])
+    let inputs = needed(&state.graph, &[node]);
+    let mut outputs = vec![node];
+    let mut checks = Vec::new();
+    for &face in faces {
+        if face.node != node && inputs.contains(&face.node) {
+            for sibling in siblings(&state.graph, &inputs, face.node) {
+                outputs.push(sibling);
+                checks.push((face, sibling));
+            }
+        }
+    }
+    if let Some(result) = state.evaluate(&outputs)
         && let Some(body) = result.body(node)
     {
-        let inputs = needed(&state.graph, &[node]);
+        for (face, key) in checks {
+            let other = result
+                .body(key)
+                .ok_or_else(|| internal("selection input"))?;
+            if other.faces().any(|(_, f)| face.handle.overlaps_lineage(f)) {
+                return Err(problem(format!(
+                    "face '{}' has ambiguous origin across branches, select it on the joined solid",
+                    face.role
+                )));
+            }
+        }
         let selected = select(body, &state, &inputs);
         if !state.interrupted() {
             let (value, bytes) = selected?;
@@ -208,7 +251,7 @@ fn query<'v>(
 pub(crate) fn face<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>, Diagnostic> {
     let node = call.this()?;
     let role = call.text("role")?;
-    query(call, |body, state, inputs| {
+    query(call, &[], |body, state, inputs| {
         let handle = capture(body, &state.graph, inputs, &role, &|| state.interrupted())?;
         let bytes = handle.storage_bytes() + role.len() + size_of::<SourceFace>();
         let value = FaceRef(Some(Arc::new(SourceFace { node, role, handle })));
@@ -236,7 +279,7 @@ pub(crate) fn edges<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>, Diagnostic> {
     let [first, second] = call.faces("between")?;
     let a = first.0.as_ref().ok_or_else(|| internal("face"))?;
     let b = second.0.as_ref().ok_or_else(|| internal("face"))?;
-    query(call, |body, _, inputs| {
+    query(call, &[a, b], |body, _, inputs| {
         let left = resolve(body, inputs, a)?;
         let right = resolve(body, inputs, b)?;
         let roles = format!("'{}' and '{}'", a.role, b.role);

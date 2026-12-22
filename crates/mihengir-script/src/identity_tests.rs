@@ -684,3 +684,43 @@ part('plate',s)";
     );
     assert!(errors.contains("same face"), "{errors}");
 }
+
+#[test]
+fn a_deleted_branch_face_cannot_rebind_to_its_sibling() {
+    let source = "s=box(10,4,4)
+l=s-box(8,8,8).move(x=2)
+r=s-box(8,8,8).move(x=-2)
+low=l-box(20,20,4).move(z=2)
+u=low+r
+edge=u.edges((l.face('top'),s.face('+x'))).one()
+part('out',u)";
+    for sum in ["low+r", "r+low"] {
+        let source = source.replace("low+r", sum);
+        let mut cache = Evaluator::default();
+        for _ in 0..2 {
+            let result = evaluate("part.star", &source, &options(), &mut cache);
+            assert_eq!(crate::tests::code(&result), crate::codes::SELECTION);
+            assert!(result.diagnostics[0].message.contains("across branches"));
+        }
+        let valid = source.replace("l.face", "r.face");
+        let (body, id) = selected(&mut cache, &valid);
+        assert_eq!(
+            endpoints(&body, id),
+            [-2., 2.].map(|y| glam::DVec3::new(5., y, 2.))
+        );
+    }
+}
+
+#[test]
+fn a_separate_placement_of_the_same_source_is_not_a_competing_branch() {
+    let source = "s=box(10,4,4)
+l=s-box(8,8,8).move(x=2)
+u=l+s.move(x=20)
+edge=u.edges((l.face('top'),s.face('-x'))).one()
+part('out',u)";
+    let (body, id) = selected(&mut Evaluator::default(), source);
+    assert_eq!(
+        endpoints(&body, id),
+        [-2., 2.].map(|y| glam::DVec3::new(-5., y, 2.))
+    );
+}

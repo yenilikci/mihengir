@@ -25,6 +25,8 @@ edge = corner.one()
 
 Capture the [face handle](0045-stable-face-identity.md) with its source lineage. Resolve it on the receiving result only when the source contributes to that result. Reject unrelated bodies even when geometry and roles coincide. Require a unique surviving face for each reference. Never retry by role on the result after resolution fails.
 
+Two cuts of the same primitive can carry the same source role and placement. At each join with a branch that bypasses the selected result, check the other operand after its own cuts. If it could supply a saved contributor, report ambiguous origin even when only one final face matches. The final lineage alone cannot prove which branch supplied that face. Selecting directly on the joined solid remains possible. Independent placements have distinct paths.
+
 ### Shared edges
 
 `body.edges(between=(a, b))` takes two face references in either order. Return a typed selection of all distinct edges shared by the resolved faces on this body. Count a closed rim once. Two distinct nonadjacent faces yield an empty selection. Missing or ambiguous references and two references resolving to the same face are errors. A same-face seam cannot qualify.
