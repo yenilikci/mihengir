@@ -371,6 +371,38 @@ A copy moved so that the same side of both boxes, `"min"`, `"center"` or `"max"`
 rib = box(2, 20, 9).align(s, x="min", z="min")
 ```
 
+## `s.face(role)`
+
+One face by source role. Box sides use local +x, -x, +y, -y. Returns: face.
+
+| Parameter | Takes | Default |
+|---|---|---|
+| `role` | string | required |
+
+```python
+top = s.face('top')
+```
+
+## `s.edges(between)`
+
+Shared edges of distinct faces. Use len for the count. Returns: edge selection.
+
+| Parameter | Takes | Default |
+|---|---|---|
+| `between` | pair of faces | required |
+
+```python
+es = s.edges(between=(s.face('top'), s.face('+x')))
+```
+
+## `es.one()`
+
+Require a unique edge. Returns: edge.
+
+```python
+s.edges((s.face('top'), s.face('+x'))).one()
+```
+
 ## `s.bbox`
 
 The box around it: `.min`, `.max`, `.center` and `.size`, each with `.x`, `.y` and `.z`. Returns: box with the points `.min`, `.max`, `.center` and `.size`.

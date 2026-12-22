@@ -25,6 +25,8 @@ pub(crate) const DIVISION_BY_ZERO: &str = "E_DIVISION_BY_ZERO";
 pub(crate) const IMMUTABLE: &str = "E_IMMUTABLE";
 /// Scripts: any other failed operation.
 pub(crate) const EVALUATION: &str = "E_EVALUATION";
+/// A face or edge query cannot identify the requested entities.
+pub(crate) const SELECTION: &str = "E_SELECTION";
 /// Scripts: a call of `fail`.
 pub(crate) const SCRIPT_FAILED: &str = "E_SCRIPT_FAILED";
 /// A warning: the script used the result of a failed call and ended there.
@@ -894,6 +896,12 @@ pub static CODES: &[CodeInfo] = &[
         "script called fail",
         "The script called `fail`, with the message shown.",
         "Satisfy the condition that the script checks before it calls `fail`.",
+    ),
+    entry(
+        SELECTION,
+        "selection cannot be resolved",
+        "A requested face or edge is missing, ambiguous or unsupported.",
+        "Check the source roles and placements. Use two distinct faces and check the number of shared edges.",
     ),
     entry(
         "E_SELF_INTERSECTION",

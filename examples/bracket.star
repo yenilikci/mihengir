@@ -9,6 +9,7 @@ base = box(width, 20*mm, t)
 wall = box(t, 20*mm, 25*mm).align(base, x="min", z="min")
 holes = [cylinder(h=t + 2*mm, d=d).move(x=x) for x in (t + 8*mm - width/2, width/2 - 8*mm)]
 bracket = base + wall - holes
+corner = bracket.edges(between=(base.face("top"), wall.face("+x"))).one()
 
 part("bracket", bracket, material="aluminium_6061")
 volume = width*20*mm*t + t*20*mm*(25*mm - t) - PI/2*d*d*t

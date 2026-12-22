@@ -548,3 +548,139 @@ fn a_notch_can_split_or_remove_the_common_edge() {
         Err(EdgeResolutionError::Face(FaceResolutionError::Missing))
     );
 }
+
+// Read the actual script value before the temporary Starlark heap is dropped.
+fn selected(cache: &mut Evaluator, source: &str) -> (Arc<Body>, EdgeId) {
+    let mut selected = None;
+    let result = crate::eval::run("part.star", source, &options(), cache, |module| {
+        selected = module
+            .get("edge")
+            .and_then(crate::values::EdgeRef::from_value)
+            .and_then(|edge| edge.0.clone());
+    });
+    assert_eq!(result.diagnostics, [], "{source}");
+    let selected = selected.unwrap();
+    assert_eq!(selected.0, result.parts[0].node);
+    let body = result.parts[0].built.as_ref().unwrap().body.clone();
+    let id = body.resolve_edge(&selected.1).unwrap();
+    (body, id)
+}
+
+#[test]
+fn script_selects_the_bracket_corner() {
+    let mut cache = Evaluator::default();
+    for (width, t, sum) in [(40, 4, "base+wall"), (60, 6, "wall+base")] {
+        let source = format!(
+            "base=box({width},20,{t})
+wall=box({t},20,25).align(base,x='min',z='min')
+joined={sum}
+a=base.face('top')
+b=wall.face('+x')
+corner=joined.edges(between=(a,b))
+edge=corner.one()
+expect(len(corner)==1)
+expect(edge==joined.edges((b,a)).one())
+part('bracket',joined)"
+        );
+        for evaluator in [&mut cache, &mut Evaluator::default()] {
+            for _ in 0..2 {
+                let (body, id) = selected(evaluator, &source);
+                let x = f64::from(t - width / 2);
+                let z = f64::from(t) / 2.;
+                assert_eq!(
+                    endpoints(&body, id),
+                    [-10., 10.].map(|y| glam::DVec3::new(x, y, z))
+                );
+                let top = at(&body, 2, (z, 1.));
+                let side = at(&body, 0, (x, 1.));
+                assert_eq!(body.shared_edges(top, side).unwrap(), [id]);
+            }
+        }
+    }
+}
+
+#[test]
+fn script_roles_follow_local_axes_and_closed_rims() {
+    let mut cache = Evaluator::default();
+    let (body, id) = selected(
+        &mut cache,
+        "s=box(4,6,8).rotate('z',90)\nedge=s.edges((s.face('top'),s.face('+x'))).one()\npart('p',s)",
+    );
+    assert_eq!(
+        body.shared_edges(at(&body, 1, (2., 1.)), at(&body, 2, (4., 1.)))
+            .unwrap(),
+        [id]
+    );
+    for r in [2, 4] {
+        let (body, id) = selected(
+            &mut cache,
+            &format!(
+                "s=cylinder(6,{r})\nedge=s.edges((s.face('side'),s.face('top'))).one()\npart('p',s)"
+            ),
+        );
+        let Curve::Circle(rim) = body.edge(id).unwrap().curve() else {
+            panic!("expected a rim")
+        };
+        assert_eq!(
+            rim.frame().origin().to_mm_dvec3(),
+            glam::DVec3::new(0., 0., 3.)
+        );
+        assert_eq!([rim.radius().mm()], [f64::from(r)]);
+    }
+}
+
+#[test]
+fn script_distinguishes_cardinality_from_lost_faces() {
+    use crate::tests::{output, problems};
+    let source = "s=box(10,10,4)\nt=box(2,4,4).move(y=5,z=2)\na=s.face('top')\nempty=s.edges((a,s.face('bottom')))\npair=(s-t).edges((a,s.face('+y')))";
+    assert_eq!(
+        output(&format!("{source}\nprint(len(empty),len(pair))")).trim(),
+        "0 2"
+    );
+    for (query, reason) in [
+        ("empty.one()", "0 matches"),
+        ("pair.one()", "2 matches"),
+        ("s.edges((a,a))", "same face"),
+        ("s.edges((a,box(10,10,4).face('+x')))", "unrelated"),
+        ("s.linear_pattern(2,x=20).face('top')", "2 matches"),
+        ("(s-box(2,20,8)).edges((a,s.face('+y')))", "2 matches"),
+        (
+            "(s-box(20,20,4).move(z=2)).edges((a,s.face('+y')))",
+            "0 matches",
+        ),
+        ("s.face('unknown')", "available roles"),
+        (
+            "c=cylinder(4,2)\nc.edges((c.face('side'),c.face('side')))",
+            "same face",
+        ),
+        ("s.edges((a,1))", "two faces"),
+        ("s.edges((a,))", "two faces"),
+        ("s.face(1)", "string"),
+    ] {
+        let script = format!("{source}\n{query}");
+        let message = problems(&script);
+        assert!(message.contains(reason), "{script}: {message}");
+        assert_eq!(message, problems(&script));
+    }
+}
+
+#[test]
+fn script_counts_a_merged_face_once_and_keeps_both_sources() {
+    let source = "a=box(4,4,2)
+b=box(4,4,2).move(x=4)
+s=b+a
+end=s.face('+x')
+edge=s.edges((s.face('top'),end)).one()
+expect(edge==s.edges((a.face('top'),end)).one())
+expect(edge==s.edges((b.face('top'),end)).one())
+part('plate',s)";
+    let (body, id) = selected(&mut Evaluator::default(), source);
+    assert_eq!(
+        endpoints(&body, id),
+        [-2., 2.].map(|y| glam::DVec3::new(6., y, 1.))
+    );
+    let errors = crate::tests::problems(
+        "a=box(4,4,2)\nb=box(4,4,2).move(x=4)\n(a+b).edges((a.face('top'),b.face('top')))",
+    );
+    assert!(errors.contains("same face"), "{errors}");
+}

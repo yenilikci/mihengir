@@ -25,6 +25,7 @@ mod quantity;
 mod reference;
 pub mod registry;
 mod scan;
+mod selectors;
 mod sketch;
 mod text;
 mod values;

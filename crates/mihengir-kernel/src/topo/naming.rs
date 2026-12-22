@@ -7,7 +7,7 @@ use glam::DVec3;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use super::{Body, EdgeId, FaceId};
+use super::{Body, EdgeId, Face, FaceId};
 
 /// The feature that created a face: a node of the feature graph (plan
 /// section 3.7).
@@ -408,6 +408,13 @@ impl Lineage {
     }
 }
 
+impl Face {
+    /// Surviving feature roles, including contributors to a merged face.
+    pub fn source_roles(&self) -> impl Iterator<Item = (FeatureId, Role)> + '_ {
+        self.lineage.sources().map(|s| (s.feature, s.role))
+    }
+}
+
 /// A selection scoped to the same result across evaluations (ADR 0045).
 /// Keep feature and placement ids stable. Arena ids and display ordinals
 /// are local to a single build.
@@ -415,6 +422,18 @@ impl Lineage {
 pub struct FaceHandle {
     sources: BTreeSet<Source>,
     boundary: Option<BTreeSet<Source>>,
+}
+
+impl FaceHandle {
+    /// Storage charge for the source sets and placement paths.
+    #[must_use]
+    pub fn storage_bytes(&self) -> usize {
+        self.sources
+            .iter()
+            .chain(self.boundary.iter().flatten())
+            .map(|source| 128 + 16 * source.path.len())
+            .sum()
+    }
 }
 
 /// Why a saved face cannot be identified uniquely.
@@ -528,6 +547,14 @@ impl Body {
 #[derive(Clone, Debug)]
 pub struct EdgeHandle([FaceHandle; 2]);
 
+impl EdgeHandle {
+    /// Storage charge for both incident face handles.
+    #[must_use]
+    pub fn storage_bytes(&self) -> usize {
+        self.0.iter().map(FaceHandle::storage_bytes).sum()
+    }
+}
+
 impl PartialEq for EdgeHandle {
     fn eq(&self, other: &Self) -> bool {
         self.0 == other.0 || (self.0[0] == other.0[1] && self.0[1] == other.0[0])
@@ -581,6 +608,25 @@ impl Body {
         Ok(handle)
     }
 
+    /// Distinct shared edges of two faces in this body, in arena order.
+    ///
+    /// # Errors
+    ///
+    /// Unknown faces and same-face seams cannot define a shared boundary.
+    pub fn shared_edges(&self, a: FaceId, b: FaceId) -> Result<Vec<EdgeId>, EdgeResolutionError> {
+        if self.face(a).is_none() || self.face(b).is_none() {
+            return Err(EdgeResolutionError::Missing);
+        }
+        if a == b {
+            return Err(EdgeResolutionError::Seam);
+        }
+        Ok(self
+            .face_edges(a)
+            .intersection(&self.face_edges(b))
+            .copied()
+            .collect())
+    }
+
     /// Resolve the unique edge shared by the saved faces in this result.
     ///
     /// # Errors
@@ -594,11 +640,7 @@ impl Body {
         if a == b {
             return Err(EdgeResolutionError::Missing);
         }
-        let candidates = self
-            .face_edges(a)
-            .intersection(&self.face_edges(b))
-            .copied()
-            .collect::<Vec<_>>();
+        let candidates = self.shared_edges(a, b)?;
         match candidates.as_slice() {
             [] => Err(EdgeResolutionError::Missing),
             [id] => Ok(*id),

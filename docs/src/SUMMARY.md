@@ -72,3 +72,4 @@
   - [0045 Stable face identity across edits](adr/0045-stable-face-identity.md)
   - [0046 Parallel case ranges for the robustness corpus](adr/0046-parallel-corpus.md)
   - [0047 Stable edge identity between faces](adr/0047-stable-edge-identity.md)
+  - [0048 Script selectors for faces and shared edges](adr/0048-script-selectors.md)

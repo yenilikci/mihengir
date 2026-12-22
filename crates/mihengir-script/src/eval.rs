@@ -293,7 +293,7 @@ pub fn evaluate(
         let thread = std::thread::Builder::new()
             .name("mihengir-script".to_owned())
             .stack_size(STACK_BYTES)
-            .spawn_scoped(scope, || run(file, source, options, evaluator));
+            .spawn_scoped(scope, || run(file, source, options, evaluator, |_| {}));
         match thread {
             Ok(thread) => thread
                 .join()
@@ -305,7 +305,7 @@ pub fn evaluate(
         }
     });
     #[cfg(target_family = "wasm")]
-    run(file, source, options, evaluator)
+    run(file, source, options, evaluator, |_| {})
 }
 
 /// Reads the source, if it is within the limits. Also returns a diagnostic for
@@ -356,11 +356,12 @@ fn parse(
     Ok((ast, undefined))
 }
 
-fn run(
+pub(crate) fn run(
     file: &str,
     source: &str,
     options: &Options,
     evaluator: &mut model::Evaluator,
+    inspect: impl FnOnce(&Module<'_>),
 ) -> Evaluation {
     let limits = &options.limits;
     let deadline = Arc::new(Deadline::new(
@@ -398,16 +399,16 @@ fn run(
     };
     let (errors, steps) = Module::with_temp_heap(|module| {
         let mut eval = Evaluator::new(&module);
-        let error = match prepare(&mut eval, &context) {
-            Err(error) => Some(error),
-            Ok(()) => eval.eval_module(ast, &GLOBALS).err(),
-        };
+        let error = prepare(&mut eval, &context)
+            .and_then(|()| eval.eval_module(ast, &GLOBALS))
+            .err();
         let diagnostics = error.map(|error| {
             errors::limit(&eval, &context, &error).map_or_else(
                 || errors::evaluation(&error, undefined),
                 |limit| vec![limit],
             )
         });
+        inspect(&module);
         (diagnostics, eval.get_total_tick_count())
     });
     let state = &mut *context.model.lock();
@@ -600,6 +601,7 @@ pub(crate) static GLOBALS: LazyLock<Globals> = LazyLock::new(|| {
                 Function {
                     name: name.to_owned(),
                     this: None,
+                    selection: None,
                     sketch: None,
                 },
             );

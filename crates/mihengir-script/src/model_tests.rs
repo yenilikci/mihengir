@@ -94,6 +94,10 @@ fn nothing_is_callable_without_being_registered() {
     for (value, forms) in [
         ("sphere(r=1)", &[Form::Method, Form::Attribute][..]),
         ("circle(r=1)", &[Form::SketchMethod]),
+        (
+            "(lambda s: s.edges((s.face('top'),s.face('+x'))))(box(1,1,1))",
+            &[Form::SelectionMethod],
+        ),
     ] {
         let members: BTreeSet<_> = BUILTINS
             .iter()
@@ -138,9 +142,9 @@ fn a_planned_name_says_what_to_do_instead() {
     error[E_NOT_AVAILABLE]: `clearance` is not available yet
      --> part.star:3:8
       hint: check that `(a & b).volume` is 0*mm3; between curved solids that can miss a few hundredths of a millimetre
-    error[E_NOT_AVAILABLE]: `edges` is not available yet
-     --> part.star:4:1
-      hint: edges cannot be selected yet
+    error[E_CALL_ARGUMENTS]: `edges` needs `between`
+     --> part.star:4:14
+      hint: the signature is `s.edges(between)`
     error[E_NOT_AVAILABLE]: `fillet` is not available yet
      --> part.star:4:1
       hint: leave the edges sharp
@@ -515,20 +519,24 @@ fn stops(source: &str) -> Vec<u32> {
 
 #[test]
 fn a_query_that_is_stopped_inside_a_call_is_not_a_type_error() {
-    let source = "s = sphere(r=3) - box(1, 9, 1)\nn = int(s.volume / (1*mm3))";
-    for (cancel, expected) in [
-        (true, codes::CANCELLED),
-        (false, codes::TIME_BUDGET_EXCEEDED),
+    for source in [
+        "s = sphere(r=3) - box(1, 9, 1)\nn = int(s.volume / (1*mm3))",
+        "s = box(4,6,8)\nedge = s.edges((s.face('top'), s.face('+x'))).one()",
     ] {
-        // The first reading of the clock is where the time starts.
-        let stops = stops(source);
-        let last = stops[stops.len() - 1];
-        for at in stops {
-            let evaluation = run_with(source, &interrupted(at, cancel));
-            let found: Vec<_> = evaluation.diagnostics.iter().map(|d| d.code).collect();
-            // The last reading can come after the last step.
-            if at < last || !evaluation.is_ok() {
-                assert_eq!(found, [expected], "{at}");
+        for (cancel, expected) in [
+            (true, codes::CANCELLED),
+            (false, codes::TIME_BUDGET_EXCEEDED),
+        ] {
+            // The first reading of the clock is where the time starts.
+            let stops = stops(source);
+            let last = stops[stops.len() - 1];
+            for at in stops {
+                let evaluation = run_with(source, &interrupted(at, cancel));
+                let found: Vec<_> = evaluation.diagnostics.iter().map(|d| d.code).collect();
+                // The last reading can come after the last step.
+                if at < last || !evaluation.is_ok() {
+                    assert_eq!(found, [expected], "{at}");
+                }
             }
         }
     }

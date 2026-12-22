@@ -26,6 +26,7 @@ impl Kind {
             Self::Path => "list of points `(x, y)` and arcs".to_owned(),
             Self::Points => "list of points `(x, y, z)`".to_owned(),
             Self::Sections => "list of pairs `(sketch, z)`".to_owned(),
+            Self::FacePair => "pair of faces".to_owned(),
             Self::Any => "any value".to_owned(),
         }
     }
@@ -51,6 +52,7 @@ impl Builtin {
             Form::Function => format!("{}({parameters})", self.name),
             Form::Method => format!("s.{}({parameters})", self.name),
             Form::Attribute => format!("s.{}", self.name),
+            Form::SelectionMethod => format!("es.{}({parameters})", self.name),
             Form::SketchMethod => format!("sketch.{}({parameters})", self.name),
         }
     }
@@ -82,7 +84,7 @@ expect(bracket.volume, approx(20*mm * t * (width + 25*mm - t) - holes_volume, re
 - Do not name a variable like a builtin: after `box = …`, `box(…)` no longer works.
 - `a + b` unites solids, `a - b` cuts, `a & b` intersects. `a + [b, c]` and `a - [b, c]` take a list, faster than a loop.
 - Solids never change: `s.move(…)` returns a new one. Below, `s` is any solid. `rotate` turns about the world axes through the origin, so rotate first, then move: `cylinder(h=9*mm, d=3*mm).rotate("x", 90*deg).move(z=5*mm)`.
-- There is no fillet, chamfer, scale or face selection yet, and no `sum` or `round`.
+- There is no fillet, chamfer, or scale yet, and no `sum` or `round`.
 - Every primitive is centred on the origin: `box(10, 10, 4)` reaches from z = -2 to z = 2. So is an extrusion in z; in x and y it lies where its sketch does. `revolve`, `sweep`, `loft` and `hole` are not centred.
 - A sketch is flat and no solid: only `extrude`, `revolve`, `sweep` and `loft` take it. `sketch - hole` and `sketch - [a, b]` cut sketches out of it, which must lie inside without touching an edge or each other. Sketches cannot be added: draw one outline, or add the solids.
 - Place solids with `next_to` and `align`, not by arithmetic, and before you cut them: both measure their solids, which takes time for complex ones.
@@ -107,6 +109,7 @@ pub fn cheat_sheet() -> String {
         (Form::Function, "Functions"),
         (Form::Method, "Methods of a solid"),
         (Form::Attribute, "Attributes of a solid"),
+        (Form::SelectionMethod, "Methods of an edge selection"),
         (Form::SketchMethod, "Methods of a sketch"),
     ] {
         let _ = write!(text, "\n## {title}\n\n");
