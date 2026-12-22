@@ -426,7 +426,23 @@ fn a_missing_sample_on_a_split_ring_cannot_prove_uniqueness() {
 fn endpoints(body: &Body, id: EdgeId) -> [glam::DVec3; 2] {
     let edge = body.edge(id).unwrap();
     let [a, b] = [edge.start(), edge.end()].map(|v| body.vertex(v).unwrap().point().to_mm_dvec3());
-    [a.min(b), a.max(b)]
+    if a.to_array() <= b.to_array() {
+        [a, b]
+    } else {
+        [b, a]
+    }
+}
+
+#[test]
+fn diagonal_endpoints_preserve_coordinate_pairs() {
+    let body = fresh("part('wedge',extrude(outline([(0,0),(1,0),(0,1)]),2))");
+    let top = |x, y| glam::DVec3::new(x, y, 1.);
+    let diagonal = body
+        .edges()
+        .map(|(id, _)| endpoints(&body, id))
+        .find(|[a, b]| a.z > 0. && b.z > 0. && a.x < b.x && (a.y - b.y).abs() > 0.)
+        .unwrap();
+    assert_eq!(diagonal, [top(0., 1.), top(1., 0.)]);
 }
 
 #[test]
