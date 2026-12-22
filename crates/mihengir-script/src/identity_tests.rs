@@ -1,10 +1,10 @@
-//! Resolve saved faces against independently known geometry after edits.
+//! Resolve saved faces and edges against independently known geometry after edits.
 
 use std::sync::Arc;
 
-use mihengir_kernel::geom::{Sense, Surface};
+use mihengir_kernel::geom::{Curve, Sense, Surface};
 use mihengir_kernel::model::{Evaluator, Graph};
-use mihengir_kernel::topo::{Body, FaceId, FaceResolutionError};
+use mihengir_kernel::topo::{Body, EdgeId, EdgeResolutionError, FaceId, FaceResolutionError};
 
 use crate::evaluate;
 use crate::tests::options;
@@ -102,6 +102,25 @@ fn nested_members_keep_both_indices_and_the_placement_site() {
         }
         assert_eq!(corner(&large, found), want);
     }
+    for (id, _) in small.edges() {
+        let saved = small.edge_handle(id).unwrap();
+        let found = large.resolve_edge(&saved).unwrap();
+        let want = endpoints(&small, id).map(|mut p| {
+            if p.x > 1. {
+                p.x += 2.;
+            }
+            p
+        });
+        assert_eq!(endpoints(&large, found), want);
+    }
+    let (lost_edge, _) = large
+        .edges()
+        .find(|(id, _)| endpoints(&large, *id)[0].x > 10.)
+        .unwrap();
+    assert_eq!(
+        small.resolve_edge(&large.edge_handle(lost_edge).unwrap()),
+        Err(EdgeResolutionError::Face(FaceResolutionError::Missing))
+    );
     let (removed, _) = large
         .faces()
         .find(|&(id, _)| plane(&large, id, 0) == Some((15., 1.)))
@@ -124,6 +143,17 @@ fn adjacent_faces_distinguish_the_two_sides_of_a_cut() {
         panic!("split top must not select a side")
     };
     assert_eq!(candidates.len(), 2);
+    let (id, _) = uncut
+        .edges()
+        .find(|(id, _)| endpoints(&uncut, *id) == [-2., 2.].map(|y| glam::DVec3::new(-6., y, 1.)))
+        .unwrap();
+    let saved = uncut.edge_handle(id).unwrap();
+    assert_eq!(
+        split.resolve_edge(&saved),
+        Err(EdgeResolutionError::Face(FaceResolutionError::Ambiguous {
+            candidates: candidates.clone()
+        }))
+    );
     let edited = fresh("s=box(12,4,2)\nt=box(2,8,4).move(x=-2)\npart('plate',s-t)");
     for id in candidates {
         let side = split.face_handle(id).unwrap();
@@ -391,4 +421,130 @@ fn a_missing_sample_on_a_split_ring_cannot_prove_uniqueness() {
         split.resolve_face(&top),
         Err(FaceResolutionError::Ambiguous { .. })
     ));
+}
+
+fn endpoints(body: &Body, id: EdgeId) -> [glam::DVec3; 2] {
+    let edge = body.edge(id).unwrap();
+    let [a, b] = [edge.start(), edge.end()].map(|v| body.vertex(v).unwrap().point().to_mm_dvec3());
+    if a.to_array() <= b.to_array() {
+        [a, b]
+    } else {
+        [b, a]
+    }
+}
+
+#[test]
+fn diagonal_endpoints_preserve_coordinate_pairs() {
+    let body = fresh("part('wedge',extrude(outline([(0,0),(1,0),(0,1)]),2))");
+    let top = |x, y| glam::DVec3::new(x, y, 1.);
+    let diagonal = body
+        .edges()
+        .map(|(id, _)| endpoints(&body, id))
+        .find(|[a, b]| a.z > 0. && b.z > 0. && a.x < b.x && (a.y - b.y).abs() > 0.)
+        .unwrap();
+    assert_eq!(diagonal, [top(0., 1.), top(1., 0.)]);
+}
+
+#[test]
+fn mirrored_edges_follow_their_placement() {
+    let script = |x, sum| {
+        format!(
+            "s=box(2,4,6).move(x={x},y=9)\na=s.mirror('x')\nb=s.mirror('y')\npart('pair',{sum})"
+        )
+    };
+    let mut cache = Evaluator::default();
+    let original = build(&mut cache, &script(5, "a+b"));
+    let segment = |x| [7., 11.].map(|y| glam::DVec3::new(x, y, 3.));
+    let (id, _) = original
+        .edges()
+        .find(|&(id, _)| endpoints(&original, id) == segment(-6.))
+        .unwrap();
+    let saved = original.edge_handle(id).unwrap();
+    for x in [5, -5] {
+        let source = script(x, "b+a");
+        let edited = build(&mut cache, &source);
+        let cached = build(&mut cache, &source);
+        assert!(Arc::ptr_eq(&edited, &cached));
+        for body in [edited, cached, fresh(&source)] {
+            let found = body.resolve_edge(&saved).unwrap();
+            let faces = body
+                .coedges()
+                .filter(|(_, c)| c.edge() == found)
+                .map(|(_, c)| body.boundary(c.loop_id()).unwrap().face())
+                .collect::<Vec<_>>();
+            assert!(faces.iter().any(|&f| plane(&body, f, 2) == Some((3., 1.))));
+            assert!(
+                faces
+                    .iter()
+                    .any(|&f| plane(&body, f, 0) == Some((-f64::from(x) - 1., -1.)))
+            );
+            assert_eq!(endpoints(&body, found), segment(-f64::from(x) - 1.));
+        }
+    }
+}
+
+#[test]
+fn a_closed_rim_survives_resizing_but_a_seam_is_unsupported() {
+    let old = fresh("part('c',cylinder(4,2))");
+    let edited = fresh("part('c',cylinder(8,3))").mirrored();
+    assert_eq!(old.edges().count(), 3);
+    for (id, edge) in old.edges() {
+        let Curve::Circle(circle) = edge.curve() else {
+            assert_eq!(old.edge_handle(id), Err(EdgeResolutionError::Seam));
+            continue;
+        };
+        let saved = old.edge_handle(id).unwrap();
+        let found = edited.resolve_edge(&saved).unwrap();
+        let Curve::Circle(rim) = edited.edge(found).unwrap().curve() else {
+            panic!("expected a circular rim")
+        };
+        let z = circle.frame().origin().to_mm_dvec3().z;
+        assert_eq!(
+            rim.frame().origin().to_mm_dvec3(),
+            glam::DVec3::Z * (2. * z)
+        );
+        assert_eq!(rim.frame().z_axis().to_dvec3().abs(), glam::DVec3::Z);
+        assert_eq!(rim.radius(), mihengir_kernel::math::Length::from_mm(3.));
+        assert_eq!(edited.edge_handle(found).unwrap(), saved);
+    }
+}
+
+#[test]
+fn a_notch_can_split_or_remove_the_common_edge() {
+    let make = |width| {
+        fresh(&format!(
+            "s=box(10,10,4)\nt=box({width},4,4).move(y=5,z=2)\npart('p',s-t)"
+        ))
+    };
+    let old = fresh("s=box(10,10,4)\npart('p',s)");
+    let shared = |body: &Body| {
+        body.edges()
+            .filter(|(id, _)| {
+                endpoints(body, *id)
+                    .iter()
+                    .all(|p| glam::DVec2::new(p.y, p.z) == glam::DVec2::new(5., 2.))
+            })
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>()
+    };
+    let saved = old.edge_handle(shared(&old)[0]).unwrap();
+    let split = make(2);
+    let candidates = shared(&split);
+    assert_eq!(candidates.len(), 2);
+    let error = EdgeResolutionError::Ambiguous {
+        candidates: candidates.clone(),
+    };
+    assert_eq!(split.resolve_edge(&saved), Err(error.clone()));
+    for id in candidates {
+        assert_eq!(split.edge_handle(id), Err(error.clone()));
+    }
+    assert_eq!(
+        make(12).resolve_edge(&saved),
+        Err(EdgeResolutionError::Missing)
+    );
+    let merged = fresh("s=box(10,10,4)\nt=box(10,10,4).move(y=10)\npart('p',s+t)");
+    assert_eq!(
+        merged.resolve_edge(&saved),
+        Err(EdgeResolutionError::Face(FaceResolutionError::Missing))
+    );
 }
