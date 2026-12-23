@@ -34,6 +34,7 @@ pub(crate) enum Argument {
     Text(String),
     Solid(NodeKey),
     Solids(Vec<NodeKey>),
+    Faces([crate::values::FaceRef; 2]),
     Sketch(Arc<Sketch>),
     /// In millimetres.
     Point([f64; 2]),
@@ -59,6 +60,7 @@ pub(crate) struct Call<'a, 'v> {
     pub(crate) span: Option<Span>,
     /// The solid of a method or an attribute.
     this: Option<&'a Solid>,
+    pub(crate) selection: Option<&'a crate::values::Selection>,
     /// The sketch of a method.
     sketch: Option<&'a SketchValue>,
     /// Where the calls from the script down to this one are.
@@ -93,6 +95,7 @@ impl<'v> Call<'_, 'v> {
         quantity, optional_quantity, Quantity, Quantity;
         text, optional_text, Text, String;
         solid, optional_solid, Solid, NodeKey;
+        faces, optional_faces, Faces, [crate::values::FaceRef; 2];
         solids, optional_solids, Solids, Vec<NodeKey>;
         sketch, optional_sketch, Sketch, Arc<Sketch>;
         point, optional_point, Point, [f64; 2];
@@ -121,7 +124,7 @@ impl<'v> Call<'_, 'v> {
     }
 }
 
-fn internal(name: &str) -> Diagnostic {
+pub(crate) fn internal(name: &str) -> Diagnostic {
     Diagnostic::error(
         codes::INTERNAL,
         format_args!("the registry and the builtin disagree about `{name}`"),
@@ -139,6 +142,7 @@ pub(crate) fn attribute<'v>(builtin: &Builtin, this: &Solid, heap: Heap<'v>) -> 
         heap,
         span: None,
         this: Some(this),
+        selection: None,
         sketch: None,
         site: Vec::new(),
         arguments: BTreeMap::new(),
@@ -173,6 +177,8 @@ pub(crate) fn invoke<'v>(
     };
     let forms: &[Form] = if function.this.is_some() {
         &[Form::Method]
+    } else if function.selection.is_some() {
+        &[Form::SelectionMethod]
     } else if function.sketch.is_some() {
         &[Form::SketchMethod]
     } else {
@@ -209,6 +215,7 @@ pub(crate) fn invoke<'v>(
         heap,
         span: span.clone(),
         this: function.this.as_ref(),
+        selection: function.selection.as_ref(),
         sketch: function.sketch.as_ref(),
         site,
         arguments,
@@ -418,6 +425,20 @@ fn read(parameter: &Parameter, value: Value<'_>) -> Result<Option<Argument>, Dia
                 Some(sections) => Argument::Sections(sections),
                 None => return Ok(None),
             }
+        }
+        Kind::FacePair => {
+            let Some([a, b]) = TupleRef::from_value(value).map(TupleRef::content) else {
+                return Err(expects("a tuple of two faces"));
+            };
+            if [a, b].iter().any(|v| Failed::from_value(**v).is_some()) {
+                return Ok(None);
+            }
+            let face = |v| {
+                crate::values::FaceRef::from_value(v)
+                    .cloned()
+                    .ok_or_else(|| expects("a tuple of two faces"))
+            };
+            Argument::Faces([face(*a)?, face(*b)?])
         }
         Kind::Any => Argument::Any,
     }))

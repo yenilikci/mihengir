@@ -54,6 +54,26 @@ mod solid {
         #[starlark_pagable(skip)]
         pub(crate) model: Arc<Model>,
     }
+    #[derive(Clone, Debug, ProvidesStaticType, NoSerialize, Allocative, StarlarkPagable)]
+    pub(crate) struct FaceRef(
+        #[allocative(skip)]
+        #[starlark_pagable(skip)]
+        pub(crate) Option<Arc<crate::selectors::SourceFace>>,
+    );
+
+    #[derive(Clone, Debug, ProvidesStaticType, NoSerialize, Allocative, StarlarkPagable)]
+    pub(crate) struct Selection(
+        #[allocative(skip)]
+        #[starlark_pagable(skip)]
+        pub(crate) Option<Arc<crate::selectors::Matches>>,
+    );
+
+    #[derive(Clone, Debug, ProvidesStaticType, NoSerialize, Allocative, StarlarkPagable)]
+    pub(crate) struct EdgeRef(
+        #[allocative(skip)]
+        #[starlark_pagable(skip)]
+        pub(crate) Option<Arc<(NodeKey, mihengir_kernel::topo::EdgeHandle)>>,
+    );
 }
 
 mod sketch_value {
@@ -142,13 +162,14 @@ mod function {
     use starlark::any::ProvidesStaticType;
     use starlark::values::{NoSerialize, StarlarkPagable};
 
-    use super::{SketchValue, Solid};
+    use super::{Selection, SketchValue, Solid};
 
     /// A builtin; the Starlark type `function`.
     #[derive(Clone, Debug, ProvidesStaticType, NoSerialize, Allocative, StarlarkPagable)]
     pub(crate) struct Function {
         pub(crate) name: String,
         pub(crate) this: Option<Solid>,
+        pub(crate) selection: Option<Selection>,
         pub(crate) sketch: Option<SketchValue>,
     }
 }
@@ -178,7 +199,7 @@ pub(crate) use arc::ArcTo;
 pub(crate) use failed::Failed;
 pub(crate) use function::Function;
 pub(crate) use sketch_value::SketchValue;
-pub(crate) use solid::Solid;
+pub(crate) use solid::{EdgeRef, FaceRef, Selection, Solid};
 
 starlark_simple_value!(Solid);
 starlark_simple_value!(SketchValue);
@@ -350,6 +371,7 @@ impl<'v> StarlarkValue<'v> for Solid {
                 heap.alloc(Function {
                     name: name.to_owned(),
                     this: Some(self.clone()),
+                    selection: None,
                     sketch: None,
                 })
             });
@@ -434,6 +456,7 @@ impl<'v> StarlarkValue<'v> for SketchValue {
                 name: name.to_owned(),
                 this: None,
                 sketch: Some(self.clone()),
+                selection: None,
             }));
         }
         let of_a_solid = || {

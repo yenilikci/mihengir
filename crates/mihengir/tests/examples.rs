@@ -715,7 +715,9 @@ fn the_examples_use_every_builtin() {
                 let after = code[at + name.len()..].chars().next().unwrap_or(' ');
                 match builtin.form {
                     Form::Function => !word(before) && before != '.' && after == '(',
-                    Form::Method | Form::SketchMethod => before == '.' && after == '(',
+                    Form::Method | Form::SketchMethod | Form::SelectionMethod => {
+                        before == '.' && after == '('
+                    }
                     _ => before == '.' && !word(after) && after != '(',
                 }
             })

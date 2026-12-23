@@ -507,7 +507,7 @@ pub(crate) fn failures(
 }
 
 /// `outputs` and the nodes that they are built from.
-fn needed(graph: &Graph, outputs: &[NodeKey]) -> BTreeSet<NodeKey> {
+pub(crate) fn needed(graph: &Graph, outputs: &[NodeKey]) -> BTreeSet<NodeKey> {
     let mut found = BTreeSet::new();
     let mut open = outputs.to_vec();
     while let Some(node) = open.pop() {
@@ -522,7 +522,7 @@ impl State {
     /// Evaluates nodes within what is left of the budgets, and reports those
     /// that fail. `None` if nothing was evaluated: the budgets or the caller
     /// stopped it.
-    fn evaluate(&mut self, nodes: &[NodeKey]) -> Option<model::Evaluation> {
+    pub(crate) fn evaluate(&mut self, nodes: &[NodeKey]) -> Option<model::Evaluation> {
         let limits = self.limits.as_ref()?;
         let deadline = &limits.deadline;
         let options = EvalOptions::new(&**deadline)

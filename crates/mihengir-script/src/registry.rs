@@ -45,6 +45,8 @@ pub enum Kind {
     Points,
     /// A list of sketches, each with its height: `(sketch, z)`.
     Sections,
+    /// Two face references.
+    FacePair,
     /// Any value.
     Any,
 }
@@ -86,6 +88,8 @@ pub enum Form {
     Attribute,
     /// A method of a sketch: `sketch.move(…)`.
     SketchMethod,
+    /// A method of an edge selection.
+    SelectionMethod,
 }
 
 pub(crate) type Run = for<'v> fn(&Call<'_, 'v>) -> Result<Value<'v>, Diagnostic>;
@@ -458,6 +462,33 @@ pub static BUILTINS: &[Builtin] = &[
         run: builtins::align,
     },
     Builtin {
+        name: "face",
+        form: Form::Method,
+        parameters: &[required("role", Kind::Text)],
+        returns: "face",
+        description: "One face by source role. Box sides use local +x, -x, +y, -y.",
+        example: "top = s.face('top')",
+        run: crate::selectors::face,
+    },
+    Builtin {
+        name: "edges",
+        form: Form::Method,
+        parameters: &[required("between", Kind::FacePair)],
+        returns: "edge selection",
+        description: "Shared edges of distinct faces. Use len for the count.",
+        example: "es = s.edges(between=(s.face('top'), s.face('+x')))",
+        run: crate::selectors::edges,
+    },
+    Builtin {
+        name: "one",
+        form: Form::SelectionMethod,
+        parameters: &[],
+        returns: "edge",
+        description: "Require a unique edge.",
+        example: "s.edges((s.face('top'), s.face('+x'))).one()",
+        run: crate::selectors::one,
+    },
+    Builtin {
         name: "bbox",
         form: Form::Attribute,
         parameters: &[],
@@ -561,8 +592,6 @@ pub(crate) static PLANNED: &[(&str, Form, &str)] = &[
         Form::Function,
         "check that `(a & b).volume` is 0*mm3; between curved solids that can miss a few hundredths of a millimetre",
     ),
-    ("edges", Form::Method, "edges cannot be selected yet"),
-    ("face", Form::Method, "faces cannot be selected yet"),
     ("fillet", Form::Method, "leave the edges sharp"),
     ("chamfer", Form::Method, "leave the edges sharp"),
 ];
