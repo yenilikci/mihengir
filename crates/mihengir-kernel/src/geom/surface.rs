@@ -604,6 +604,23 @@ pub enum Surface {
     Screw(super::Screw),
 }
 
+impl Surface {
+    /// The name of a surface's kind, for diagnostics and selectors.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Surface::Plane(_) => "plane",
+            Surface::Cylinder(_) => "cylinder",
+            Surface::Cone(_) => "cone",
+            Surface::Sphere(_) => "sphere",
+            Surface::Torus(_) => "torus",
+            Surface::Extrusion(_) => "extrusion",
+            Surface::Revolution(_) => "revolution",
+            Surface::Screw(_) => "screw",
+        }
+    }
+}
+
 /// Applies `$body` to the surface inside every variant of `$surface`.
 macro_rules! each_surface {
     ($surface:expr, $inner:ident => $body:expr) => {

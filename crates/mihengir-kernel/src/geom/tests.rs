@@ -669,6 +669,7 @@ fn swept_surfaces_intern_by_generatrix_and_sweep() {
     };
     let extrusion = |c: Curve, d: UnitVector3| Surface::Extrusion(Extrusion::new(c, d).unwrap());
     let base = extrusion(circle(UnitVector3::Z), dir(0.0, 1.0, 1.0));
+    assert_eq!(base.kind(), "extrusion");
     let (a, b) = intern_pair(
         base.clone(),
         extrusion(circle(UnitVector3::Z), dir(0.0, -1.0, -1.0)),

@@ -42,11 +42,9 @@ pub struct Span {
 }
 
 impl Span {
-    /// Whether `other` lies within this.
-    pub(crate) fn contains(&self, other: &Self) -> bool {
-        self.file == other.file
-            && (self.line, self.column) <= (other.line, other.column)
-            && (other.end_line, other.end_column) <= (self.end_line, self.end_column)
+    /// Positions in this half-open span of the script.
+    pub(crate) fn positions(&self) -> std::ops::Range<(usize, usize)> {
+        (self.line, self.column)..(self.end_line, self.end_column)
     }
 }
 

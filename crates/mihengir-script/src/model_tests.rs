@@ -94,6 +94,7 @@ fn nothing_is_callable_without_being_registered() {
     for (value, forms) in [
         ("sphere(r=1)", &[Form::Method, Form::Attribute][..]),
         ("circle(r=1)", &[Form::SketchMethod]),
+        ("box(1,1,1).faces('plane')", &[Form::SelectionMethod]),
         (
             "(lambda s: s.edges((s.face('top'),s.face('+x'))))(box(1,1,1))",
             &[Form::SelectionMethod],
@@ -470,12 +471,13 @@ fn a_failed_value_never_passes_a_check() {
 }
 
 #[test]
-fn approx_is_only_for_expect() {
+fn approx_is_not_an_equality_operator() {
     for source in [
         "x = 2*mm == approx(2*mm, rel=0.1)",
         "x = approx(2*mm, rel=0.1) == 2*mm",
         "expect(2 == approx(2, rel=0.1))",
         "expect(2 != approx(2, rel=0.1))",
+        "expect(2 != approx(2,rel=0) and len(cylinder(4,2).faces('cylinder',r=approx(2*mm,rel=0)))==1)",
         "expect(approx(2, rel=0.1), 2)",
         "expect(approx(2, rel=0.1))",
     ] {
@@ -486,7 +488,7 @@ fn approx_is_only_for_expect() {
         );
     }
     assert_snapshot!(problems("s = box(1, 1, 1)\nexpect([s.volume], [approx(1*mm3, rel=0.01)])"), @r"
-    error[E_TYPE]: `approx` works only as the second argument of `expect`
+    error[E_TYPE]: `approx` works only as the second argument of `expect` or as the radius filter of `faces`
      --> part.star:2:1
       hint: write expect(x, approx(…)) instead of expect(x == approx(…))
     ");
@@ -521,6 +523,7 @@ fn stops(source: &str) -> Vec<u32> {
 fn a_query_that_is_stopped_inside_a_call_is_not_a_type_error() {
     for source in [
         "s = sphere(r=3) - box(1, 9, 1)\nn = int(s.volume / (1*mm3))",
+        "s = box(4,6,8)\ncount = len(s.faces('plane'))",
         "s = box(4,6,8)\nedge = s.edges((s.face('top'), s.face('+x'))).one()",
     ] {
         for (cancel, expected) in [

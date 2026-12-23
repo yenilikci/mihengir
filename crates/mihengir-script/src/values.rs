@@ -62,6 +62,9 @@ mod solid {
     );
 
     #[derive(Clone, Debug, ProvidesStaticType, NoSerialize, Allocative, StarlarkPagable)]
+    pub(crate) struct FaceSelection(pub(crate) Selection);
+
+    #[derive(Clone, Debug, ProvidesStaticType, NoSerialize, Allocative, StarlarkPagable)]
     pub(crate) struct Selection(
         #[allocative(skip)]
         #[starlark_pagable(skip)]
@@ -191,6 +194,7 @@ mod approx {
     pub(crate) struct Approx {
         pub(crate) value: Quantity,
         pub(crate) tolerance: f64,
+        pub(crate) site: Option<(usize, usize)>,
     }
 }
 
@@ -199,7 +203,7 @@ pub(crate) use arc::ArcTo;
 pub(crate) use failed::Failed;
 pub(crate) use function::Function;
 pub(crate) use sketch_value::SketchValue;
-pub(crate) use solid::{EdgeRef, FaceRef, Selection, Solid};
+pub(crate) use solid::{EdgeRef, FaceRef, FaceSelection, Selection, Solid};
 
 starlark_simple_value!(Solid);
 starlark_simple_value!(SketchValue);
@@ -541,7 +545,7 @@ pub(crate) fn guessed(name: &str, form: Form) -> Option<&'static str> {
 pub(crate) fn misplaced_approx() -> Diagnostic {
     Diagnostic::error(
         codes::TYPE,
-        "`approx` works only as the second argument of `expect`",
+        "`approx` works only as the second argument of `expect` or as the radius filter of `faces`",
     )
     .with_hint("write expect(x, approx(…)) instead of expect(x == approx(…))")
 }

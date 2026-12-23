@@ -35,6 +35,7 @@ pub(crate) enum Argument {
     Solid(NodeKey),
     Solids(Vec<NodeKey>),
     Faces([crate::values::FaceRef; 2]),
+    RadiusFilter(crate::values::Approx),
     Sketch(Arc<Sketch>),
     /// In millimetres.
     Point([f64; 2]),
@@ -95,6 +96,7 @@ impl<'v> Call<'_, 'v> {
         quantity, optional_quantity, Quantity, Quantity;
         text, optional_text, Text, String;
         solid, optional_solid, Solid, NodeKey;
+        , optional_radius, RadiusFilter, crate::values::Approx;
         faces, optional_faces, Faces, [crate::values::FaceRef; 2];
         solids, optional_solids, Solids, Vec<NodeKey>;
         sketch, optional_sketch, Sketch, Arc<Sketch>;
@@ -366,7 +368,7 @@ fn read(parameter: &Parameter, value: Value<'_>) -> Result<Option<Argument>, Dia
                 Some(text) => {
                     return Err(Diagnostic::error(
                         codes::CALL_ARGUMENTS,
-                        format_args!("`{name}` cannot be \"{text}\""),
+                        format_args!("`{name}` cannot be \"{text:.64}\""),
                     )
                     .with_hint(format!("use one of {list}")));
                 }
@@ -425,6 +427,20 @@ fn read(parameter: &Parameter, value: Value<'_>) -> Result<Option<Argument>, Dia
                 Some(sections) => Argument::Sections(sections),
                 None => return Ok(None),
             }
+        }
+        Kind::RadiusFilter => {
+            let filter = crate::values::Approx::from_value(value)
+                .ok_or_else(|| expects("a length with approx"))?;
+            if filter.value.dimension() != Dimension::LENGTH
+                || filter.value.value() <= 0.0
+                || !filter.tolerance.is_finite()
+            {
+                return Err(Diagnostic::error(
+                    codes::CALL_ARGUMENTS,
+                    "`r` needs a positive length with a finite tolerance",
+                ));
+            }
+            Argument::RadiusFilter(*filter)
         }
         Kind::FacePair => {
             let Some([a, b]) = TupleRef::from_value(value).map(TupleRef::content) else {

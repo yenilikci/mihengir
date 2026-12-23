@@ -614,8 +614,15 @@ pub(crate) fn approx<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
             "the tolerance of `approx` is negative",
         ));
     }
-    call.model.lock().last_approx.clone_from(&call.span);
-    Ok(call.heap.alloc(Approx { value, tolerance }))
+    let site = call.span.as_ref().map(|span| (span.line, span.column));
+    if let Some(position) = site {
+        call.model.lock().approx_sites.insert(position);
+    }
+    Ok(call.heap.alloc(Approx {
+        value,
+        tolerance,
+        site,
+    }))
 }
 
 pub(crate) fn expect<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
@@ -635,8 +642,8 @@ pub(crate) fn expect<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>> {
     if expected.is_none() {
         // A number, which is not ours, finds itself unequal to any `approx`.
         let state = call.model.lock();
-        if let (Some(here), Some(approx)) = (&call.span, &state.last_approx)
-            && here.contains(approx)
+        if let Some(here) = &call.span
+            && state.approx_sites.range(here.positions()).next().is_some()
         {
             return Err(misplaced_approx());
         }

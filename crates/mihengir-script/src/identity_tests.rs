@@ -775,3 +775,137 @@ part('p',s)";
     let message = &result.diagnostics[0].message;
     assert!(message.contains("cannot be confirmed"), "{message}");
 }
+
+#[test]
+fn radius_query_follows_the_hole_across_edits() {
+    let mut cache = Evaluator::default();
+    for (left, right, tools, rotation, x, y) in [
+        (2., 2.75, "left,right", "", 10., 0.),
+        (2., 2.75, "right,left", "", 10., 0.),
+        (2.75, 2., "right,left", "", -10., 0.),
+        (2.75, 2., "left,right", ".rotate('z',90)", 0., -10.),
+    ] {
+        let source = format!(
+            "base=box(40,20,4)
+left=cylinder(h=6,r={left}).move(x=-10)
+right=cylinder(h=6,r={right}).move(x=10)
+plate=(base-[{tools}]){rotation}
+walls=plate.faces(type='cylinder',r=approx(2.75*mm,abs=0.01*mm))
+expect(len(walls)==1)
+edge=plate.edges(between=(plate.face('top'),walls.one())).one()
+part('plate',plate)"
+        );
+        for _ in 0..2 {
+            let (body, id) = selected(&mut cache, &source);
+            let Curve::Circle(rim) = body.edge(id).unwrap().curve() else {
+                panic!("expected a circular rim")
+            };
+            assert_eq!(
+                rim.frame().origin().to_mm_dvec3(),
+                glam::DVec3::new(x, y, 2.)
+            );
+            assert_eq!([rim.radius().mm()], [2.75]);
+            let top = at(&body, 2, (2., 1.));
+            let walls = body
+                .faces()
+                .filter_map(|(wall, face)| {
+                    let Surface::Cylinder(c) = body.surfaces().get(face.surface()).unwrap() else {
+                        return None;
+                    };
+                    let centre = c.frame().origin().to_mm_dvec3();
+                    (centre.truncate() == glam::DVec2::new(x, y) && c.radius() == rim.radius())
+                        .then_some(wall)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(walls.len(), 1);
+            assert_eq!(body.shared_edges(top, walls[0]).unwrap(), [id]);
+        }
+    }
+}
+
+#[test]
+fn geometric_faces_count_topology_and_check_identity_only_on_one() {
+    use crate::tests::{output, problems};
+    output(
+        "s=cylinder(4,2)
+expect(len(s.faces('plane'))==2)
+expect(s.faces('cylinder').one()==s.face('side'))
+expect(len(cone(4,2).faces('cone'))==1)
+expect(len(sphere(2).faces('sphere'))==1)
+expect(len(torus(5,1).faces('torus'))==1)
+expect(len(thread(10,1.5,0.8,1).faces('screw'))==2)
+expect(len(extrude(rectangle(3,4),2).faces('extrusion'))==0)
+expect(len(revolve(outline([(3,0),arc((1,2),center=(1,0)),(1,0)])).faces('revolution'))==1)
+a=box(4,4,2)
+b=box(4,4,2).move(x=4)
+expect(len((a+b).faces('plane'))==6)
+expect(len((s-box(1,8,8)).faces('cylinder'))==2)",
+    );
+    let pair = "s=cylinder(4,2).linear_pattern(2,x=10)\nf=s.faces('cylinder',r=approx(2*mm,rel=0))";
+    output(&format!("{pair}\nexpect(len(f)==2)"));
+    let error = problems(&format!("{pair}\nf.one()"));
+    assert!(error.contains("2 matches"), "{error}");
+    let miss = problems("cylinder(4,2).faces('cylinder',r=approx(3*mm,rel=0)).one()");
+    assert!(miss.contains("nearest radius 2 mm"), "{miss}");
+}
+
+#[test]
+fn geometric_radius_uses_the_inclusive_explicit_tolerance() {
+    use crate::tests::{output, problems};
+    for (r, n) in [
+        (2.5_f64.next_down(), 1),
+        (2.5, 1),
+        (2.5_f64.next_up(), 0),
+        (1.5, 1),
+        (1.5_f64.next_down(), 0),
+    ] {
+        output(&format!(
+            "s=cylinder(4,{r})\nexpect(len(s.faces('cylinder',r=approx(0.2*cm,rel=0.25,abs=0.1*mm)))=={n})\nexpect(len(s.faces('cylinder',r=approx(2*mm,abs=0.5*mm)))=={n})"
+        ));
+    }
+    for query in [
+        "s.faces('unknown')",
+        "s.faces('plane',r=approx(1*mm,rel=0))",
+        "s.faces('cylinder',r=2*mm)",
+        "s.faces('cylinder',r=approx(2,rel=0))",
+        "s.faces('cylinder',r=approx(2*deg,rel=0))",
+        "s.faces('cylinder',r=approx(0*mm,rel=0))",
+        "s.faces('cylinder',r=approx(2*mm,rel=1e308))",
+        "s.faces('cylinder',r=approx(2*mm))",
+    ] {
+        let message = problems(&format!("s=cylinder(4,2)\n{query}"));
+        assert!(
+            message.contains("E_TYPE") || message.contains("E_CALL_ARGUMENTS"),
+            "{query}: {message}"
+        );
+    }
+}
+
+#[test]
+fn geometric_faces_do_not_hide_an_uncertain_identity() {
+    let source = "a=cylinder(4,2)
+b=cylinder(4,2)
+s=((a+b)&box(4,8,8).move(x=3))&box(8,8,4).move(z=3.99)
+f=s.faces('cylinder')
+expect(len(f)==1)";
+    crate::tests::output(source);
+    let message = crate::tests::problems(&format!("{source}\nf.one()"));
+    assert!(
+        message.contains("identity cannot be confirmed"),
+        "{message}"
+    );
+}
+
+#[test]
+fn geometric_face_selections_obey_the_memory_limit() {
+    let mut limits = options();
+    limits.limits.heap_bytes = 1 << 20;
+    let result = crate::tests::run_with(
+        "s=cylinder(4,2)\nfor i in range(10000):\n  f=s.faces('cylinder')",
+        &limits,
+    );
+    assert_eq!(
+        crate::tests::code(&result),
+        crate::codes::MEMORY_BUDGET_EXCEEDED
+    );
+}
