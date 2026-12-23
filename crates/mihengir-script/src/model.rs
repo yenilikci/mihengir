@@ -181,8 +181,9 @@ pub(crate) struct State {
     /// Whether the script has got a value that stands for a failure. Not
     /// every use of one can be noticed, such as `0 != failed`.
     pub(crate) any_failed: bool,
-    /// The last call of `approx`.
-    pub(crate) last_approx: Option<Span>,
+    /// Source positions of approximations not consumed by a radius filter.
+    /// One entry per call site, even inside a loop.
+    pub(crate) approx_sites: BTreeSet<(usize, usize)>,
     /// The names that `param` was called with, also if the call failed.
     pub(crate) declared: BTreeSet<String>,
     /// The first limit that was passed, also if its error was not listed.

@@ -27,20 +27,6 @@ pub(super) struct NonPlanar {
     pub kind: &'static str,
 }
 
-/// The name of a surface's kind, for diagnostics.
-pub(super) const fn surface_kind(surface: &Surface) -> &'static str {
-    match surface {
-        Surface::Plane(_) => "plane",
-        Surface::Cylinder(_) => "cylinder",
-        Surface::Cone(_) => "cone",
-        Surface::Sphere(_) => "sphere",
-        Surface::Torus(_) => "torus",
-        Surface::Extrusion(_) => "extrusion",
-        Surface::Revolution(_) => "revolution",
-        Surface::Screw(_) => "screw",
-    }
-}
-
 /// A planar face as polygons, in millimetres.
 #[derive(Clone, Debug)]
 pub(super) struct PlanarFace {
@@ -212,7 +198,7 @@ impl PlanarSolid {
                 return Err(NonPlanar {
                     operand,
                     face: id,
-                    kind: surface.map_or("unknown", surface_kind),
+                    kind: surface.map_or("unknown", Surface::kind),
                 });
             };
             let frame = plane.frame();

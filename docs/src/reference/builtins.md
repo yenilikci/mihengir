@@ -383,6 +383,19 @@ One face by source role. Box sides use local +x, -x, +y, -y. Returns: face.
 top = s.face('top')
 ```
 
+## `s.faces(type, r=None)`
+
+Faces by surface type. Only cylinders accept a radius filter. Returns: face selection.
+
+| Parameter | Takes | Default |
+|---|---|---|
+| `type` | "plane" or "cylinder" or "cone" or "sphere" or "torus" or "extrusion" or "revolution" or "screw" | required |
+| `r` | positive length with `approx` | none |
+
+```python
+cylinder(4,2).faces(type='cylinder', r=approx(2*mm, rel=0))
+```
+
 ## `s.edges(between)`
 
 Shared edges of distinct faces. Use len for the count. Returns: edge selection.
@@ -395,9 +408,9 @@ Shared edges of distinct faces. Use len for the count. Returns: edge selection.
 es = s.edges(between=(s.face('top'), s.face('+x')))
 ```
 
-## `es.one()`
+## `selection.one()`
 
-Require a unique edge. Returns: edge.
+Require one identifiable face or edge. Returns: face or edge.
 
 ```python
 s.edges((s.face('top'), s.face('+x'))).one()

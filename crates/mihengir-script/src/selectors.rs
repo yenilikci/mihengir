@@ -1,9 +1,10 @@
-//! Script references to source faces and their shared edges (ADR 0048).
+//! Script references to source faces and their shared edges (ADRs 0048 and 0049).
 
 use std::collections::BTreeSet;
-use std::fmt::{self, Display};
+use std::fmt::{self, Display, Write as _};
 use std::sync::Arc;
 
+use mihengir_kernel::geom::Surface;
 use mihengir_kernel::model::{Graph, NodeKey, Operation};
 use mihengir_kernel::topo::{
     Body, EdgeHandle, EdgeId, FaceHandle, FaceId, FaceResolutionError, FeatureId, Role,
@@ -16,7 +17,7 @@ use crate::codes;
 use crate::diagnostic::Diagnostic;
 use crate::model::needed;
 use crate::registry::{BUILTINS, Form, find};
-use crate::values::{EdgeRef, FaceRef, Failed, Function, Selection};
+use crate::values::{Approx, EdgeRef, FaceRef, FaceSelection, Failed, Function, Selection};
 
 #[derive(Debug)]
 pub(crate) struct SourceFace {
@@ -26,9 +27,15 @@ pub(crate) struct SourceFace {
 }
 
 #[derive(Debug)]
-pub(crate) struct Matches {
-    count: i32,
-    single: Result<EdgeRef, (Box<[EdgeId]>, String)>,
+pub(crate) enum Matches {
+    Edges {
+        count: i32,
+        single: Result<EdgeRef, (Box<[EdgeId]>, String)>,
+    },
+    Faces {
+        count: i32,
+        single: Result<FaceRef, String>,
+    },
 }
 
 starlark_simple_value!(FaceRef);
@@ -76,7 +83,9 @@ impl<'v> StarlarkValue<'v> for Selection {
     fn length(&self) -> starlark::Result<i32> {
         self.0
             .as_ref()
-            .map(|s| s.count)
+            .map(|s| match **s {
+                Matches::Edges { count, .. } | Matches::Faces { count, .. } => count,
+            })
             .ok_or_else(|| starlark::Error::new_other(std::io::Error::other("missing selection")))
     }
     fn get_attr(&self, name: &str, heap: Heap<'v>) -> Option<Value<'v>> {
@@ -313,7 +322,7 @@ pub(crate) fn edges<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>, Diagnostic> {
             let bytes = description.len() + size_of_val(ids.as_slice());
             (Err((ids.into_boxed_slice(), description)), bytes)
         };
-        let selection = Selection(Some(Arc::new(Matches { count, single })));
+        let selection = Selection(Some(Arc::new(Matches::Edges { count, single })));
         Ok((call.heap.alloc(selection), bytes + size_of::<Matches>()))
     })
 }
@@ -323,11 +332,148 @@ pub(crate) fn one<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>, Diagnostic> {
         .selection
         .and_then(|s| s.0.as_ref())
         .ok_or_else(|| internal("selection"))?;
-    match &matches.single {
-        Ok(edge) => Ok(call.heap.alloc(edge.clone())),
-        Err((ids, roles)) => Err(problem(format!(
+    match &**matches {
+        Matches::Faces { single, .. } => Ok(call.heap.alloc(single.clone().map_err(problem)?)),
+        Matches::Edges {
+            single: Ok(edge), ..
+        } => Ok(call.heap.alloc(edge.clone())),
+        Matches::Edges {
+            single: Err((ids, roles)),
+            ..
+        } => Err(problem(format!(
             "edge between {roles} has {}",
             candidates(ids)
         ))),
     }
+}
+
+starlark_simple_value!(FaceSelection);
+
+impl Display for FaceSelection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("<face selection>")
+    }
+}
+
+#[starlark_value(type = "face_selection")]
+impl<'v> StarlarkValue<'v> for FaceSelection {
+    fn length(&self) -> starlark::Result<i32> {
+        self.0.length()
+    }
+    fn get_attr(&self, name: &str, heap: Heap<'v>) -> Option<Value<'v>> {
+        self.0.get_attr(name, heap)
+    }
+    fn has_attr(&self, name: &str, heap: Heap<'v>) -> bool {
+        self.0.has_attr(name, heap)
+    }
+    fn dir_attr(&self) -> Vec<String> {
+        self.0.dir_attr()
+    }
+}
+
+fn geometric_matches(
+    body: &Body,
+    kind: &str,
+    radius: Option<Approx>,
+    state: &crate::model::State,
+) -> Result<(Vec<FaceId>, String), Diagnostic> {
+    let mut ids = Vec::new();
+    let mut nearest = None;
+    for (id, face) in body.faces() {
+        if state.interrupted() {
+            return Err(problem("face selection interrupted"));
+        }
+        let surface = body
+            .surfaces()
+            .get(face.surface())
+            .ok_or_else(|| internal("surface"))?;
+        if surface.kind() != kind {
+            continue;
+        }
+        if let Some(filter) = radius {
+            let Surface::Cylinder(c) = surface else {
+                return Err(internal("cylinder"));
+            };
+            let actual = c.radius().mm();
+            let target = filter.value.value();
+            let distance = (actual - target).abs();
+            if distance > filter.tolerance {
+                if nearest.is_none_or(|r: f64| {
+                    distance
+                        .total_cmp(&(r - target).abs())
+                        .then_with(|| actual.total_cmp(&r))
+                        .is_lt()
+                }) {
+                    nearest = Some(actual);
+                }
+                continue;
+            }
+        }
+        ids.push(id);
+    }
+    let mut label = kind.to_owned();
+    if let Some(filter) = radius {
+        label = format!(
+            "{kind} r={} mm ± {} mm",
+            filter.value.value(),
+            filter.tolerance
+        );
+        if ids.is_empty()
+            && let Some(r) = nearest
+        {
+            let _ = write!(label, ", nearest radius {r} mm");
+        }
+    }
+    Ok((ids, label))
+}
+
+pub(crate) fn faces<'v>(call: &Call<'_, 'v>) -> Result<Value<'v>, Diagnostic> {
+    let node = call.this()?;
+    let kind = call.text("type")?;
+    let radius = call.optional_radius("r");
+    if let Some(filter) = radius {
+        if kind != "cylinder" {
+            return Err(Diagnostic::error(
+                codes::CALL_ARGUMENTS,
+                "`r` requires type='cylinder'",
+            ));
+        }
+        // Keep other approximations in the same expectation visible.
+        if let Some(site) = filter.site {
+            call.model.lock().approx_sites.remove(&site);
+        }
+    }
+    query(call, &[], |body, state, _| {
+        let (ids, label) = geometric_matches(body, &kind, radius, state)?;
+        let count = i32::try_from(ids.len()).map_err(|_| problem("too many faces"))?;
+        // Keep geometric cardinality independent of whether one() can save the identity.
+        let single = if let [id] = ids.as_slice() {
+            match body.face_handle(*id) {
+                Ok(handle) if body.resolve_face(&handle) == Ok(*id) => {
+                    Ok(FaceRef(Some(Arc::new(SourceFace {
+                        node,
+                        role: label,
+                        handle,
+                    }))))
+                }
+                _ => Err(format!(
+                    "{label} has one match {id:?} whose identity cannot be confirmed"
+                )),
+            }
+        } else {
+            Err(format!("{label} has {}", candidates(&ids)))
+        };
+        let bytes = match &single {
+            Ok(face) => {
+                let source = face.0.as_ref().ok_or_else(|| internal("face"))?;
+                size_of::<SourceFace>() + source.handle.storage_bytes() + source.role.len()
+            }
+            Err(message) => message.len(),
+        };
+        let selection = Selection(Some(Arc::new(Matches::Faces { count, single })));
+        Ok((
+            call.heap.alloc(FaceSelection(selection)),
+            bytes + size_of::<Matches>(),
+        ))
+    })
 }

@@ -47,6 +47,8 @@ pub enum Kind {
     Sections,
     /// Two face references.
     FacePair,
+    /// A radius with an explicit tolerance.
+    RadiusFilter,
     /// Any value.
     Any,
 }
@@ -471,6 +473,30 @@ pub static BUILTINS: &[Builtin] = &[
         run: crate::selectors::face,
     },
     Builtin {
+        name: "faces",
+        form: Form::Method,
+        parameters: &[
+            required(
+                "type",
+                Kind::Choice(&[
+                    "plane",
+                    "cylinder",
+                    "cone",
+                    "sphere",
+                    "torus",
+                    "extrusion",
+                    "revolution",
+                    "screw",
+                ]),
+            ),
+            optional("r", Kind::RadiusFilter),
+        ],
+        returns: "face selection",
+        description: "Faces by surface type. Only cylinders accept a radius filter.",
+        example: "cylinder(4,2).faces(type='cylinder', r=approx(2*mm, rel=0))",
+        run: crate::selectors::faces,
+    },
+    Builtin {
         name: "edges",
         form: Form::Method,
         parameters: &[required("between", Kind::FacePair)],
@@ -483,8 +509,8 @@ pub static BUILTINS: &[Builtin] = &[
         name: "one",
         form: Form::SelectionMethod,
         parameters: &[],
-        returns: "edge",
-        description: "Require a unique edge.",
+        returns: "face or edge",
+        description: "Require one identifiable face or edge.",
         example: "s.edges((s.face('top'), s.face('+x'))).one()",
         run: crate::selectors::one,
     },

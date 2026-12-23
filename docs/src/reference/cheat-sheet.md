@@ -22,7 +22,7 @@ expect(bracket.volume, approx(20*mm * t * (width + 25*mm - t) - holes_volume, re
 - Quantities calculate: `mm*mm` is an area, `mm/mm` a number, `360*deg/6` an angle. Adding or comparing a quantity and a bare number is an error: write `x + 1*mm`, `x > 0*mm`. `//` and `%` refuse quantities; a count is `int(w / pitch)`.
 - Do not name a variable like a builtin: after `box = …`, `box(…)` no longer works.
 - `a + b` unites solids, `a - b` cuts, `a & b` intersects. `a + [b, c]` and `a - [b, c]` take a list, faster than a loop.
-- Solids never change: `s.move(…)` returns a new one. Below, `s` is any solid. `rotate` turns about the world axes through the origin, so rotate first, then move: `cylinder(h=9*mm, d=3*mm).rotate("x", 90*deg).move(z=5*mm)`.
+- Solids are immutable. `s` denotes a solid. `rotate` turns about the world axes through the origin, so rotate first, then move: `cylinder(h=9*mm, d=3*mm).rotate("x", 90*deg).move(z=5*mm)`.
 - There is no fillet, chamfer, or scale yet, and no `sum` or `round`.
 - Every primitive is centred on the origin: `box(10, 10, 4)` reaches from z = -2 to z = 2. So is an extrusion in z; in x and y it lies where its sketch does. `revolve`, `sweep`, `loft` and `hole` are not centred.
 - A sketch is flat and no solid: only `extrude`, `revolve`, `sweep` and `loft` take it. `sketch - hole` and `sketch - [a, b]` cut sketches out of it, which must lie inside without touching an edge or each other. Sketches cannot be added: draw one outline, or add the solids.
@@ -67,6 +67,7 @@ expect(bracket.volume, approx(20*mm * t * (width + 25*mm - t) - holes_volume, re
 - `s.next_to(other, side, gap=0)`: A copy moved along one axis until it touches `other` on this side of it; `"+z"` is on top. The other two coordinates stay. A negative `gap` makes them overlap. `lid = box(9, 9, 3).next_to(s, "+z")`
 - `s.align(other, x=None, y=None, z=None)`: A copy moved so that the same side of both boxes, `"min"`, `"center"` or `"max"`, has the same coordinate, for each axis given. `rib = box(2, 20, 9).align(s, x="min", z="min")`
 - `s.face(role)`: One face by source role. Box sides use local +x, -x, +y, -y. `top = s.face('top')`
+- `s.faces(type, r=None)`: Faces by surface type. Only cylinders accept a radius filter. `cylinder(4,2).faces(type='cylinder', r=approx(2*mm, rel=0))`
 - `s.edges(between)`: Shared edges of distinct faces. Use len for the count. `es = s.edges(between=(s.face('top'), s.face('+x')))`
 
 ## Attributes of a solid
@@ -76,9 +77,9 @@ expect(bracket.volume, approx(20*mm * t * (width + 25*mm - t) - holes_volume, re
 - `s.area`: The area of the surface. `s.area`
 - `s.center_of_mass`: The centre of mass, for a uniform density. `expect(s.center_of_mass.x < 5*mm)`
 
-## Methods of an edge selection
+## Methods of a selection
 
-- `es.one()`: Require a unique edge. `s.edges((s.face('top'), s.face('+x'))).one()`
+- `selection.one()`: Require one identifiable face or edge. `s.edges((s.face('top'), s.face('+x'))).one()`
 
 ## Methods of a sketch
 

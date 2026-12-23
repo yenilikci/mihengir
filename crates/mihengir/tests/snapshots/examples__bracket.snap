@@ -9,4 +9,4 @@ param t = 4 mm  (default 4, min 2, max 6)
 bracket (aluminium_6061)  solid valid  bbox 40 × 20 × 25 mm  vol 4.68993 ±3.8e-6 cm³  mass 12.7 g
   from (-20, -10, -2) to (20, 10, 23) mm
   faces 10: 2 cylinder, 8 plane   edges 24
-checks 2/2 pass
+checks 3/3 pass

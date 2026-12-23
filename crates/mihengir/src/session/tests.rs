@@ -67,7 +67,7 @@ fn a_report_shows_the_parts_and_the_checks() {
     bracket (aluminium_6061)  solid valid  bbox 40 × 20 × 25 mm  vol 4.68993 ±3.8e-6 cm³  mass 12.7 g
       from (-20, -10, -2) to (20, 10, 23) mm
       faces 10: 2 cylinder, 8 plane   edges 24
-    checks 2/2 pass
+    checks 3/3 pass
     ");
     assert_snapshot!(format!("{:#}", report.to_json()), @r#"
     {
@@ -76,7 +76,7 @@ fn a_report_shows_the_parts_and_the_checks() {
         "failed": 0,
         "left_out": 0,
         "not_passed": [],
-        "passed": 2,
+        "passed": 3,
         "undecided": 0
       },
       "diagnostics": [],

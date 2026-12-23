@@ -79,3 +79,4 @@ What becomes easier or harder, and what follow-up work this creates.
 | [0046](0046-parallel-corpus.md) | Parallel case ranges for the robustness corpus | proposed |
 | [0047](0047-stable-edge-identity.md) | Stable edge identity between faces | proposed |
 | [0048](0048-script-selectors.md) | Script selectors for faces and shared edges | proposed |
+| [0049](0049-geometric-face-selectors.md) | Geometric face selectors | proposed |
