@@ -409,6 +409,15 @@ impl Lineage {
 }
 
 impl Face {
+    /// All possible contributors, including trims with no surviving sample.
+    /// These can prevent a unique match. Confirm a match with [`Self::source_roles`].
+    pub fn possible_source_roles(&self) -> impl Iterator<Item = (FeatureId, Role)> + '_ {
+        self.lineage
+            .0
+            .iter()
+            .map(|c| (c.source.feature, c.source.role))
+    }
+
     /// Surviving feature roles, including contributors to a merged face.
     pub fn source_roles(&self) -> impl Iterator<Item = (FeatureId, Role)> + '_ {
         self.lineage.sources().map(|s| (s.feature, s.role))

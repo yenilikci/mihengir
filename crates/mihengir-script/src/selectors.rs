@@ -5,7 +5,9 @@ use std::fmt::{self, Display};
 use std::sync::Arc;
 
 use mihengir_kernel::model::{Graph, NodeKey, Operation};
-use mihengir_kernel::topo::{Body, EdgeHandle, EdgeId, FaceHandle, FaceId, FaceResolutionError};
+use mihengir_kernel::topo::{
+    Body, EdgeHandle, EdgeId, FaceHandle, FaceId, FaceResolutionError, FeatureId, Role,
+};
 use starlark::starlark_simple_value;
 use starlark::values::{Heap, StarlarkValue, Value, starlark_value};
 
@@ -146,33 +148,43 @@ fn capture(
             _ => None,
         })
         .collect();
+    let matches = |(feature, source): (FeatureId, Role)| {
+        source.to_string() == role
+            || (side.is_some()
+                && source.name() == "side"
+                && source.index().map(|i| i as usize) == side
+                && boxes.contains(&feature))
+    };
     let mut ids = Vec::new();
-
     for (id, face) in body.faces() {
         if stop() {
             return Err(problem("face selection interrupted"));
         }
-        let mut found = false;
-        for (feature, source) in face.source_roles() {
-            let label = source.to_string();
-            found |= label == role
-                || (side.is_some()
-                    && source.name() == "side"
-                    && source.index().map(|i| i as usize) == side
-                    && boxes.contains(&feature));
-        }
-        if found {
+        if face.possible_source_roles().any(matches) {
             ids.push(id);
         }
     }
     match ids.as_slice() {
-        [id] => body
-            .face_handle(*id)
-            .map_err(|e| resolve_error(body, role, e)),
-        [] => Err(problem(format!(
-            "face '{role}' has 0 matches, available roles {:?}",
-            available(body)
-        ))),
+        [id] => {
+            let face = body.face(*id).ok_or_else(|| internal("face"))?;
+            if !face.source_roles().any(matches) {
+                return Err(problem(format!(
+                    "face '{role}' has one possible match {id:?} but its role cannot be confirmed"
+                )));
+            }
+            body.face_handle(*id)
+                .map_err(|e| resolve_error(body, role, e))
+        }
+        [] => {
+            // Many queries can reuse one large string. Bound each retained diagnostic.
+            let end = role.floor_char_boundary(64.min(role.len()));
+            let suffix = if end < role.len() { "…" } else { "" };
+            Err(problem(format!(
+                "face '{}{suffix}' has 0 matches, available roles {:?}",
+                &role[..end],
+                available(body)
+            )))
+        }
         _ => Err(problem(format!("face '{role}' has {}", candidates(&ids)))),
     }
 }

@@ -724,3 +724,54 @@ part('out',u)";
         [-2., 2.].map(|y| glam::DVec3::new(-5., y, 2.))
     );
 }
+
+#[test]
+fn selector_regression_thin_unsampled_top_is_a_second_candidate() {
+    let source = "a=box(10,10,2)
+b=box(10,10,2)
+c=cylinder(4,1)
+d=box(1,20,6).move(x=4.49)
+s=((a+b)-c)-d
+f=s.face('top')
+edge=s.edges((f,a.face('-x'))).one()
+part('p',s)";
+    let mut cache = Evaluator::default();
+    for _ in 0..2 {
+        let result = evaluate("part.star", source, &options(), &mut cache);
+        assert_eq!(crate::tests::code(&result), crate::codes::SELECTION);
+        assert!(result.diagnostics[0].message.contains("2 matches"));
+    }
+}
+
+#[test]
+fn selector_regression_invalid_roles_have_bounded_diagnostics() {
+    let source = format!(
+        "s=box(1,1,1)\nr='x'+'ğ'*10000\n{}",
+        "s.face(r)\n".repeat(20)
+    );
+    let result = crate::tests::run(&source);
+    assert_eq!(result.diagnostics.len(), 20);
+    for diagnostic in result.diagnostics {
+        assert_eq!(diagnostic.code, crate::codes::SELECTION);
+        assert!(
+            diagnostic.message.len() < 512,
+            "{}",
+            diagnostic.message.len()
+        );
+    }
+}
+
+#[test]
+fn an_unsampled_role_alone_cannot_confirm_a_face() {
+    let source = "a=box(10,10,2)
+b=box(10,10,2)
+c=cylinder(4,1)
+d=box(10,20,6).move(x=-0.01)
+s=((a+b)-c)-d
+f=s.face('top')
+part('p',s)";
+    let result = crate::tests::run(source);
+    assert_eq!(crate::tests::code(&result), crate::codes::SELECTION);
+    let message = &result.diagnostics[0].message;
+    assert!(message.contains("cannot be confirmed"), "{message}");
+}
