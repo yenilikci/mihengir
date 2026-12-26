@@ -3,12 +3,15 @@
 //! Gallery, generated docs, benchmark runners and budget gates join here as
 //! their milestones land.
 
+mod site;
+
 use std::process::{Command, ExitCode};
 
 const USAGE: &str = "usage: cargo xtask <task>
 
 tasks:
-  ci    run the local checks CI runs: fmt, clippy, tests, docs, WASM build";
+  ci    run the local checks CI runs: fmt, clippy, tests, docs, WASM build
+  site  build the website in target/site: the front page with its parts, and the book";
 
 /// Each step is a program and its arguments.
 const CI_STEPS: &[&[&str]] = &[
@@ -37,11 +40,19 @@ const CI_STEPS: &[&[&str]] = &[
 ];
 
 fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() == Some("ci") {
-        run_all(CI_STEPS)
-    } else {
-        eprintln!("{USAGE}");
-        ExitCode::FAILURE
+    match std::env::args().nth(1).as_deref() {
+        Some("ci") => run_all(CI_STEPS),
+        Some("site") => match site::build() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("xtask: {error}");
+                ExitCode::FAILURE
+            }
+        },
+        _ => {
+            eprintln!("{USAGE}");
+            ExitCode::FAILURE
+        }
     }
 }
 

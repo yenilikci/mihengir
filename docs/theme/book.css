@@ -1,0 +1,90 @@
+/* The book in the look of the front page. The fonts come from docs/site, which
+   `cargo xtask site` puts next to the book. */
+@font-face {
+  font-family: "Archivo";
+  src: url("../fonts/archivo.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../fonts/jetbrains-mono.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+:root {
+  --mono-font: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  --code-font-size: .84em;
+  --content-max-width: 780px;
+}
+html.light, html:not(.js) {
+  --bg: #f3f5f1;
+  --fg: #1c2322;
+  --sidebar-bg: #dde2dc;
+  --sidebar-fg: #1c2322;
+  --sidebar-active: #a83a08;
+  --sidebar-spacer: #c3cbc2;
+  --sidebar-header-border-color: #a83a08;
+  --icons: #5b6761;
+  --icons-hover: #1c2322;
+  --links: #3d5a3a;
+  --inline-code-color: #1c2322;
+  --theme-popup-bg: #f3f5f1;
+  --theme-popup-border: #a9b4aa;
+  --theme-hover: #dde2dc;
+  --quote-bg: #e4e9e2;
+  --quote-border: #c9d1c8;
+  --table-border-color: #cdd5cc;
+  --table-header-bg: #cdd5cc;
+  --table-alternate-bg: #e9ede7;
+  --searchbar-bg: #fff;
+  --searchresults-li-bg: #dde2dc;
+  --search-mark-bg: #ffc3a6;
+}
+html.coal {
+  --bg: #1c2322;
+  --fg: #d3dad5;
+  --sidebar-bg: #151a19;
+  --sidebar-fg: #c3ccc6;
+  --sidebar-active: #ff8f5e;
+  --sidebar-spacer: #323c39;
+  --sidebar-header-border-color: #ff8f5e;
+  --links: #ff9d72;
+  --inline-code-color: #f0c9b5;
+  --theme-popup-bg: #232b2a;
+  --theme-hover: #323c39;
+  --quote-bg: #252e2c;
+  --quote-border: #37423f;
+  --table-border-color: #323c39;
+  --table-header-bg: #323c39;
+  --table-alternate-bg: #212928;
+  --searchbar-bg: #2b3432;
+  --searchbar-fg: #f8faf6;
+  --searchresults-li-bg: #2b3432;
+}
+
+html { font-family: "Archivo", "Helvetica Neue", Arial, sans-serif; }
+.content main { line-height: 1.6; }
+.content h1, .content h2, .content h3, .content h4 { font-weight: 700; font-stretch: 112%; letter-spacing: -.012em; line-height: 1.15; text-wrap: balance; }
+.content main a:link, .content main a:visited { text-decoration: underline 1px; text-underline-offset: .2em; }
+.content main .header:link, .content main .header:visited { text-decoration: none; }
+.content blockquote { border-block-width: 0; }
+.light .hljs { background: #e4e9e2; color: #1c2322; }
+.coal .hljs { background: #151a19; }
+.sidebar { font-size: .9375em; }
+.chapter li.part-title { color: inherit; font-weight: 700; }
+
+/* The way back to the front page. mdBook pulls the page up by the height of its
+   menu bar, so this bar goes down by the same height and stays above the menu's
+   hover area. */
+.site-bar { position: relative; z-index: 102; display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem 1.75rem; margin: var(--menu-bar-height) calc(0px - var(--page-padding)) calc(0px - var(--menu-bar-height)); padding: .8rem max(20px, var(--page-padding)); background: #566a55; }
+.site-bar a:link, .site-bar a:visited { color: #f8faf6; font-weight: 550; text-decoration: none; }
+.site-bar a:hover { text-decoration: underline 2px; text-underline-offset: .22em; }
+.site-bar .site-name { margin-right: auto; font-size: 1.2em; font-weight: 750; font-stretch: 125%; letter-spacing: -.02em; }
+.menu-title { visibility: hidden; }
+
+/* Only the themes above fit the website. */
+#mdbook-theme-rust, #mdbook-theme-navy, #mdbook-theme-ayu { display: none; }
+@media print { .site-bar { display: none; } }
