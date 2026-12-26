@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-`mihengir` has not had a release yet. Until 1.0, only the latest release and the `main` branch receive security fixes.
+Until 1.0, only the latest release and the `main` branch receive security fixes.
 
 ## Reporting a vulnerability
 
