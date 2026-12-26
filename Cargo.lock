@@ -1247,7 +1247,7 @@ dependencies = [
 
 [[package]]
 name = "mihengir"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "blake3",
  "insta",
@@ -1261,7 +1261,7 @@ dependencies = [
 
 [[package]]
 name = "mihengir-bench-robustness"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "glam 0.34.3",
  "libm",
@@ -1270,7 +1270,7 @@ dependencies = [
 
 [[package]]
 name = "mihengir-cli"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64",
  "clap",
@@ -1284,7 +1284,7 @@ dependencies = [
 
 [[package]]
 name = "mihengir-io"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "glam 0.34.3",
  "mihengir-kernel",
@@ -1293,7 +1293,7 @@ dependencies = [
 
 [[package]]
 name = "mihengir-kernel"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "blake3",
  "boolmesh",
@@ -1310,7 +1310,7 @@ dependencies = [
 
 [[package]]
 name = "mihengir-render"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "glam 0.34.3",
  "libm",
@@ -1321,7 +1321,7 @@ dependencies = [
 
 [[package]]
 name = "mihengir-script"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "allocative",
  "blake3",
@@ -1340,7 +1340,7 @@ dependencies = [
 
 [[package]]
 name = "mihengir-wasm"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "mihengir",
  "serde_json",
@@ -2672,7 +2672,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "xtask"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "yoke"

@@ -415,7 +415,7 @@ Each milestone ends with a tagged release, gallery entries and updated benchmark
 | M5 | Full agent interface | L | `query`, `export`, `session`; measurement API; expectations; build diff; annotated views, sections, drawings with hidden-line removal; agent skill docs; token gate | An agent completes the tiered task set through MCP alone |
 | M6 | Interchange and assemblies | L | STEP AP242 export and hardened import, 3MF, OBJ, mesh import with validation, named parts, materials, placement, interference | Exported STEP validates in OpenCASCADE for every gallery model; importers survive a fuzzing campaign |
 | M7 | Proof | L | Accuracy, robustness and agent benchmarks with baselines; gallery of 30 or more; browser playground; performance work | All published numbers are reproduced by CI or by a documented script |
-| M8 | 0.1.0 | M | crates.io, npm, binaries, container image, polished docs, launch post | A new user goes from install to an exported STEP in five minutes |
+| M8 | Launch release ([ADR 0050](../adr/0050-first-release-before-m8.md)) | M | crates.io, npm, binaries, container image, polished docs, launch post | A new user goes from install to an exported STEP in five minutes |
 
 After 0.1: NURBS surfaces and freeform lofts, an implicit module for lattices and organic blends, a 2D constraint solver, URDF export, a language server, Python bindings.
 
