@@ -280,7 +280,7 @@ mihengir/
 ├─ docs/               mdBook: tutorials, how-to, reference, explanation, adr/
 ├─ fuzz/               cargo-fuzz targets
 ├─ tests/              conformance corpora
-└─ .github/            workflows, issue and PR templates, CODEOWNERS, dependabot
+└─ .github/            workflows, issue and PR templates, CODEOWNERS
 ```
 
 Kernel modules: `tol.rs`, `math/` (vectors, frames, intervals, predicates, Newton), `geom/` (curves, surfaces, analytic intersection classification), `topo/` (arenas, validity, naming), `mesh/` (TriMesh, BVH, tessellation), `boolean/` (proxy, engine, reconstruct, contracts), `ops/` (primitives, sketch, extrude, revolve, sweep, loft, pattern, fillet, chamfer, offset, thread), `analysis/` (mass, measure, section, thickness, printability), `model/` (graph, eval, report, diagnostics).
@@ -382,7 +382,7 @@ The claim "better output" is made only where a reproducible measurement supports
 
 `README.md`, `LICENSE-MIT`, `LICENSE-APACHE`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant), `SECURITY.md`, `CHANGELOG.md` (generated), `GOVERNANCE.md`, `SUPPORT.md`, `CITATION.cff`, `AGENTS.md`, `llms.txt`, `Cargo.lock`, `rust-toolchain.toml`, `rustfmt.toml`, `clippy.toml`, `deny.toml`, `typos.toml`, `.editorconfig`, `.gitattributes`, `.gitignore`, `release-plz.toml`, `cliff.toml`, `dist-workspace.toml`.
 
-**`.github/`**: issue forms (bug, geometry failure with a required repro script, feature, question), PR template with a checklist, `CODEOWNERS`, `dependabot.yml`, workflows for CI, release, docs, audit, nightly fuzz and benchmarks.
+**`.github/`**: issue forms (bug, geometry failure with a required repro script, feature, question), PR template with a checklist, `CODEOWNERS`, workflows for CI, release, docs, audit, nightly fuzz and benchmarks.
 
 **Repository settings**: branch protection on `main` (required checks, linear history, squash merge), private vulnerability reporting, Discussions, Pages for docs and gallery, labels and milestones matching the roadmap.
 
