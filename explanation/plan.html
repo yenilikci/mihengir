@@ -1,0 +1,707 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Project plan - mihengir</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="A solid-modelling engine for AI agents, written in Rust">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="../favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="../favicon-8114d1fc.png">
+        <link rel="stylesheet" href="../css/variables-8adf115d.css">
+        <link rel="stylesheet" href="../css/general-e96d0476.css">
+        <link rel="stylesheet" href="../css/chrome-d279d366.css">
+        <link rel="stylesheet" href="../css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="../fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="../highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="../tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "../";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "../searchindex-1cfbdca0.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="../toc-b4b5b120.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="../toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">mihengir</h1>
+
+                    <div class="right-buttons">
+                        <a href="../print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/yenilikci/mihengir" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/yenilikci/mihengir/edit/main/docs/src/explanation/plan.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <span class=fa-svg id="git-edit-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M421.7 220.3l-11.3 11.3-22.6 22.6-205 205c-6.6 6.6-14.8 11.5-23.8 14.1L30.8 511c-8.4 2.5-17.5 .2-23.7-6.1S-1.5 489.7 1 481.2L38.7 353.1c2.6-9 7.5-17.2 14.1-23.8l205-205 22.6-22.6 11.3-11.3 33.9 33.9 62.1 62.1 33.9 33.9zM96 353.9l-9.3 9.3c-.9 .9-1.6 2.1-2 3.4l-25.3 86 86-25.3c1.3-.4 2.5-1.1 3.4-2l9.3-9.3H112c-8.8 0-16-7.2-16-16V353.9zM453.3 19.3l39.4 39.4c25 25 25 65.5 0 90.5l-14.5 14.5-22.6 22.6-11.3 11.3-33.9-33.9-62.1-62.1L314.3 67.7l11.3-11.3 22.6-22.6 14.5-14.5c25-25 65.5-25 90.5 0z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="project-plan"><a class="header" href="#project-plan">Project plan</a></h1>
+<p>A solid-modeling engine for AI agents, written in Rust. Exact B-rep geometry, verified results, a scripting surface that language models already know.</p>
+<p>Status: M0 (foundation) in progress. Versions below were read from crates.io and the Rust release channel on 2026-12-13. Decisions that refine or change this plan are recorded as <a href="../adr/README.html">ADRs</a>.</p>
+<hr>
+<h2 id="1-positioning"><a class="header" href="#1-positioning">1. Positioning</a></h2>
+<p>Agents can already write CAD code. What they lack is a kernel that tells them the truth about what they built. Published evidence on agent-driven CAD points the same way:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Finding</th><th>Source</th><th>What it means for us</th></tr>
+</thead>
+<tbody>
+<tr><td>Silent wrong geometry is the most damaging failure: in one six-agent test, 9 of 16 failures were never reported by the tool</td><td>practitioner survey, Oct 2026</td><td>Every operation is checked; “valid” means more than watertight</td></tr>
+<tr><td>Executable checks on the B-rep agree with humans 0.938 of the time; a vision-model metric 0.474</td><td>CADTests, arXiv 2605.07807</td><td>Numbers and assertions first, pictures second</td></tr>
+<tr><td>Build failures rise from about 15% on basic parts to 70–90% on sweeps, lofts and shells</td><td>Text2CAD-Bench, arXiv 2605.18430</td><td>Robustness on dress-up features is where the gap is</td></tr>
+<tr><td>Models understand code and text (0.82–0.84) far better than images (0.46–0.59)</td><td>BenchCAD</td><td>Keep the loop textual and structured</td></tr>
+<tr><td>The first correction round gives most of the gain</td><td>Query2CAD, CADCodeVerify</td><td>Errors must be fixable in one round: measured values and a concrete hint</td></tr>
+<tr><td>A screenshot loop roughly quadruples cost</td><td>practitioner reports</td><td>Images are opt-in and composited into one frame</td></tr>
+<tr><td>Asking for missing dimensions first cut mean Chamfer distance by 79.9%</td><td>ProCAD, arXiv 2602.03045</td><td><code>param()</code> records which sizes were assumed; the agent skill tells the model to ask</td></tr>
+<tr><td>Fillets, especially several meeting at a vertex, are the weakest part of the only mature open kernel</td><td>CADFrontier, Oct 2026</td><td>Vertex blends are a first-class test target</td></tr>
+</tbody>
+</table>
+</div>
+<p>The engine’s promise, in one sentence: <strong>what you asked for is what you got, and here is the proof.</strong></p>
+<h3 id="what-makes-it-different"><a class="header" href="#what-makes-it-different">What makes it different</a></h3>
+<ol>
+<li><strong>Exact intent, derived geometry.</strong> The model is a B-rep with analytic surfaces. Triangles are a cache produced at a requested tolerance, never the source of truth.</li>
+<li><strong>Certified results.</strong> Each operation passes validity checks and operation contracts, or returns a typed error with measurements and a fix hint.</li>
+<li><strong>Stable entity identity.</strong> Faces and edges keep their identity across edits, so selectors keep meaning what they meant.</li>
+<li><strong>A language models already write.</strong> Python syntax, hermetic by construction.</li>
+<li><strong>Incremental and parametric.</strong> A content-addressed feature graph; a parameter edit recomputes only what depends on it.</li>
+<li><strong>Standards-first agent interface.</strong> The official MCP SDK, structured outputs, mandatory sandbox, pinned installs.</li>
+<li><strong>Permissive licence and reproducible evidence.</strong> MIT OR Apache-2.0; every published number sits behind a CI gate.</li>
+</ol>
+<hr>
+<h2 id="2-design-principles"><a class="header" href="#2-design-principles">2. Design principles</a></h2>
+<p>These are not up for trade during implementation.</p>
+<ul>
+<li><strong>No silent change.</strong> A clamp, fallback, no-op or approximation is a diagnostic, never a quiet success.</li>
+<li><strong>Perturb the proxy, never the model.</strong> Numerical tie-breaking may happen inside the boolean engine; it must not reach the output geometry.</li>
+<li><strong>One tolerance module.</strong> Every epsilon lives in <code>tol.rs</code> with a name and a comment. No numeric literals for tolerances elsewhere.</li>
+<li><strong>Deterministic.</strong> Same input and version give byte-identical output on Linux, macOS, Windows and WASM.</li>
+<li><strong>Bounded.</strong> Every evaluation has time, memory, triangle and node budgets and can be cancelled.</li>
+<li><strong>No <code>unsafe</code>.</strong> <code>unsafe_code = "forbid"</code> in every workspace crate, except that <code>mihengir-script</code> uses <code>deny</code> for one derive of <code>starlark</code> (<a href="../adr/0023-starlark-front-end.html">ADR 0023</a>).</li>
+<li><strong>Single source of truth for the API.</strong> One builtin registry generates the language reference, the agent cheat sheet, the MCP schema and the docs.</li>
+<li><strong>Clean room.</strong> Design from published papers and this document. Do not read or port source from GPL-licensed engines.</li>
+</ul>
+<hr>
+<h2 id="3-architecture"><a class="header" href="#3-architecture">3. Architecture</a></h2>
+<pre><code> Starlark script ─┐
+ Rust builder API ─┼─▶ Feature graph (typed DAG, content-addressed)
+ JSON graph ──────┘            │
+                               ▼
+                    Evaluator (memo cache, budgets, cancel, rayon)
+                               │
+                               ▼
+        ┌────────────── B-rep kernel ──────────────┐
+        │ analytic surfaces + curves, topology,     │
+        │ stable IDs                                │
+        │   ├─ tessellation (tolerance-driven)      │
+        │   ├─ booleans (proxy mesh → reconstruct)  │
+        │   ├─ fillet / chamfer / shell / offset    │
+        │   └─ analysis: validity, mass, measure    │
+        └───────────────────────────────────────────┘
+                               │
+            ┌──────────────────┼──────────────────┐
+            ▼                  ▼                  ▼
+         Report            Renderer             I/O
+   (facts, deltas,    (views, sections,   (STEP, 3MF, STL,
+   checks, diags)      HLR drawings)        OBJ, glTF)
+            └──────────────────┼──────────────────┘
+                               ▼
+                    CLI · MCP server · WASM
+</code></pre>
+<h3 id="31-representation"><a class="header" href="#31-representation">3.1 Representation</a></h3>
+<p>A boundary representation stored in arenas with typed <code>u32</code> ids.</p>
+<pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
+</span><span class="boring">fn main() {
+</span>pub enum Surface {
+    Plane(Plane), Cylinder(Cylinder), Cone(Cone), Sphere(Sphere), Torus(Torus),
+    Extrusion(Extrusion),          // curve swept along a direction
+    Revolution(Revolution),        // curve revolved about an axis
+    Blend(RollingBall),            // fillet surface between two surfaces
+    Nurbs(NurbsSurface),           // after 0.1
+    Mesh(Arc&lt;TriMesh&gt;),            // imported geometry
+}
+pub enum Curve {
+    Line(Line), Circle(Circle), Ellipse(Ellipse),
+    Intersection(SurfacePair),     // procedural: points refined by Newton on both surfaces
+    Nurbs(NurbsCurve), Polyline(Polyline),
+}
+<span class="boring">}</span></code></pre>
+<ul>
+<li><strong>Internal units</strong>: millimetres and radians, <code>f64</code>.</li>
+<li><strong>Surface interning.</strong> A registry unifies surfaces that are equal within tolerance (same plane, same cylinder axis and radius) to one canonical instance. Coincidence is decided once, on a handful of parameters, instead of being rediscovered triangle by triangle.</li>
+<li><strong>Tessellation</strong> samples edges first, then triangulates each face in parameter space (constrained Delaunay), so adjacent faces share boundary vertices and the mesh is watertight by construction. Vertices lie on the exact surface; normals are exact.</li>
+<li><strong>Tolerance</strong> is a chord deviation in millimetres chosen per use: preview, boolean proxy, export.</li>
+</ul>
+<h3 id="32-booleans-discrete-topology-exact-geometry"><a class="header" href="#32-booleans-discrete-topology-exact-geometry">3.2 Booleans: discrete topology, exact geometry</a></h3>
+<p>Classical B-rep booleans compute surface–surface intersections first and are fragile. Mesh booleans are robust but lose exactness. We use each where it is strong.</p>
+<ol>
+<li><strong>Pre-pass on interned surfaces.</strong> Detect coincident surfaces shared by both operands and tangential contacts in closed form (plane–cylinder, plane–sphere, sphere–sphere, parallel cylinders).
+<ul>
+<li>Coincident: offset the proxy of one operand by a tiny amount in the direction that yields the regularised result.</li>
+<li>Tangent contact with no overlap: return <code>E_TANGENT_CONTACT</code> with both faces and a hint. The manifold result is undefined and other kernels return garbage here.</li>
+</ul>
+</li>
+<li><strong>Proxy boolean.</strong> Tessellate both operands at boolean tolerance, each triangle tagged with its source face. Run a manifold-guaranteed mesh boolean.</li>
+<li><strong>Reconstruct.</strong> Group output triangles by interned surface into faces. Faces from both operands that lie on the same surface merge. Boundary chains become edges:
+<ul>
+<li>chains that follow an operand’s original edge inherit its exact curve;</li>
+<li>new chains are classified from the surface pair: line, circle, ellipse in closed form where one exists, otherwise an <code>Intersection</code> curve.</li>
+</ul>
+</li>
+<li><strong>Re-anchor.</strong> Every vertex is projected by Newton iteration onto the two or three exact surfaces that meet there. The proxy offset from step 1 disappears here. Errors do not accumulate across successive booleans.</li>
+<li><strong>Verify.</strong> Validity check, operation contracts (section 3.5), and a membership test: sample points classified against the operands at an independent, finer tolerance must agree with the result. On disagreement, refine the proxy and retry; after the retry budget, fail with a diagnostic.</li>
+</ol>
+<p><strong>Engine choice</strong> is a decision gate in M1, decided in <a href="../adr/0004-boolean-engine-decision-gate.html">ADR 0004</a>. Candidate: the <code>boolmesh</code> crate (pure Rust, <code>f64</code>, MPL-2.0). Fallback: an in-house implementation written from the published algorithm descriptions. Acceptance criteria either way:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Criterion</th><th>Target</th></tr>
+</thead>
+<tbody>
+<tr><td>Torture corpus: 10,000 random pairs, including coplanar, coincident and near-degenerate offsets from 1e-9 to 1e-3</td><td>100% manifold output, volume within tolerance of reference</td></tr>
+<tr><td>Determinism</td><td>byte-identical across Linux, macOS, Windows, WASM</td></tr>
+<tr><td>400 holes in a plate</td><td>under 0.5 s native</td></tr>
+<tr><td>Face provenance</td><td>propagated, or recoverable by plane lookup</td></tr>
+</tbody>
+</table>
+</div>
+<h3 id="33-fillet-chamfer-shell-offset"><a class="header" href="#33-fillet-chamfer-shell-offset">3.3 Fillet, chamfer, shell, offset</a></h3>
+<p>All four are built from one idea: analytic tool solids plus the boolean engine.</p>
+<ul>
+<li><strong>Rolling-ball fillet.</strong> For two surfaces with exact signed distance functions (every analytic class has one), the ball centre runs along the intersection of the two offset surfaces, and offsets stay inside the same class. The fillet face is a <code>Blend</code> surface. It is recognised as a cylinder (plane–plane), torus (plane with coaxial cylinder or cone) or sphere (uniform-radius vertex) where that is exact.</li>
+<li><strong>Tier A (M4):</strong> straight edges between planes, circular edges between a plane and a coaxial cylinder or cone, and uniform-radius vertex blends. This covers most mechanical parts.</li>
+<li><strong>Tier B (M4, stretch):</strong> general edges through the <code>Blend</code> surface, exported to STEP as a fitted B-spline surface with a stated tolerance.</li>
+<li><strong>Shell and offset.</strong> Erosion is the solid minus the union of face slabs, edge tubes and vertex balls; dilation is the solid plus the same. The resulting faces are exact offset surfaces.</li>
+<li><strong>Failure is informative.</strong> A radius that does not fit returns <code>E_FILLET_RADIUS_TOO_LARGE</code> with the largest feasible radius.</li>
+</ul>
+<h3 id="34-stable-identity-and-selectors"><a class="header" href="#34-stable-identity-and-selectors">3.4 Stable identity and selectors</a></h3>
+<p>Every face carries an origin: the feature node that created it and its role (<code>top</code>, <code>side[2]</code>, <code>cap_end</code>, <code>blend(of edge)</code>). Booleans preserve origins; split faces get a deterministic ordinal. Persistent ids are derived from origins, so they survive a parameter change.</p>
+<p>Selection is typed and queryable:</p>
+<pre><code class="language-python">body.face("top")
+body.faces(type="cylinder", r=approx(2.75*mm))
+body.edges(between=(base.face("top"), wall.face("+x")))
+body.edges(created_by=holes).filter(lambda e: e.length &gt; 5*mm)
+</code></pre>
+<p>A selection that is empty or ambiguous where one entity is required is an error that lists the nearest candidates. The renderer can highlight a selection so the agent sees what matched.</p>
+<h3 id="35-verification-layer"><a class="header" href="#35-verification-layer">3.5 Verification layer</a></h3>
+<ul>
+<li><strong>Validity:</strong> closed, oriented 2-manifold; no self-intersection (exact predicates); edges and vertices on their surfaces within tolerance; consistent loops.</li>
+<li><strong>Operation contracts,</strong> checked after every operation: for example <code>max(vol A, vol B) ≤ vol(A ∪ B) ≤ vol A + vol B</code>, a cut never adds volume, a convex fillet never adds volume, a pattern of n disjoint copies has n times the volume.</li>
+<li><strong>Mass properties:</strong> volume, area, centre of mass, inertia tensor, each with an error bound obtained by refining until the estimate converges.</li>
+<li><strong>Measurement:</strong> distance, angle, clearance, interference, section, wall thickness, hole and boss recognition straight from surface types (a hole diameter is the cylinder’s radius, not an estimate from facets).</li>
+<li><strong>Expectations in the source.</strong> <code>expect(...)</code> statements travel with the model and are re-checked on every build.</li>
+<li><strong>Build-to-build diff.</strong> Each report states what changed against the previous build: volume, bounding box, faces added and removed.</li>
+</ul>
+<h3 id="36-scripting-front-end"><a class="header" href="#36-scripting-front-end">3.6 Scripting front-end</a></h3>
+<p><strong>Starlark</strong> (the <code>starlark</code> crate) with our builtins. It is Python syntax, which models write fluently, and it is hermetic and terminating by specification: no file, network or process access, no unbounded loops.</p>
+<pre><code class="language-python"># bracket.star
+width = param("width", 40*mm, min=20*mm, max=120*mm)
+t     = param("t", 4*mm)
+
+base   = box(width, 20*mm, t)
+wall   = box(t, 20*mm, 25*mm).align(base, x="min", z="min")
+joined = base + wall
+corner = joined.edges(between=(base.face("top"), wall.face("+x")))
+body   = joined.fillet(corner, r=3*mm)
+
+holes   = [cylinder(d=5.5*mm, h=t + 1*mm).at(x, 0, 0) for x in (-12*mm, 12*mm)]
+bracket = body - holes
+
+part("bracket", bracket, material="aluminium_6061")
+expect(bracket.volume, approx(9.41*cm3, rel=0.02))
+expect(min_wall(bracket) &gt;= 2*mm, "walls are printable")
+</code></pre>
+<p>The builtin names above are a sketch; the stdlib is fixed in M2.</p>
+<ul>
+<li>Solids combine with <code>+</code>, <code>-</code>, <code>&amp;</code>. Quantities are a custom value type: <code>40*mm + 1*inch</code> works, <code>40*mm + 45*deg</code> is an error with a span. Bare numbers mean millimetres and degrees.</li>
+<li>Builtins build graph nodes; they do not compute geometry. A whole script runs in microseconds, so argument and type errors surface before any geometry work.</li>
+<li>Builtins report problems as diagnostics and return a poisoned handle, so one build can report several independent errors.</li>
+<li>Query builtins (<code>bbox</code>, <code>volume</code>, <code>clearance</code>) force evaluation of only the node they need.</li>
+<li>The same graph is reachable from a Rust builder API and from JSON.</li>
+</ul>
+<p>Decision gate in M2: <code>starlark</code> must build for <code>wasm32-unknown-unknown</code>. Fallback: a Python-subset evaluator on <code>ruff_python_parser</code>.</p>
+<h3 id="37-feature-graph-and-evaluation"><a class="header" href="#37-feature-graph-and-evaluation">3.7 Feature graph and evaluation</a></h3>
+<p>Nodes are operations with parameters and input node keys. A node’s key is the BLAKE3 hash of its canonical encoding, so identical subgraphs are shared and a cache hit is a hash lookup. Independent nodes evaluate in parallel with rayon, reduced in a fixed order. The cache is bounded by memory.</p>
+<h3 id="38-agent-interface"><a class="header" href="#38-agent-interface">3.8 Agent interface</a></h3>
+<p><strong>MCP</strong> through the official <code>rmcp</code> SDK, over stdio and streamable HTTP, with structured output, tool annotations, progress and cancellation.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Tool</th><th>Purpose</th></tr>
+</thead>
+<tbody>
+<tr><td><code>build</code></td><td>Evaluate source or a parameter patch. Returns the report.</td></tr>
+<tr><td><code>query</code></td><td>Measure, list or select entities; mass properties; sections; clearance.</td></tr>
+<tr><td><code>view</code></td><td>Render one composite image: views, section, selection highlight, labels, dimensions.</td></tr>
+<tr><td><code>export</code></td><td>Write STEP, 3MF, STL, OBJ, glTF, SVG drawing at a stated tolerance.</td></tr>
+<tr><td><code>session</code></td><td>Checkpoints, undo, diff between builds, reset.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Resources expose the language reference and <code>explain</code> pages for every error code. The total tool schema has a token budget enforced in CI.</p>
+<p><strong>Report</strong> (text by default, the same content as structured JSON):</p>
+<pre><code>ok  build #7  12 ms  (3 nodes evaluated, 14 cached)
+bracket  solid valid  bbox 40 × 20 × 25 mm  vol 9.412 cm³ ±1e-4 (−0.628 vs #6)  mass 25.4 g
+  faces 14: 10 plane, 4 cylinder   edges 30
+  changed: +2 faces hole[0].wall, hole[1].wall
+checks 2/2 pass
+</code></pre>
+<p><strong>Diagnostic</strong> (stable code, span, measured values, hint):</p>
+<pre><code>error[E0412]: fillet radius too large
+ --&gt; bracket.star:7:68
+  r = 6 mm; adjacent face wall.+x is 4 mm wide; largest feasible r = 3.92 mm
+  hint: use r &lt;= 3.9*mm, or increase t
+</code></pre>
+<p><strong>CLI:</strong> <code>mihengir build | check | query | view | export | explain | docs | mcp | serve</code>, with <code>--json</code>, documented exit codes and stdin support. One binary; the MCP server is a subcommand.</p>
+<h3 id="39-rendering-and-drawings"><a class="header" href="#39-rendering-and-drawings">3.9 Rendering and drawings</a></h3>
+<p>A deterministic CPU rasteriser. No GPU.</p>
+<ul>
+<li>Depth and entity-id buffers, 4× supersampling, exact normals.</li>
+<li>True B-rep edges and silhouettes drawn over shading.</li>
+<li>Multi-view sheet, free camera, section view with hatched cap, exploded view, selection highlight, entity labels, scale bar, axis triad.</li>
+<li>SVG technical drawings with hidden-line removal and dimensions taken from B-rep facts: overall size, hole diameters and positions, radii.</li>
+</ul>
+<h3 id="310-interchange"><a class="header" href="#310-interchange">3.10 Interchange</a></h3>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Format</th><th>Export</th><th>Import</th></tr>
+</thead>
+<tbody>
+<tr><td>STEP AP242</td><td>analytic surfaces and exact curves; B-spline for <code>Blend</code> and <code>Intersection</code></td><td>subset, hardened and fuzzed (M6)</td></tr>
+<tr><td>3MF</td><td>units, materials</td><td>yes</td></tr>
+<tr><td>STL, OBJ</td><td>yes</td><td>as mesh-surfaced solids, validated</td></tr>
+<tr><td>glTF / GLB</td><td>PBR materials, exact normals</td><td>geometry</td></tr>
+<tr><td>SVG, PNG</td><td>drawings, renders</td><td>—</td></tr>
+</tbody>
+</table>
+</div>
+<h3 id="311-determinism-limits-security"><a class="header" href="#311-determinism-limits-security">3.11 Determinism, limits, security</a></h3>
+<ul>
+<li><code>libm</code> for transcendental functions, no fused multiply-add, ordered maps only, fixed parallel reduction order. Output hashes are compared across the CI matrix.</li>
+<li>Budgets: wall time, memory estimate, triangles, graph nodes. Exceeding one is a diagnostic.</li>
+<li>File access only inside declared roots; there is no flag that turns the sandbox off from a script. No network. No telemetry.</li>
+<li>Importers are fuzzed and carry size and complexity caps.</li>
+<li>Installation is through pinned package managers. The documentation never asks an agent to fetch and follow remote instructions.</li>
+</ul>
+<hr>
+<h2 id="4-workspace-layout"><a class="header" href="#4-workspace-layout">4. Workspace layout</a></h2>
+<pre><code>mihengir/
+├─ crates/
+│  ├─ mihengir-kernel/   tol, math, geom, topo, mesh, boolean, ops, analysis, model (graph + eval)
+│  ├─ mihengir-script/   Starlark front-end, builtin registry, diagnostics
+│  ├─ mihengir-io/       STEP, 3MF, STL, OBJ, glTF
+│  ├─ mihengir-render/   rasteriser, hidden-line removal, SVG drawings
+│  ├─ mihengir/          facade library: Session, prelude, Rust builder API
+│  ├─ mihengir-cli/      the `mihengir` binary, including `mcp` and `serve`
+│  └─ mihengir-wasm/     wasm-bindgen bindings for the playground and npm
+├─ xtask/              gallery, generated docs, benchmark runners, budget gates
+├─ examples/           *.star with golden facts
+├─ bench/              accuracy/, robustness/, agent/
+├─ docs/               mdBook: tutorials, how-to, reference, explanation, adr/
+├─ fuzz/               cargo-fuzz targets
+├─ tests/              conformance corpora
+└─ .github/            workflows, issue and PR templates, CODEOWNERS, dependabot
+</code></pre>
+<p>Kernel modules: <code>tol.rs</code>, <code>math/</code> (vectors, frames, intervals, predicates, Newton), <code>geom/</code> (curves, surfaces, analytic intersection classification), <code>topo/</code> (arenas, validity, naming), <code>mesh/</code> (TriMesh, BVH, tessellation), <code>boolean/</code> (proxy, engine, reconstruct, contracts), <code>ops/</code> (primitives, sketch, extrude, revolve, sweep, loft, pattern, fillet, chamfer, offset, thread), <code>analysis/</code> (mass, measure, section, thickness, printability), <code>model/</code> (graph, eval, report, diagnostics).</p>
+<hr>
+<h2 id="5-technology"><a class="header" href="#5-technology">5. Technology</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Area</th><th>Choice</th><th>Version</th></tr>
+</thead>
+<tbody>
+<tr><td>Toolchain</td><td>Rust stable, edition 2024, resolver 3</td><td>1.100.1</td></tr>
+<tr><td>Linear algebra</td><td><code>glam</code> (<code>DVec3</code>, <code>DMat4</code>)</td><td>0.34</td></tr>
+<tr><td>Exact predicates</td><td><code>robust</code></td><td>1.2</td></tr>
+<tr><td>Constrained Delaunay</td><td><code>spade</code></td><td>2.15</td></tr>
+<tr><td>Mesh boolean (candidate)</td><td><code>boolmesh</code></td><td>0.2</td></tr>
+<tr><td>Parallelism</td><td><code>rayon</code></td><td>1.12</td></tr>
+<tr><td>Hashing</td><td><code>blake3</code></td><td>1.8</td></tr>
+<tr><td>Portable math</td><td><code>libm</code></td><td>0.2</td></tr>
+<tr><td>Scripting</td><td><code>starlark</code></td><td>0.14</td></tr>
+<tr><td>MCP</td><td><code>rmcp</code></td><td>3.13</td></tr>
+<tr><td>Async runtime (server only)</td><td><code>tokio</code></td><td>1.54</td></tr>
+<tr><td>CLI</td><td><code>clap</code></td><td>4.6</td></tr>
+<tr><td>Diagnostics rendering</td><td><code>miette</code></td><td>7.6</td></tr>
+<tr><td>Schemas</td><td><code>schemars</code>, <code>serde</code>, <code>serde_json</code></td><td>1.2, 1, 1</td></tr>
+<tr><td>Errors</td><td><code>thiserror</code></td><td>2.0</td></tr>
+<tr><td>PNG, text</td><td><code>png</code>, <code>fontdue</code>, <code>ttf-parser</code></td><td>0.18, 0.9, 0.25</td></tr>
+<tr><td>3MF</td><td><code>zip</code>, <code>quick-xml</code></td><td>9.9, 0.42</td></tr>
+<tr><td>WASM</td><td><code>wasm-bindgen</code></td><td>0.2.130</td></tr>
+<tr><td>Tests</td><td><code>insta</code>, <code>proptest</code>, <code>cargo-nextest</code>, <code>cargo-fuzz</code></td><td>1.49, 1.12, 0.9, 0.13</td></tr>
+<tr><td>Benchmarks</td><td><code>criterion</code></td><td>0.8</td></tr>
+<tr><td>Supply chain</td><td><code>cargo-deny</code>, <code>cargo-semver-checks</code></td><td>0.22, 0.52</td></tr>
+<tr><td>Releases</td><td><code>release-plz</code>, <code>git-cliff</code>, <code>cargo-dist</code></td><td>0.5, 2.14, 0.34</td></tr>
+<tr><td>Docs</td><td><code>mdbook</code>, rustdoc</td><td>0.5</td></tr>
+</tbody>
+</table>
+</div>
+<p>Written in-house because the dependency would cost more than it saves: an <code>f64</code> BVH, the STEP writer and a hardened STEP reader, the GLB writer.</p>
+<p><strong>Rust practices</strong></p>
+<ul>
+<li>Pinned <code>rust-toolchain.toml</code>; MSRV equals the pinned stable and moves with it before 1.0.</li>
+<li>Edition 2024 features where they simplify code: let chains, async closures, trait upcasting, <code>#[expect(..., reason = "...")]</code>, <code>LazyLock</code>, precise capturing.</li>
+<li>Features reported for 1.100 (never type, <code>Vec::from_fn</code>, Cargo <code>min-publish-age</code>) are to be confirmed against the official release notes before use.</li>
+<li>Workspace lints: <code>unsafe_code = "forbid"</code> (<code>deny</code> in <code>mihengir-script</code>, ADR 0023), <code>missing_docs = "warn"</code>, clippy <code>pedantic</code> with a short reasoned allow-list, <code>unwrap_used</code> and <code>panic</code> denied outside tests.</li>
+<li>Newtype ids and unit-carrying types instead of bare integers and floats in public signatures.</li>
+<li>Public errors are enums with stable codes; no <code>String</code> errors.</li>
+<li><code>cargo publish --workspace</code> for releases; every crate has description, repository, keywords, categories and docs.rs metadata.</li>
+</ul>
+<hr>
+<h2 id="6-quality-strategy"><a class="header" href="#6-quality-strategy">6. Quality strategy</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Layer</th><th>What</th></tr>
+</thead>
+<tbody>
+<tr><td>Unit</td><td>Each analytic formula against closed-form values</td></tr>
+<tr><td>Property (<code>proptest</code>)</td><td>Boolean algebra identities, transform invariance, tessellation convergence, contract checks</td></tr>
+<tr><td>Snapshot (<code>insta</code>)</td><td>Reports, diagnostics, SVG drawings, STEP text for every example</td></tr>
+<tr><td>Corpus</td><td>Boolean torture corpus; fillet corpus including multi-edge vertices; every fixed geometry bug adds a case</td></tr>
+<tr><td>Cross-kernel</td><td>Reference facts generated offline with OpenCASCADE (volume, area, centre of mass, face types) and committed as JSON; our STEP output re-imported and validated by OpenCASCADE in CI</td></tr>
+<tr><td>Fuzz (<code>cargo-fuzz</code>)</td><td>Script parser and evaluator, STEP/STL/OBJ/3MF/glTF importers; nightly CI job</td></tr>
+<tr><td>Determinism</td><td>Output hashes equal across Linux, macOS, Windows, WASM</td></tr>
+<tr><td>Budget gates</td><td>Binary size, WASM size, MCP schema tokens, latency targets; a published number without a gate is a bug</td></tr>
+</tbody>
+</table>
+</div>
+<p>CI on every PR: fmt, clippy, tests on three operating systems plus WASM, MSRV, docs, <code>cargo-deny</code>, semver check, conventional-commit check on the PR title, typos.</p>
+<hr>
+<h2 id="7-proof-plan"><a class="header" href="#7-proof-plan">7. Proof plan</a></h2>
+<p>The claim “better output” is made only where a reproducible measurement supports it.</p>
+<p><strong>A. Accuracy.</strong> Reference parts with analytic or OpenCASCADE ground truth. Metrics: relative error of volume, area and centre of mass; Hausdorff distance; count and type of STEP faces. Includes a convergence plot: one model exported at 0.1, 0.01 and 0.001 mm.</p>
+<p><strong>B. Robustness.</strong> The boolean torture corpus and the fillet corpus, run against our engine and against baselines: OpenSCAD (Manifold backend), build123d (OpenCASCADE), Blender, and other agent-oriented engines. Reported as success and validity rates, with the cases published.</p>
+<p><strong>C. Agent benchmark.</strong></p>
+<ul>
+<li>Public task sets (for example CADPrompt and Text2CAD-Bench prompts) plus our own tiered set, with a <strong>held-out split that is never used for tuning</strong>.</li>
+<li>Several models, the same task text, equal prompt budgets, a fixed number of repair turns, at least three seeds.</li>
+<li>Pass is judged by an independent geometric comparison (IoU, Chamfer distance, volume error, required features), never by the engine’s own checks.</li>
+<li>Reported: pass rate with intervals, turns, input and output tokens, wall time, cost. Cold and warm baselines both shown. Cases where a baseline wins are published too.</li>
+<li>Raw transcripts are committed.</li>
+</ul>
+<p><strong>D. Gallery.</strong> Built by CI from <code>examples/</code>; each entry shows source, render, facts and drawing. Showpieces chosen to expose the difference between exact and faceted kernels:</p>
+<ol>
+<li>Enclosure with screw bosses and filleted three-edge corners; STEP opens with cylinders, tori and spheres.</li>
+<li>Pipe manifold with cylinder–cylinder intersections and saddle fillets.</li>
+<li>Involute gear pair with a meshing clearance check.</li>
+<li>Threaded bottle and cap with a verified fit.</li>
+<li>Heat sink with 400 features, as a performance case.</li>
+<li>Stacked bricks with flush faces: unions produce single clean faces.</li>
+<li>One parametric script built in 20 variants, with incremental rebuild times.</li>
+<li>Hinge assembly with interference check and exploded view.</li>
+<li>Dimensioned drawing sheet with hidden lines removed.</li>
+<li>A playground in the browser running the WASM build.</li>
+</ol>
+<hr>
+<h2 id="8-open-source-standards"><a class="header" href="#8-open-source-standards">8. Open-source standards</a></h2>
+<p><strong>Files in the repository root</strong></p>
+<p><code>README.md</code>, <code>LICENSE-MIT</code>, <code>LICENSE-APACHE</code>, <code>CONTRIBUTING.md</code>, <code>CODE_OF_CONDUCT.md</code> (Contributor Covenant), <code>SECURITY.md</code>, <code>CHANGELOG.md</code> (generated), <code>GOVERNANCE.md</code>, <code>SUPPORT.md</code>, <code>CITATION.cff</code>, <code>AGENTS.md</code>, <code>llms.txt</code>, <code>Cargo.lock</code>, <code>rust-toolchain.toml</code>, <code>rustfmt.toml</code>, <code>clippy.toml</code>, <code>deny.toml</code>, <code>typos.toml</code>, <code>.editorconfig</code>, <code>.gitattributes</code>, <code>.gitignore</code>, <code>release-plz.toml</code>, <code>cliff.toml</code>, <code>dist-workspace.toml</code>.</p>
+<p><strong><code>.github/</code></strong>: issue forms (bug, geometry failure with a required repro script, feature, question), PR template with a checklist, <code>CODEOWNERS</code>, <code>dependabot.yml</code>, workflows for CI, release, docs, audit, nightly fuzz and benchmarks.</p>
+<p><strong>Repository settings</strong>: branch protection on <code>main</code> (required checks, linear history, squash merge), private vulnerability reporting, Discussions, Pages for docs and gallery, labels and milestones matching the roadmap.</p>
+<p><strong>Conventions</strong></p>
+<ul>
+<li>Conventional Commits, English, scopes <code>kernel</code>, <code>script</code>, <code>io</code>, <code>render</code>, <code>cli</code>, <code>mcp</code>, <code>wasm</code>, <code>docs</code>, <code>bench</code>, <code>ci</code>, <code>deps</code>. Checked in CI.</li>
+<li>Trunk-based; one logical change per PR; PR title is the squash commit.</li>
+<li>DCO sign-off from the first commit. Contributions are dual-licensed under the project licence.</li>
+<li>Semantic versioning. Breaking changes bump the minor version before 1.0 and carry <code>!</code> and a <code>BREAKING CHANGE:</code> footer.</li>
+<li>An AI-assistance policy in <code>CONTRIBUTING.md</code>: disclosed, reviewed by a human, held to the same tests.</li>
+<li>Kernel changes need a regression case in the corpus.</li>
+</ul>
+<p><strong>Releases</strong>: <code>release-plz</code> opens the release PR and changelog; <code>cargo-dist</code> builds archives and installers for Linux (gnu and musl), macOS and Windows on x86-64 and arm64; crates.io via trusted publishing; npm with provenance; checksums, build attestations and an SBOM attached.</p>
+<p><strong>Documentation</strong>: mdBook in the Diátaxis layout, rustdoc on docs.rs, architecture decision records under <code>docs/adr/</code>, a generated language reference, an agent skill file and <code>llms.txt</code>. All in English.</p>
+<hr>
+<h2 id="9-roadmap"><a class="header" href="#9-roadmap">9. Roadmap</a></h2>
+<p>Each milestone ends with a tagged release, gallery entries and updated benchmark numbers. Sizes are relative.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>#</th><th>Milestone</th><th>Size</th><th>Delivers</th><th>Accepted when</th></tr>
+</thead>
+<tbody>
+<tr><td>M0</td><td>Foundation</td><td>S</td><td>Repository, all standard files, workspace skeleton, CI and release pipelines, docs site shell</td><td>An empty release publishes end to end; CI is green on three systems and WASM</td></tr>
+<tr><td>M1</td><td>Kernel core and booleans</td><td>XL</td><td>Math, analytic surfaces and curves, B-rep arenas, primitives, transforms, tessellation, validity, mass properties, boolean engine with reconstruction, contracts, STL and GLB export, minimal renderer</td><td>Boolean decision gate passed; torture corpus at 100%; primitive facts match closed forms to 1e-9</td></tr>
+<tr><td>M2</td><td>Script, CLI, minimal MCP</td><td>L</td><td>Starlark front-end, builtin registry, quantities, feature graph with caching, diagnostics with codes, CLI, MCP <code>build</code> and <code>view</code></td><td>Twenty example scripts build; WASM gate passed; a model writes valid scripts from the cheat sheet alone</td></tr>
+<tr><td>M3</td><td>Sketch and profile features</td><td>L</td><td>2D sketch (line, arc, circle, polygon, slot, text outlines), extrude, revolve, sweep, loft, patterns, mirror, holes, threads</td><td>Reference parts match OpenCASCADE facts within tolerance</td></tr>
+<tr><td>M4</td><td>Identity, selectors, dress-up</td><td>XL</td><td>Stable ids, selector queries, fillet and chamfer tier A, shell, offset, draft; tier B as stretch</td><td>Fillet corpus passes, including three-edge vertices; ids survive parameter edits in tests</td></tr>
+<tr><td>M5</td><td>Full agent interface</td><td>L</td><td><code>query</code>, <code>export</code>, <code>session</code>; measurement API; expectations; build diff; annotated views, sections, drawings with hidden-line removal; agent skill docs; token gate</td><td>An agent completes the tiered task set through MCP alone</td></tr>
+<tr><td>M6</td><td>Interchange and assemblies</td><td>L</td><td>STEP AP242 export and hardened import, 3MF, OBJ, mesh import with validation, named parts, materials, placement, interference</td><td>Exported STEP validates in OpenCASCADE for every gallery model; importers survive a fuzzing campaign</td></tr>
+<tr><td>M7</td><td>Proof</td><td>L</td><td>Accuracy, robustness and agent benchmarks with baselines; gallery of 30 or more; browser playground; performance work</td><td>All published numbers are reproduced by CI or by a documented script</td></tr>
+<tr><td>M8</td><td>Launch release (<a href="../adr/0050-first-release-before-m8.html">ADR 0050</a>)</td><td>M</td><td>crates.io, npm, binaries, container image, polished docs, launch post</td><td>A new user goes from install to an exported STEP in five minutes</td></tr>
+</tbody>
+</table>
+</div>
+<p>After 0.1: NURBS surfaces and freeform lofts, an implicit module for lattices and organic blends, a 2D constraint solver, URDF export, a language server, Python bindings.</p>
+<hr>
+<h2 id="10-risks"><a class="header" href="#10-risks">10. Risks</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Risk</th><th>Likelihood</th><th>Response</th></tr>
+</thead>
+<tbody>
+<tr><td>The candidate boolean crate fails the torture corpus or lacks provenance</td><td>medium</td><td>Decision gate in M1; recover provenance by plane lookup; in-house engine as fallback</td></tr>
+<tr><td>Proxy resolution misses a feature smaller than the tolerance</td><td>medium</td><td>Automatic tolerance from feature size; the membership test catches it; refine and retry</td></tr>
+<tr><td>General fillets (tier B) take longer than planned</td><td>high</td><td>Tier A ships first and covers most parts; tier B is a stretch goal</td></tr>
+<tr><td>Starlark does not build for WASM</td><td>low to medium</td><td>Gate in M2; Python-subset evaluator on <code>ruff_python_parser</code></td></tr>
+<tr><td>Scope creep toward rigging, textures, rendering</td><td>high</td><td>Non-goals below; proposals go through an ADR</td></tr>
+<tr><td>Generated code outruns review</td><td>high</td><td>One task per PR, corpus-backed kernel changes, full-corpus check of each kernel change merged with <code>main</code>, maintainer approval of every merge (ADR 0019)</td></tr>
+<tr><td>Benchmark cost</td><td>medium</td><td>Start with a small fixed subset; scale when the harness is stable</td></tr>
+<tr><td>Name collision or trademark</td><td>low</td><td>Package registries, TÜRKPATENT and WIPO’s Global Brand Database show no mark with this name (section 15). TMview was not searched</td></tr>
+<tr><td>MPL-2.0 dependency in a permissively licensed project</td><td>low</td><td>Used unmodified, listed in <code>deny.toml</code> and third-party notices</td></tr>
+</tbody>
+</table>
+</div>
+<hr>
+<h2 id="11-non-goals-for-01"><a class="header" href="#11-non-goals-for-01">11. Non-goals for 0.1</a></h2>
+<p>Organic sculpting, rigging and animation, texture painting, photorealistic rendering, a GUI, a sketch constraint solver, sheet-metal unfolding, CAM toolpaths. Each can be a later module; none belongs in the core.</p>
+<hr>
+<h2 id="12-working-agreement-for-implementation-sessions"><a class="header" href="#12-working-agreement-for-implementation-sessions">12. Working agreement for implementation sessions</a></h2>
+<ul>
+<li>One session works on one milestone task and ends in one PR.</li>
+<li>Start each session from this plan and the relevant ADR; record any deviation as a new ADR in the same PR.</li>
+<li>Write the failing test or corpus case first for kernel work.</li>
+<li>Never add a tolerance literal outside <code>tol.rs</code>, an <code>unsafe</code> block, or a silent fallback.</li>
+<li>Before claiming done: <code>cargo fmt</code>, <code>cargo clippy --workspace --all-targets -- -D warnings</code>, <code>cargo nextest run --workspace</code>, docs build, snapshot review.</li>
+<li>Report what was not verified.</li>
+</ul>
+<hr>
+<h2 id="13-decisions-still-open"><a class="header" href="#13-decisions-still-open">13. Decisions still open</a></h2>
+<ol>
+<li><del>Script file extension: <code>.star</code> gives free syntax highlighting everywhere.</del> Decided in <a href="../adr/0023-starlark-front-end.html">ADR 0023</a>: <code>.star</code>.</li>
+<li><del>Whether to accept the MPL-2.0 boolean dependency or go in-house from the start.</del> Decided in <a href="../adr/0004-boolean-engine-decision-gate.html">ADR 0004</a>: <code>boolmesh</code>, on conditions.</li>
+<li>Which models and how much budget for the agent benchmark.</li>
+</ol>
+<hr>
+<h2 id="14-evidence-sources"><a class="header" href="#14-evidence-sources">14. Evidence sources</a></h2>
+<p>Rust release channel manifest (<code>static.rust-lang.org</code>), crates.io API, Text2CAD-Bench (arXiv 2605.18430), CADTests (arXiv 2605.07807), ProCAD (arXiv 2602.03045), the October 2026 practitioner survey of agent-driven CAD (<code>luisg0nc/torno</code> issue 42), CADFrontier’s review of open CAD kernels (2026-10-31).</p>
+<hr>
+<h2 id="15-name"><a class="header" href="#15-name">15. Name</a></h2>
+<p><strong>mihengir</strong>: Turkish for a surface gauge, or marking gauge: the workshop tool that scribes exact reference lines on a part before it is cut. A machinist measures and checks against it, which is what this engine does for an agent. The word carries no cultural or religious reference.</p>
+<p>Checked on 2026-12-14:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>What</th><th>Result</th></tr>
+</thead>
+<tbody>
+<tr><td><code>mihengir</code> on crates.io, npm, PyPI</td><td>free</td></tr>
+<tr><td><code>mihengir-kernel</code>, <code>-script</code>, <code>-io</code>, <code>-render</code>, <code>-cli</code>, <code>-wasm</code>, <code>-mcp</code> on crates.io, npm, PyPI</td><td>free</td></tr>
+<tr><td>GitHub <code>yenilikci/mihengir</code></td><td>free</td></tr>
+<tr><td>Other GitHub repositories named mihengir</td><td>none found</td></tr>
+<tr><td>GitHub account <code>mihengir</code></td><td>does not exist, so an organisation of that name is available</td></tr>
+<tr><td>TÜRKPATENT, “contains” search, all classes</td><td>no marks</td></tr>
+<tr><td>WIPO Global Brand Database (90 offices, including USPTO, EUIPO, Madrid, DPMA and UKIPO; not Türkiye)</td><td>no marks</td></tr>
+<tr><td>TMview</td><td>did not respond, not searched</td></tr>
+</tbody>
+</table>
+</div>
+<p>This is a reading of the registers, not legal advice. USPTO and EUIPO were searched through WIPO’s database, not through their own sites.</p>
+<p>Fallback names that were equally clean in the same screen: <code>tumlev</code> (tümlev, “integral”) and <code>milimine</code> (“to the millimetre”).</p>
+<p>Reserve the crates.io, npm and PyPI names with a placeholder release in M0.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="../explanation/index.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="../adr/index.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="../explanation/index.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="../adr/index.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="../elasticlunr-ef4e11c1.min.js"></script>
+        <script src="../mark-09e88c2c.min.js"></script>
+        <script src="../searcher-09f2665d.js"></script>
+
+        <script src="../clipboard-1626706a.min.js"></script>
+        <script src="../highlight-abc7f01d.js"></script>
+        <script src="../book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

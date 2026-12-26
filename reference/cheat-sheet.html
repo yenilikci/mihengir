@@ -1,0 +1,323 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Cheat sheet - mihengir</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="A solid-modelling engine for AI agents, written in Rust">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="../favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="../favicon-8114d1fc.png">
+        <link rel="stylesheet" href="../css/variables-8adf115d.css">
+        <link rel="stylesheet" href="../css/general-e96d0476.css">
+        <link rel="stylesheet" href="../css/chrome-d279d366.css">
+        <link rel="stylesheet" href="../css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="../fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="../highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="../tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "../";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "../searchindex-1cfbdca0.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="../toc-b4b5b120.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="../toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">mihengir</h1>
+
+                    <div class="right-buttons">
+                        <a href="../print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/yenilikci/mihengir" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/yenilikci/mihengir/edit/main/docs/src/reference/cheat-sheet.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <span class=fa-svg id="git-edit-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M421.7 220.3l-11.3 11.3-22.6 22.6-205 205c-6.6 6.6-14.8 11.5-23.8 14.1L30.8 511c-8.4 2.5-17.5 .2-23.7-6.1S-1.5 489.7 1 481.2L38.7 353.1c2.6-9 7.5-17.2 14.1-23.8l205-205 22.6-22.6 11.3-11.3 33.9 33.9 62.1 62.1 33.9 33.9zM96 353.9l-9.3 9.3c-.9 .9-1.6 2.1-2 3.4l-25.3 86 86-25.3c1.3-.4 2.5-1.1 3.4-2l9.3-9.3H112c-8.8 0-16-7.2-16-16V353.9zM453.3 19.3l39.4 39.4c25 25 25 65.5 0 90.5l-14.5 14.5-22.6 22.6-11.3 11.3-33.9-33.9-62.1-62.1L314.3 67.7l11.3-11.3 22.6-22.6 14.5-14.5c25-25 65.5-25 90.5 0z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="cheat-sheet"><a class="header" href="#cheat-sheet">Cheat sheet</a></h1>
+<p>A model is a script in Starlark: Python without <code>import</code>, <code>class</code>, <code>while</code>, <code>try</code> and <code>**</code>. <code>def</code>, comprehensions, and <code>for</code> and <code>if</code> at the top level work; calls can be nested 64 deep. There is no <code>pi</code>, <code>sqrt</code>, <code>sin</code> or <code>cos</code>. f-strings take plain names only: <code>f"{x}"</code>.</p>
+<pre><code class="language-python">width = param("width", 40*mm, min=30*mm, max=120*mm)
+t = 4*mm
+
+base = box(width, 20*mm, t)
+wall = box(t, 20*mm, 25*mm).align(base, x="min", z="min")
+holes = [cylinder(h=t + 2*mm, d=5.5*mm).move(x=x) for x in (-8*mm, 12*mm)]
+bracket = base + wall - holes
+
+part("bracket", bracket, material="aluminium_6061")
+holes_volume = 2 * 3.14159 * (2.75*mm) * (2.75*mm) * t
+expect(bracket.volume, approx(20*mm * t * (width + 25*mm - t) - holes_volume, rel=0.001))
+</code></pre>
+<h2 id="rules"><a class="header" href="#rules">Rules</a></h2>
+<ul>
+<li>Units: <code>mm</code>, <code>cm</code>, <code>m</code>, <code>inch</code>, <code>deg</code>, <code>rad</code>, <code>mm2</code>, <code>cm2</code>, <code>mm3</code>, <code>cm3</code>. Write <code>5*mm</code>, <code>45*deg</code>. A bare number is in mm or degrees where a builtin takes a length or an angle. <code>param</code>, <code>approx</code> and <code>expect</code> take it as a plain number, so give them the unit: <code>param("w", 40*mm)</code>.</li>
+<li>Quantities calculate: <code>mm*mm</code> is an area, <code>mm/mm</code> a number, <code>360*deg/6</code> an angle. Adding or comparing a quantity and a bare number is an error: write <code>x + 1*mm</code>, <code>x &gt; 0*mm</code>. <code>//</code> and <code>%</code> refuse quantities; a count is <code>int(w / pitch)</code>.</li>
+<li>Do not name a variable like a builtin: after <code>box = …</code>, <code>box(…)</code> no longer works.</li>
+<li><code>a + b</code> unites solids, <code>a - b</code> cuts, <code>a &amp; b</code> intersects. <code>a + [b, c]</code> and <code>a - [b, c]</code> take a list, faster than a loop.</li>
+<li>Solids never change: <code>s.move(…)</code> returns a new one. Below, <code>s</code> is any solid. <code>rotate</code> turns about the world axes through the origin, so rotate first, then move: <code>cylinder(h=9*mm, d=3*mm).rotate("x", 90*deg).move(z=5*mm)</code>.</li>
+<li>There is no fillet, chamfer, or scale yet, and no <code>sum</code> or <code>round</code>.</li>
+<li>Every primitive is centred on the origin: <code>box(10, 10, 4)</code> reaches from z = -2 to z = 2. So is an extrusion in z; in x and y it lies where its sketch does. <code>revolve</code>, <code>sweep</code>, <code>loft</code> and <code>hole</code> are not centred.</li>
+<li>A sketch is flat and no solid: only <code>extrude</code>, <code>revolve</code>, <code>sweep</code> and <code>loft</code> take it. <code>sketch - hole</code> and <code>sketch - [a, b]</code> cut sketches out of it, which must lie inside without touching an edge or each other. Sketches cannot be added: draw one outline, or add the solids.</li>
+<li>Place solids with <code>next_to</code> and <code>align</code>, not by arithmetic, and before you cut them: both measure their solids, which takes time for complex ones.</li>
+<li>A cutting tool should reach past the faces it goes through, by 1 mm for example. Only the opening of a <code>hole</code> may be flush.</li>
+<li>End with at least one <code>part</code>. Names of parts and of parameters must be unique. A failed <code>expect</code> is reported and the script goes on. Expect only values that you can calculate.</li>
+<li>Compare measured values with <code>expect(x, approx(…))</code>, never <code>x == approx(…)</code>. Near zero use <code>abs</code>; <code>rel</code> of zero allows nothing. <code>expect((a &amp; b).volume, 0*mm3)</code> checks that two solids do not overlap; between curved ones it can miss a few hundredths of a millimetre.</li>
+</ul>
+<h2 id="functions"><a class="header" href="#functions">Functions</a></h2>
+<ul>
+<li><code>box(x, y, z)</code>: A centred box with these side lengths. <code>box(40*mm, 20*mm, 4*mm)</code></li>
+<li><code>cylinder(h, r=None, d=None)</code>: A centred cylinder along z, by its radius <code>r</code> or diameter <code>d</code>. <code>cylinder(h=10*mm, d=5.5*mm)</code></li>
+<li><code>cone(h, r1, r2=0)</code>: A centred cone along z with radius <code>r1</code> at the bottom and <code>r2</code> at the top. They must differ; one may be 0. <code>cone(h=10*mm, r1=8*mm, r2=3*mm)</code></li>
+<li><code>sphere(r=None, d=None)</code>: A centred ball, by its radius <code>r</code> or diameter <code>d</code>. <code>sphere(r=8*mm)</code></li>
+<li><code>torus(major_radius, minor_radius)</code>: A centred ring about z. <code>minor_radius</code> is the one of its tube, the smaller. <code>torus(20*mm, 3*mm)</code></li>
+<li><code>thread(d, pitch, depth, turns)</code>: A centred shaft about z with a right-handed trapezoidal ridge. <code>d</code> measures across the crests and <code>depth</code> is radial. Height is <code>(turns + 1) * pitch</code> for 1 to 256 whole turns. The crest is a quarter pitch wide and the root of the tooth half a pitch. Use <code>.mirror('x')</code> for a left-hand thread. Booleans with another nonempty solid return <code>E_BOOLEAN_UNVERIFIED</code>. <code>thread(d=10*mm, pitch=1.5*mm, depth=0.8*mm, turns=6)</code></li>
+<li><code>outline(path)</code>: Straight lines from point <code>(x, y)</code> to point and back to the first. An <code>arc</code> in the list is round. <code>outline([(0, 0), (20*mm, 0), (0, 10*mm)])</code></li>
+<li><code>arc(end, through=None, center=None)</code>: Only in <code>outline</code>: an arc from the point before it to <code>end</code>. Give a point on it, <code>through</code>, or its <code>center</code> if it is less than half a turn. <code>outline([(-5, 0), (5, 0), arc((-5, 0), through=(0, 5))])</code></li>
+<li><code>circle(r=None, d=None)</code>: A circle, by its radius <code>r</code> or diameter <code>d</code>. <code>circle(d=5.5*mm)</code></li>
+<li><code>rectangle(x, y, r=0)</code>: A rectangle with these side lengths, and corners of radius <code>r</code>. <code>rectangle(40*mm, 20*mm, r=3*mm)</code></li>
+<li><code>regular_polygon(sides, r=None, d=None, flats=None)</code>: Equal sides and a corner on +x. Give the radius <code>r</code> or diameter <code>d</code> of the circle through the corners, or the width across <code>flats</code> if <code>sides</code> is even. <code>regular_polygon(6, flats=10*mm)</code></li>
+<li><code>slot(x, y)</code>: A slot of this overall size, with half circles as its short ends. <code>slot(20*mm, 5*mm)</code></li>
+<li><code>text_outlines(text, size)</code>: Chakra Petch Regular, one sketch per island with its holes. Baseline at (0, 0), advance along +x, one em = size. Use 1 to 256 printable ASCII or Turkish characters, including spaces. Blank lines and touching outlines fail. <code>text_outlines("O8", size=10*mm)</code></li>
+<li><code>extrude(sketch, h)</code>: The solid with this section and height <code>h</code> along z, centred on z = 0. <code>extrude(rectangle(40*mm, 20*mm) - circle(d=8*mm), 4*mm)</code></li>
+<li><code>revolve(sketch, angle=360)</code>: The solid that the sketch sweeps around the z axis. Its x is the distance from the axis, never negative, and its y is the height z. A smaller <code>angle</code> starts at +x and goes counterclockwise. <code>revolve(circle(d=4*mm).move(x=9*mm), 90*deg)</code></li>
+<li><code>sweep(sketch, path, r=None)</code>: The sketch moved along straight lines from point to point, with a bend of radius <code>r</code> around every corner; a straight path needs no <code>r</code>. The origin of the sketch runs on the path, its y points up (to +y where the path starts vertically). The inside of a bend needs room: <code>r</code> is measured to the path. <code>sweep(circle(d=8*mm) - circle(d=6*mm), [(0, 0, 0), (0, 0, 30*mm), (40*mm, 0, 30*mm)], r=10*mm)</code></li>
+<li><code>loft(sections)</code>: Joins sketches at rising heights by straight lines: pairs <code>(sketch, z)</code>. All need the same sides in the same order; matching lines must be parallel, matching arcs concentric with the same angles. So a circle joins to a circle, not to a square. <code>loft([(rectangle(30, 20), 0), (rectangle(20, 10), 15*mm)])</code></li>
+<li><code>hole(h, d, counterbore_d=None, counterbore_h=None, countersink_d=None, countersink_angle=None)</code>: A tool that cuts a hole from the origin down to z = -h. Move it to the face; a larger <code>h</code> goes through. <code>countersink_angle</code> is 90 if left out. <code>s - hole(h=12*mm, d=5*mm, countersink_d=9*mm).align(s, z="max")</code></li>
+<li><code>union(solids)</code>: One solid from a list with at least one. <code>union([s, sphere(r=12*mm)])</code></li>
+<li><code>param(name, default, min=None, max=None)</code>: A value that can be set from outside by name. The default fixes the unit; a whole number stays whole. <code>n = param("holes", 4, min=2, max=12)</code></li>
+<li><code>part(name, solid, material=None)</code>: Names a solid as a result of the script. The material is free text. <code>part("lid", s, material="pla")</code></li>
+<li><code>expect(actual, expected=None, message=None)</code>: Reports an error if <code>actual</code> is not true, or not equal to <code>expected</code>. A condition may have its message second. <code>expect(s.volume, approx(8*cm3, rel=0.01), "volume")</code></li>
+<li><code>approx(value, rel=None, abs=None)</code>: A value with a tolerance: <code>rel</code> is a fraction of the value, <code>abs</code> a quantity. Give at least one; the larger counts. <code>expect(s.area, approx(24*cm2, abs=0.1*cm2))</code></li>
+</ul>
+<h2 id="methods-of-a-solid"><a class="header" href="#methods-of-a-solid">Methods of a solid</a></h2>
+<ul>
+<li><code>s.move(x=0, y=0, z=0)</code>: A copy moved by these distances. <code>s.move(x=10*mm, z=-2*mm)</code></li>
+<li><code>s.rotate(axis, angle)</code>: A copy turned about this axis through the origin, counterclockwise seen from its tip. <code>s.rotate("x", 90*deg)</code></li>
+<li><code>s.mirror(axis, at=0)</code>: Only the mirror image, in the plane where this coordinate is <code>at</code>. <code>s + s.mirror("x")</code></li>
+<li><code>s.linear_pattern(count, x=0, y=0, z=0)</code>: <code>s</code> and copies of it, <code>count</code> in all, each moved on by this step, as one solid. <code>s.linear_pattern(3, x=50*mm).linear_pattern(2, y=30*mm)</code></li>
+<li><code>s.circular_pattern(count, axis=None, angle=None)</code>: The same around an axis through the origin, z if left out. <code>angle</code> is the step between copies; without it they share a full turn. <code>s.move(x=60*mm).circular_pattern(6)</code></li>
+<li><code>s.next_to(other, side, gap=0)</code>: A copy moved along one axis until it touches <code>other</code> on this side of it; <code>"+z"</code> is on top. The other two coordinates stay. A negative <code>gap</code> makes them overlap. <code>lid = box(9, 9, 3).next_to(s, "+z")</code></li>
+<li><code>s.align(other, x=None, y=None, z=None)</code>: A copy moved so that the same side of both boxes, <code>"min"</code>, <code>"center"</code> or <code>"max"</code>, has the same coordinate, for each axis given. <code>rib = box(2, 20, 9).align(s, x="min", z="min")</code></li>
+<li><code>s.face(role)</code>: One face by source role. Box sides use local +x, -x, +y, -y. <code>top = s.face('top')</code></li>
+<li><code>s.edges(between)</code>: Shared edges of distinct faces. Use len for the count. <code>es = s.edges(between=(s.face('top'), s.face('+x')))</code></li>
+</ul>
+<h2 id="attributes-of-a-solid"><a class="header" href="#attributes-of-a-solid">Attributes of a solid</a></h2>
+<ul>
+<li><code>s.bbox</code>: The box around it: <code>.min</code>, <code>.max</code>, <code>.center</code> and <code>.size</code>, each with <code>.x</code>, <code>.y</code> and <code>.z</code>. <code>expect(s.bbox.size.x &lt; 21*mm)</code></li>
+<li><code>s.volume</code>: The volume. <code>s.volume</code></li>
+<li><code>s.area</code>: The area of the surface. <code>s.area</code></li>
+<li><code>s.center_of_mass</code>: The centre of mass, for a uniform density. <code>expect(s.center_of_mass.x &lt; 5*mm)</code></li>
+</ul>
+<h2 id="methods-of-an-edge-selection"><a class="header" href="#methods-of-an-edge-selection">Methods of an edge selection</a></h2>
+<ul>
+<li><code>es.one()</code>: Require a unique edge. <code>s.edges((s.face('top'), s.face('+x'))).one()</code></li>
+</ul>
+<h2 id="methods-of-a-sketch"><a class="header" href="#methods-of-a-sketch">Methods of a sketch</a></h2>
+<ul>
+<li><code>sketch.move(x=0, y=0)</code>: A copy moved by these distances. <code>circle(d=4*mm).move(x=10*mm)</code></li>
+</ul>
+<p>Standard functions: <code>abs</code>, <code>all</code>, <code>any</code>, <code>bool</code>, <code>dict</code>, <code>enumerate</code>, <code>fail</code>, <code>float</code>, <code>int</code>, <code>len</code>, <code>list</code>, <code>max</code>, <code>min</code>, <code>print</code>, <code>range</code>, <code>reversed</code>, <code>sorted</code>, <code>str</code>, <code>tuple</code>, <code>zip</code>.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="../reference/mcp.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="../reference/builtins.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="../reference/mcp.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="../reference/builtins.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="../elasticlunr-ef4e11c1.min.js"></script>
+        <script src="../mark-09e88c2c.min.js"></script>
+        <script src="../searcher-09f2665d.js"></script>
+
+        <script src="../clipboard-1626706a.min.js"></script>
+        <script src="../highlight-abc7f01d.js"></script>
+        <script src="../book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>
