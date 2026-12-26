@@ -4,6 +4,8 @@ description = "WebAssembly bindings of the mihengir solid-modelling engine"
 keywords = ["cad", "wasm", "webassembly", "solid-modeling", "3d"]
 categories = ["wasm", "graphics"]
 version.workspace = true
+# For npm, not crates.io (ADR 0050).
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

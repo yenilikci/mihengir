@@ -5,7 +5,7 @@
 
 A solid-modelling engine for AI agents, written in Rust. Exact B-rep geometry, verified results, and a scripting surface that language models already know.
 
-> **Status: pre-alpha.** The kernel, scripts, command-line tool and a first MCP server work when built from source. The [M3 reference parts](docs/src/adr/0044-m3-reference-parts.md) exercise sketch and profile features. There is no release yet, and scripts and interfaces may still change. Follow the [roadmap](docs/src/explanation/plan.md#9-roadmap) for progress.
+> **Status: pre-alpha.** The kernel, scripts, command-line tool and a first MCP server work. This is an early release for people who want to try it: scripts and interfaces will still change, and there are no prebuilt programs yet. The [M3 reference parts](docs/src/adr/0044-m3-reference-parts.md) exercise sketch and profile features. Follow the [roadmap](docs/src/explanation/plan.md#9-roadmap) for progress.
 
 The name is Turkish for a *marking gauge*: the workshop tool that scribes exact reference lines on a part before it is cut. A machinist measures and checks against it, which is what this engine does for an agent.
 
@@ -22,6 +22,18 @@ Agents can already write CAD code. What they lack is a kernel that tells them th
 - **Deterministic.** The same input and version give byte-identical output on Linux, macOS, Windows and WebAssembly.
 
 Every claim of better output will be backed by a reproducible benchmark that runs in CI. Until those benchmarks exist, these are design goals, not results.
+
+## Install
+
+You need Rust 1.100 or newer ([rustup](https://rustup.rs) installs it):
+
+```sh
+cargo install --locked mihengir-cli
+```
+
+The program is called `mihengir`. `mihengir --help` lists its commands, and `mihengir docs` prints the scripting language. To give the engine to a language model, see the [MCP server](docs/src/reference/mcp.md).
+
+To use the engine in a Rust program, add the library with `cargo add mihengir`.
 
 ## Repository layout
 

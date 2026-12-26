@@ -4,7 +4,7 @@ members = ["bench/*", "crates/*", "xtask"]
 default-members = ["crates/*"]
 
 [workspace.package]
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -12,11 +12,11 @@ authors = ["The mihengir contributors"]
 repository = "https://github.com/yenilikci/mihengir"
 
 [workspace.dependencies]
-mihengir = { path = "crates/mihengir", version = "0.0.0" }
-mihengir-io = { path = "crates/mihengir-io", version = "0.0.0" }
-mihengir-kernel = { path = "crates/mihengir-kernel", version = "0.0.0" }
-mihengir-render = { path = "crates/mihengir-render", version = "0.0.0" }
-mihengir-script = { path = "crates/mihengir-script", version = "0.0.0" }
+mihengir = { path = "crates/mihengir", version = "0.1.0" }
+mihengir-io = { path = "crates/mihengir-io", version = "0.1.0" }
+mihengir-kernel = { path = "crates/mihengir-kernel", version = "0.1.0" }
+mihengir-render = { path = "crates/mihengir-render", version = "0.1.0" }
+mihengir-script = { path = "crates/mihengir-script", version = "0.1.0" }
 
 allocative = "0.3.7"
 base64 = { version = "0.22.1", default-features = false, features = ["std"] }
