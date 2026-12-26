@@ -5,6 +5,7 @@ extend-exclude = [
     "CODE_OF_CONDUCT.md",
     "CHANGELOG.md",
     "Cargo.lock",
+    "docs/site/fonts",
 ]
 
 [default.extend-words]

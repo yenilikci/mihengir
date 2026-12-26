@@ -37,6 +37,24 @@ Optional tools used in CI: `cargo-deny` (`cargo deny check`) and `typos` (`typos
 
 Before you push, run `cargo xtask ci`. It runs `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, the doctests, `cargo doc`, the WebAssembly build and the book build.
 
+## The website
+
+<https://yenilikci.github.io/mihengir/> is the front page from `docs/site` and the book from `docs/src`. This command builds both in `target/site`, and runs the engine to make the parts and reports on the front page:
+
+```sh
+cargo xtask site
+```
+
+The command does not publish anything. GitHub Pages serves the `gh-pages` branch, and a maintainer updates it by hand:
+
+```sh
+git worktree add ../mihengir-pages gh-pages
+rsync --archive --delete --exclude .git target/site/ ../mihengir-pages/
+git -C ../mihengir-pages add --all
+git -C ../mihengir-pages commit --signoff --message "docs: update the website"
+git -C ../mihengir-pages push
+```
+
 ## Commit messages
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org) and are written in English.

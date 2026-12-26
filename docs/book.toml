@@ -6,5 +6,8 @@ language = "en"
 src = "src"
 
 [output.html]
+additional-css = ["theme/book.css"]
+default-theme = "light"
+preferred-dark-theme = "coal"
 git-repository-url = "https://github.com/yenilikci/mihengir"
 edit-url-template = "https://github.com/yenilikci/mihengir/edit/main/docs/{path}"
